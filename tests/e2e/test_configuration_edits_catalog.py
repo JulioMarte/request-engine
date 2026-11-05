@@ -14,7 +14,12 @@ Protected risks (plausible regressions that must turn this red):
   dates being touched, or exceptions of another tenant becoming visible/mutable;
 * idempotent replay creating a second effect or a reused key with a different body
   being accepted; missing capability not denied;
-* outbox change facts carrying names or reasons.
+* outbox change facts carrying names or reasons;
+* Location coordinates or "Cómo llegar" ``directions`` missing from
+  ``GET /v1/business`` (the WhatsApp agent's location pin), coordinates serialized as
+  strings instead of JSON numbers, an update that omits ``directions`` silently
+  erasing them, directions advancing ``operational_revision``, or over-long/blank
+  directions reaching the table (application admission and the PostgreSQL CHECK).
 
 Execution boundary: the real HTTP application with the least-privilege runtime role.
 Oracles: authoritative rows read with the admin connection.
@@ -612,3 +617,136 @@ async def test_holiday_removal_deactivates_only_the_named_full_days(
     assert events == [
         {"dates": [removed.isoformat(), never.isoformat()], "exceptions_deactivated": 2}
     ]
+
+
+@pytest.mark.asyncio
+async def test_location_directions_and_coordinates_reach_business_info(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    clinic = _world(e2e_admin_conn, "loc-directions")
+    directions = "Frente al parque.\nEntrar por la puerta lateral, segundo piso."
+    create_body = {
+        "authority_party_id": str(clinic.party_id),
+        "location_key": f"naco-{uuid4().hex[:8]}",
+        "display_name": "Sede Naco",
+        "timezone": "America/Santo_Domingo",
+        "address_line1": "Calle Fantino Falco 12",
+        "locality": "Santo Domingo",
+        "country_code": "DO",
+        "latitude": "18.476500",
+        "longitude": "-69.927100",
+        "directions": f"  {directions}  ",
+    }
+    async with _client(e2e_session_factory, clinic) as client:
+        created = await client.post(
+            "/v1/operations/locations",
+            json=create_body,
+            headers=_headers(clinic, f"loc-{uuid4().hex}"),
+        )
+        assert created.status_code == 200, created.text
+        location_id = UUID(created.json()["location_id"])
+        revision = created.json()["operational_revision"]
+        assert created.json()["directions"] == directions
+
+        business = await client.get("/v1/business", headers=_headers(clinic))
+        assert business.status_code == 200, business.text
+        listed = {item["id"]: item for item in business.json()["locations"]}
+        pin = listed[str(location_id)]
+        # JSON numbers, not strings: the agent forwards them to a WhatsApp location pin.
+        assert pin["latitude"] == 18.4765 and isinstance(pin["latitude"], float)
+        assert pin["longitude"] == -69.9271 and isinstance(pin["longitude"], float)
+        assert pin["directions"] == directions
+        # The seeded sandbox Location has no coordinates or directions: explicit nulls.
+        seeded = listed[str(clinic.location_id)]
+        assert (seeded["latitude"], seeded["longitude"], seeded["directions"]) == (
+            None,
+            None,
+            None,
+        )
+
+        url = f"/v1/operations/locations/{location_id}"
+        update_body = {
+            "authority_party_id": str(clinic.party_id),
+            "timezone": "America/Santo_Domingo",
+            "active": True,
+            "expected_operational_revision": revision,
+            "address_line1": "Calle Fantino Falco 12",
+            "locality": "Santo Domingo",
+            "country_code": "DO",
+            "latitude": "18.476500",
+            "longitude": "-69.927100",
+        }
+        omitted = await client.patch(
+            url, json=update_body, headers=_headers(clinic, f"loc-{uuid4().hex}")
+        )
+        too_long = await client.patch(
+            url,
+            json={**update_body, "directions": "x" * 501},
+            headers=_headers(clinic, f"loc-{uuid4().hex}"),
+        )
+        control = await client.patch(
+            url,
+            json={**update_body, "directions": "Piso 2\u0007"},
+            headers=_headers(clinic, f"loc-{uuid4().hex}"),
+        )
+        assert omitted.status_code == 200, omitted.text
+        assert omitted.json()["directions"] == directions
+        assert omitted.json()["operational_revision"] == revision
+        assert too_long.status_code == 422, too_long.text
+        assert control.status_code == 422, control.text
+
+        changed_key = f"loc-{uuid4().hex}"
+        changed_body = {**update_body, "directions": "Al lado de la farmacia."}
+        changed = await client.patch(url, json=changed_body, headers=_headers(clinic, changed_key))
+        replay = await client.patch(url, json=changed_body, headers=_headers(clinic, changed_key))
+        assert changed.status_code == 200, changed.text
+        assert changed.json()["directions"] == "Al lado de la farmacia."
+        assert changed.json()["operational_revision"] == revision
+        assert replay.json() == changed.json()
+
+        configuration = await client.get(
+            f"/v1/catalog/locations/{location_id}/configuration",
+            params={"authority_party_id": str(clinic.party_id)},
+            headers=_headers(clinic),
+        )
+        assert configuration.status_code == 200, configuration.text
+        assert configuration.json()["directions"] == "Al lado de la farmacia."
+
+        cleared = await client.patch(
+            url,
+            json={**update_body, "directions": None},
+            headers=_headers(clinic, f"loc-{uuid4().hex}"),
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["directions"] is None
+        after = await client.get("/v1/business", headers=_headers(clinic))
+        pin_after = {item["id"]: item for item in after.json()["locations"]}[str(location_id)]
+        assert pin_after["directions"] is None
+        assert pin_after["latitude"] == 18.4765
+
+    row = e2e_admin_conn.execute(
+        "SELECT directions, operational_revision, latitude::text, longitude::text "
+        "FROM request_engine.locations WHERE id = %s",
+        (location_id,),
+    ).fetchone()
+    assert row == (None, revision, "18.476500", "-69.927100")
+    audits = _scalar(
+        e2e_admin_conn,
+        "SELECT count(*) FROM request_engine.audit_records WHERE aggregate_id = %s "
+        "AND command_name = 'catalog.update_location_operational_info'",
+        location_id,
+    )
+    # omitted + changed + cleared; the replay and the two rejected bodies add nothing.
+    assert audits == 3
+
+
+@pytest.mark.parametrize("value", ["   ", "x" * 501])
+def test_location_directions_check_rejects_blank_and_overlong_text(
+    e2e_admin_conn: PgConnection, value: str
+) -> None:
+    clinic = _world(e2e_admin_conn, "loc-directions-ck")
+    with pytest.raises(psycopg.errors.CheckViolation, match="locations_directions_ck"):
+        e2e_admin_conn.execute(
+            "UPDATE request_engine.locations SET directions = %s WHERE id = %s",
+            (value, clinic.location_id),
+        )

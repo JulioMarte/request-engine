@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, time
+from decimal import Decimal
 from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
@@ -61,9 +62,11 @@ async def test_business_info_exposes_typed_public_operational_truth_only(
         """
         INSERT INTO request_engine.locations (
             organization_id, location_key, display_name, timezone,
-            address_line1, locality, administrative_area, postal_code, country_code
+            address_line1, locality, administrative_area, postal_code, country_code,
+            latitude, longitude, directions
         ) VALUES (%s, %s, 'Puerto Plata', 'America/Santo_Domingo',
-                  'Av. Demo 123', 'Puerto Plata', 'Puerto Plata', '57000', 'DO')
+                  'Av. Demo 123', 'Puerto Plata', 'Puerto Plata', '57000', 'DO',
+                  19.793400, -70.688400, 'Frente al Parque Central, segundo piso')
         RETURNING id
         """,
         (organization_id, f"puerto-plata-{suffix}"),
@@ -113,6 +116,8 @@ async def test_business_info_exposes_typed_public_operational_truth_only(
     assert location.address_line1 == "Av. Demo 123"
     assert location.locality == "Puerto Plata"
     assert location.country_code == "DO"
+    assert (location.latitude, location.longitude) == (Decimal("19.793400"), Decimal("-70.688400"))
+    assert location.directions == "Frente al Parque Central, segundo piso"
     assert [(item.channel, item.value) for item in location.contacts] == [("phone", "+18095550202")]
     assert len(location.operational_hours) == 1
     window = location.operational_hours[0]
