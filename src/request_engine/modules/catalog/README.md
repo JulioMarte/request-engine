@@ -223,3 +223,29 @@ reads after their own command response.
   id order and deactivates only active `unavailable` exceptions that exactly
   cover each given local day; unmatched dates are reported in `dates_not_found`.
   Rows are never deleted.
+
+## Location coordinates and "Cómo llegar" directions (2026-11-05)
+
+`GET /v1/business` (`business_get_info`, capability `business.get_info`, MCP tool
+`business_get_info`) returns, for every active Location, three additional
+nullable fields so an agent can answer "where are you / how do I get there" with
+a native location pin:
+
+- `latitude` / `longitude`: JSON numbers in WGS84 decimal degrees (stored as
+  `numeric(9,6)`), both null or both present (`locations_coordinate_pair_ck`);
+- `directions`: owner-written "how to get there" text, at most 500 characters,
+  line breaks allowed, null when unset.
+
+`directions` is a typed column (migration `0008_location_directions`, CHECK
+`locations_directions_ck`: trimmed non-blank, `char_length <= 500`). It is written
+only through the existing Location commands: `catalog_location_create`
+(`POST /v1/operations/locations`; blank/null stores nothing) and
+`catalog_location_update` (`PATCH /v1/operations/locations/{id}`; **omitted keeps**
+the current text, null or blank clears it). Admission trims, normalizes CRLF and
+rejects control characters other than newline/tab (422). It is not
+booking-material and never advances `operational_revision`. The command receipts,
+`catalog_location_configuration_list/read` and the create/update views include it.
+The configuration reads keep returning coordinates as decimal strings (unchanged).
+
+No map link is stored: clients build one from the coordinates. Media (photos,
+videos, PDF spec sheets) is a separate, not implemented proposal: ADR 0022.
