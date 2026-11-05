@@ -59,6 +59,7 @@ async def test_administrative_inventory_admits_only_trusted_actor_and_bounded_fi
                 None,
                 None,
                 None,
+                "Second floor, blue door",
             )
             if query.target_id is not None:
                 return (

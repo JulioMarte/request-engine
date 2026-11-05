@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from request_engine.modules.catalog.application.queries.get_business_info import BusinessInfo
 
@@ -38,6 +38,26 @@ class BusinessLocationView(BaseModel):
     administrative_area: str | None = None
     postal_code: str | None = None
     country_code: str | None = None
+    latitude: float | None = Field(
+        default=None,
+        ge=-90,
+        le=90,
+        description="WGS84 decimal degrees (up to 6 decimals); null when the Location "
+        "has no coordinates. Always present together with longitude.",
+    )
+    longitude: float | None = Field(
+        default=None,
+        ge=-180,
+        le=180,
+        description="WGS84 decimal degrees (up to 6 decimals); null when the Location "
+        "has no coordinates. Always present together with latitude.",
+    )
+    directions: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Owner-written 'how to get there' guidance (Cómo llegar); null "
+        "when none is set.",
+    )
     contacts: tuple[PublicContactEndpointView, ...] = ()
     operational_hours: tuple[OperationalHoursWindowView, ...] = ()
     hours_exceptions: tuple[OperationalHoursExceptionView, ...] = ()
@@ -89,6 +109,9 @@ class BusinessInfoView(BaseModel):
                     administrative_area=item.administrative_area,
                     postal_code=item.postal_code,
                     country_code=item.country_code,
+                    latitude=float(item.latitude) if item.latitude is not None else None,
+                    longitude=float(item.longitude) if item.longitude is not None else None,
+                    directions=item.directions,
                     contacts=tuple(
                         PublicContactEndpointView(
                             channel=contact.channel,

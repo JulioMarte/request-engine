@@ -22,6 +22,13 @@ class LocationBody(BaseModel):
     longitude: Decimal | None = None
     geocoding_source: str | None = None
     geocoded_at: datetime | None = None
+    directions: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Owner-written 'how to get there' guidance (Cómo llegar), at most "
+        "500 characters; line breaks allowed. Blank or null stores no directions. "
+        "Not booking-material: it does not advance operational_revision.",
+    )
 
 
 class LocationUpdateBody(BaseModel):
@@ -45,6 +52,14 @@ class LocationUpdateBody(BaseModel):
     longitude: Decimal | None = None
     geocoding_source: str | None = None
     geocoded_at: datetime | None = None
+    directions: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Owner-written 'how to get there' guidance (Cómo llegar), at most "
+        "500 characters; line breaks allowed. Omitted keeps the current text; null or "
+        "blank clears it. Not booking-material: it does not advance "
+        "operational_revision.",
+    )
 
 
 class ContactBody(BaseModel):

@@ -28,6 +28,7 @@ from request_engine.modules.catalog.application.commands.set_location_public_con
 from request_engine.modules.catalog.application.commands.update_location_operational_info import (
     LocationOperationalInfoState,
     UpdateLocationOperationalInfoCommand,
+    normalize_directions,
     validate_display_name,
 )
 from request_engine.modules.catalog.application.errors import (
@@ -63,6 +64,9 @@ class PostgresOperationalProfileCommands:
             if command.display_name is not None
             else None
         )
+        directions = (
+            normalize_directions(command.directions) if command.directions_provided else None
+        )
         fingerprint = command_fingerprint(
             "catalog.update_location_operational_info",
             {
@@ -82,6 +86,11 @@ class PostgresOperationalProfileCommands:
                 "geocoded_at": geocoded_at,
                 "expected_operational_revision": command.expected_operational_revision,
                 "display_name": display_name,
+                **(
+                    {"directions_provided": True, "directions": directions}
+                    if command.directions_provided
+                    else {}
+                ),
             },
         )
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
@@ -155,6 +164,11 @@ class PostgresOperationalProfileCommands:
                                    longitude = :longitude,
                                    geocoding_source = :geocoding_source,
                                    geocoded_at = :geocoded_at,
+                                   directions = CASE
+                                       WHEN CAST(:directions_provided AS boolean)
+                                           THEN CAST(:directions AS text)
+                                       ELSE directions
+                                   END,
                                    updated_at = clock_timestamp()
                              WHERE organization_id = :organization_id
                                AND id = :location_id
@@ -162,7 +176,7 @@ class PostgresOperationalProfileCommands:
                                       address_line1, address_line2, locality,
                                       administrative_area, postal_code, country_code,
                                       latitude, longitude, geocoding_source, geocoded_at,
-                                      operational_revision
+                                      operational_revision, directions
                             """
                         ),
                         {
@@ -181,6 +195,8 @@ class PostgresOperationalProfileCommands:
                             "longitude": command.longitude,
                             "geocoding_source": _clean_optional(command.geocoding_source),
                             "geocoded_at": geocoded_at,
+                            "directions_provided": command.directions_provided,
+                            "directions": directions,
                         },
                     )
                 )
@@ -202,6 +218,7 @@ class PostgresOperationalProfileCommands:
                     "new_operational_revision": state.operational_revision,
                     "booking_material_change": (state.operational_revision != current_revision),
                     "display_name_provided": display_name is not None,
+                    "directions_provided": command.directions_provided,
                 },
             )
             await complete_idempotency(
@@ -730,6 +747,7 @@ def _location_state_from_row(row: RowMapping) -> LocationOperationalInfoState:
         geocoded_at=cast(datetime | None, row["geocoded_at"]),
         operational_revision=cast(int, row["operational_revision"]),
         display_name=cast(str, row["display_name"]),
+        directions=cast(str | None, row["directions"]),
     )
 
 
@@ -750,6 +768,7 @@ def _location_state_to_json(state: LocationOperationalInfoState) -> dict[str, ob
         "geocoded_at": state.geocoded_at.isoformat() if state.geocoded_at else None,
         "operational_revision": state.operational_revision,
         "display_name": state.display_name,
+        "directions": state.directions,
     }
 
 
@@ -773,6 +792,7 @@ def _location_state_from_json(value: dict[str, object]) -> LocationOperationalIn
         geocoded_at=datetime.fromisoformat(geocoded_at) if geocoded_at else None,
         operational_revision=cast(int, value["operational_revision"]),
         display_name=cast(str | None, value.get("display_name")),
+        directions=cast(str | None, value.get("directions")),
     )
 
 

@@ -24,6 +24,7 @@ class LocationOperationalInfoState:
     geocoded_at: datetime | None
     operational_revision: int
     display_name: str | None = None
+    directions: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +48,9 @@ class UpdateLocationOperationalInfoCommand:
     geocoding_source: str | None = None
     geocoded_at: datetime | None = None
     display_name: str | None = None
+    directions: str | None = None
+    directions_provided: bool = False
+    """Whether the caller sent ``directions``: omitted keeps it, null/blank clears it."""
 
 
 class UpdateLocationOperationalInfoHandler(Protocol):
@@ -67,6 +71,8 @@ async def update_location_operational_info(
         raise CatalogInvalidInput("timezone is required")
     if command.display_name is not None:
         validate_display_name(command.display_name)
+    if command.directions_provided:
+        normalize_directions(command.directions)
     if (command.latitude is None) != (command.longitude is None):
         raise CatalogInvalidInput("latitude and longitude must be present together")
     if command.latitude is not None and not Decimal("-90") <= command.latitude <= Decimal("90"):
@@ -90,4 +96,29 @@ def validate_display_name(value: str) -> str:
         raise CatalogInvalidInput("display_name cannot exceed 200 characters")
     if any(ord(character) < 32 or ord(character) == 127 for character in cleaned):
         raise CatalogInvalidInput("display_name cannot contain control characters")
+    return cleaned
+
+
+DIRECTIONS_MAX_LENGTH = 500
+
+
+def normalize_directions(value: str | None) -> str | None:
+    """Admit owner-written "how to get there" text.
+
+    Trimmed; blank means "no directions" (stored as NULL); at most 500 characters;
+    line breaks and tabs are allowed, other control characters are rejected.
+    """
+
+    if value is None:
+        return None
+    cleaned = value.replace("\r\n", "\n").strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > DIRECTIONS_MAX_LENGTH:
+        raise CatalogInvalidInput(f"directions cannot exceed {DIRECTIONS_MAX_LENGTH} characters")
+    if any(
+        (ord(character) < 32 and character not in "\n\t") or ord(character) == 127
+        for character in cleaned
+    ):
+        raise CatalogInvalidInput("directions cannot contain control characters")
     return cleaned

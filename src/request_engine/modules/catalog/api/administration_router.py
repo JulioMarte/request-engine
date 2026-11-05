@@ -42,6 +42,9 @@ class LocationAdministrationView(BaseModel):
     longitude: Decimal | None
     geocoding_source: str | None
     geocoded_at: datetime | None
+    directions: str | None = Field(
+        description="Owner-written 'how to get there' guidance; null when none is set"
+    )
 
 
 class LocationHoursWindowView(BaseModel):

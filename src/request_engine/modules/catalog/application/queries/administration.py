@@ -35,6 +35,7 @@ class AdministrativeLocation:
     longitude: Decimal | None
     geocoding_source: str | None
     geocoded_at: datetime | None
+    directions: str | None
 
 
 @dataclass(frozen=True, slots=True)

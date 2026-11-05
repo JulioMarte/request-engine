@@ -82,6 +82,7 @@ def create_operational_profile_router(
                 principal_id=current.principal_id,
                 location_id=location_id,
                 idempotency_key=key,
+                directions_provided="directions" in body.model_fields_set,
                 **body.model_dump(),
             ),
         )

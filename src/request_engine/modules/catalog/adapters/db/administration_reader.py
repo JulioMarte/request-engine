@@ -103,6 +103,7 @@ class PostgresCatalogAdministrationReader:
                                    l.address_line1, l.address_line2,
                                    l.locality, l.administrative_area, l.postal_code, l.country_code,
                                    l.latitude, l.longitude, l.geocoding_source, l.geocoded_at,
+                                   l.directions,
                                    CASE WHEN CAST(:target AS uuid) IS NOT NULL THEN COALESCE((
                                      SELECT jsonb_agg(jsonb_build_object(
                                        'weekday',h.weekday,'local_start',h.local_start,

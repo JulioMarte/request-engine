@@ -12,6 +12,9 @@ from request_engine.modules.catalog.application.commands.create_location import 
     CreatedLocationState,
     CreateLocationCommand,
 )
+from request_engine.modules.catalog.application.commands.update_location_operational_info import (
+    normalize_directions,
+)
 from request_engine.modules.catalog.application.errors import CatalogConfigurationConflict
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
@@ -33,6 +36,7 @@ class PostgresLocationCreationCommands:
     async def create_location(self, command: CreateLocationCommand) -> CreatedLocationState:
         _validate_timezone(command.timezone)
         geocoded_at = _aware_utc(command.geocoded_at, "geocoded_at")
+        directions = normalize_directions(command.directions)
         fingerprint = command_fingerprint(
             "catalog.create_location",
             {
@@ -51,6 +55,7 @@ class PostgresLocationCreationCommands:
                 "longitude": (str(command.longitude) if command.longitude is not None else None),
                 "geocoding_source": command.geocoding_source,
                 "geocoded_at": geocoded_at,
+                "directions": directions,
             },
         )
         async with tenant_transaction(
@@ -96,7 +101,8 @@ class PostgresLocationCreationCommands:
                                     latitude,
                                     longitude,
                                     geocoding_source,
-                                    geocoded_at
+                                    geocoded_at,
+                                    directions
                                 ) VALUES (
                                     :organization_id,
                                     :location_key,
@@ -112,7 +118,8 @@ class PostgresLocationCreationCommands:
                                     :latitude,
                                     :longitude,
                                     :geocoding_source,
-                                    :geocoded_at
+                                    :geocoded_at,
+                                    :directions
                                 )
                                 RETURNING
                                     id,
@@ -130,7 +137,8 @@ class PostgresLocationCreationCommands:
                                     longitude,
                                     geocoding_source,
                                     geocoded_at,
-                                    operational_revision
+                                    operational_revision,
+                                    directions
                                 """
                             ),
                             {
@@ -149,6 +157,7 @@ class PostgresLocationCreationCommands:
                                 "longitude": command.longitude,
                                 "geocoding_source": _clean_optional(command.geocoding_source),
                                 "geocoded_at": geocoded_at,
+                                "directions": directions,
                             },
                         )
                     )
@@ -225,6 +234,7 @@ def _state_from_row(row: RowMapping) -> CreatedLocationState:
         geocoding_source=cast(str | None, row["geocoding_source"]),
         geocoded_at=cast(datetime | None, row["geocoded_at"]),
         operational_revision=cast(int, row["operational_revision"]),
+        directions=cast(str | None, row["directions"]),
     )
 
 
@@ -246,6 +256,7 @@ def _state_to_json(state: CreatedLocationState) -> dict[str, object]:
         "geocoding_source": state.geocoding_source,
         "geocoded_at": state.geocoded_at.isoformat() if state.geocoded_at else None,
         "operational_revision": state.operational_revision,
+        "directions": state.directions,
     }
 
 
@@ -272,4 +283,5 @@ def _state_from_json(value: dict[str, object]) -> CreatedLocationState:
             datetime.fromisoformat(cast(str, geocoded_at)) if geocoded_at is not None else None
         ),
         operational_revision=cast(int, value["operational_revision"]),
+        directions=cast(str | None, value.get("directions")),
     )

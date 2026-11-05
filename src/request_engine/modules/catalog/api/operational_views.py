@@ -22,6 +22,10 @@ class LocationOperationalInfoView(BaseModel):
     geocoding_source: str | None
     geocoded_at: datetime | None
     operational_revision: int
+    directions: str | None = Field(
+        default=None,
+        description="Owner-written 'how to get there' guidance; null when none is set",
+    )
 
 
 class UpdatedLocationView(LocationOperationalInfoView):

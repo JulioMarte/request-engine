@@ -1,6 +1,7 @@
 from collections import defaultdict
 from collections.abc import Sequence
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import cast
 from uuid import UUID
 
@@ -152,7 +153,8 @@ async def _read_f1_business_info(session: AsyncSession, organization_id: UUID) -
                     """
                     SELECT id, location_key, display_name, timezone, public_data,
                            address_line1, address_line2, locality,
-                           administrative_area, postal_code, country_code
+                           administrative_area, postal_code, country_code,
+                           latitude, longitude, directions
                     FROM request_engine.locations
                     WHERE organization_id = :organization_id
                       AND active
@@ -305,6 +307,9 @@ async def _read_f1_business_info(session: AsyncSession, organization_id: UUID) -
                 administrative_area=cast(str | None, row["administrative_area"]),
                 postal_code=cast(str | None, row["postal_code"]),
                 country_code=cast(str | None, row["country_code"]),
+                latitude=cast(Decimal | None, row["latitude"]),
+                longitude=cast(Decimal | None, row["longitude"]),
+                directions=cast(str | None, row["directions"]),
                 contacts=tuple(contacts_by_location.get(location_id, ())),
                 operational_hours=tuple(hours_by_location.get(location_id, ())),
                 hours_exceptions=tuple(exceptions_by_location.get(location_id, ())),
