@@ -8,6 +8,9 @@ from request_engine.modules.booking.contracts.slot_offer_capacity import (
 from request_engine.modules.queue.adapters.db.configuration_reader import (
     PostgresServiceQueueConfigurationReader,
 )
+from request_engine.modules.queue.adapters.db.holder_waitlist_reader import (
+    PostgresHolderWaitlistReader,
+)
 from request_engine.modules.queue.adapters.db.leave_queue_commands import (
     PostgresLeaveQueueCommands,
 )
@@ -115,6 +118,7 @@ def install_http(
             slot_offer_accept_executor=slot_offer_commands,
             slot_offer_decline_executor=slot_offer_commands,
             actor_resolver=actor_resolver,
+            holder_waitlist_reader=PostgresHolderWaitlistReader(session_factory),
         )
     )
     app.include_router(

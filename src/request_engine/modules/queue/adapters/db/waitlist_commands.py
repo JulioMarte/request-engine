@@ -100,6 +100,7 @@ class PostgresWaitlistCommands:
                 subject_party_id=command.subject_party_id,
                 scope_key=JOIN_WAITLIST_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             await _lock_active_offering(
                 session,
@@ -224,6 +225,7 @@ class PostgresWaitlistCommands:
                 subject_party_id=locked.subject_party_id,
                 scope_key=MANAGE_WAITLIST_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             if locked.revision != command.expected_revision:
                 raise WaitlistEntryRevisionConflict(

@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request, status
 
+from request_engine.modules.queue.api.holder_waitlist_routes import add_holder_waitlist_routes
 from request_engine.modules.queue.api.models import (
     AcceptedSlotOfferView,
     JoinQueueBody,
@@ -61,6 +62,7 @@ from request_engine.modules.queue.application.queries.get_waitlist_entry import 
     WaitlistEntryReader,
     get_waitlist_entry,
 )
+from request_engine.modules.queue.application.queries.holder_waitlist import HolderWaitlistReader
 from request_engine.modules.queue.application.queries.list_service_queues import (
     ServiceQueueCatalogReader,
     list_service_queues,
@@ -68,6 +70,10 @@ from request_engine.modules.queue.application.queries.list_service_queues import
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 IdempotencyKey = Annotated[
     str,
@@ -90,6 +96,7 @@ def create_router(
     actor_resolver: ActorResolver,
     slot_offer_accept_executor: AcceptSlotOfferExecutor | None = None,
     slot_offer_decline_executor: DeclineSlotOfferExecutor | None = None,
+    holder_waitlist_reader: HolderWaitlistReader | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["queues"])
 
@@ -189,8 +196,10 @@ def create_router(
         body: JoinWaitlistBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> WaitlistEntryView:
         require_capability(actor, "waitlist.join")
+        sender = admit_inbound_contact(inbound_contact, actor)
         entry = await join_waitlist(
             waitlist_join_executor,
             JoinWaitlistCommand(
@@ -204,6 +213,7 @@ def create_router(
                 latest_start=body.latest_start,
                 idempotency_key=idempotency_key,
                 allow_subject_override=actor.allows(WAITLIST_SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=sender,
             ),
         )
         return WaitlistEntryView.from_contract(entry)
@@ -229,8 +239,10 @@ def create_router(
         body: LeaveWaitlistBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> WaitlistEntryView:
         require_capability(actor, "waitlist.leave")
+        sender = admit_inbound_contact(inbound_contact, actor)
         entry = await leave_waitlist(
             waitlist_leave_executor,
             LeaveWaitlistCommand(
@@ -241,6 +253,7 @@ def create_router(
                 reason=body.reason,
                 idempotency_key=idempotency_key,
                 allow_subject_override=actor.allows(WAITLIST_SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=sender,
             ),
         )
         return WaitlistEntryView.from_contract(entry)
@@ -302,9 +315,15 @@ def create_router(
         join_waitlist_entry,
         capability="waitlist.join",
         methods=["POST"],
+        operation_id="waitlist_join",
         response_model=WaitlistEntryView,
         status_code=status.HTTP_201_CREATED,
     )
+    if holder_waitlist_reader is not None:
+        # Before "/waitlist/{waitlist_entry_id}" so "mine" is never parsed as an id.
+        add_holder_waitlist_routes(
+            router, reader=holder_waitlist_reader, authenticated_actor=authenticated_actor
+        )
     add_capability_route(
         router,
         "/waitlist/{waitlist_entry_id}",
@@ -319,6 +338,7 @@ def create_router(
         leave_waitlist_entry,
         capability="waitlist.leave",
         methods=["POST"],
+        operation_id="waitlist_leave",
         response_model=WaitlistEntryView,
     )
 
@@ -331,8 +351,10 @@ def create_router(
             body: ResolveSlotOfferBody,
             actor: Annotated[ActorContext, Depends(authenticated_actor)],
             idempotency_key: IdempotencyKey,
+            inbound_contact: InboundContactHeader = None,
         ) -> AcceptedSlotOfferView:
             require_capability(actor, "waitlist.accept_offer")
+            sender = admit_inbound_contact(inbound_contact, actor)
             accepted = await accept_slot_offer(
                 accept_executor,
                 AcceptSlotOfferCommand(
@@ -342,6 +364,7 @@ def create_router(
                     expected_revision=body.expected_revision,
                     idempotency_key=idempotency_key,
                     allow_subject_override=actor.allows(WAITLIST_SUBJECT_OVERRIDE_PERMISSION),
+                    inbound_contact=sender,
                 ),
             )
             return AcceptedSlotOfferView.from_contract(accepted)
@@ -351,8 +374,10 @@ def create_router(
             body: ResolveSlotOfferBody,
             actor: Annotated[ActorContext, Depends(authenticated_actor)],
             idempotency_key: IdempotencyKey,
+            inbound_contact: InboundContactHeader = None,
         ) -> SlotOfferView:
             require_capability(actor, "waitlist.decline_offer")
+            sender = admit_inbound_contact(inbound_contact, actor)
             resolution = await decline_slot_offer(
                 decline_executor,
                 DeclineSlotOfferCommand(
@@ -362,6 +387,7 @@ def create_router(
                     expected_revision=body.expected_revision,
                     idempotency_key=idempotency_key,
                     allow_subject_override=actor.allows(WAITLIST_SUBJECT_OVERRIDE_PERMISSION),
+                    inbound_contact=sender,
                 ),
             )
             return SlotOfferView.from_contract(resolution.offer)
@@ -372,6 +398,7 @@ def create_router(
             accept_offer,
             capability="waitlist.accept_offer",
             methods=["POST"],
+            operation_id="waitlist_accept_offer",
             response_model=AcceptedSlotOfferView,
         )
         add_capability_route(
@@ -380,6 +407,7 @@ def create_router(
             decline_offer,
             capability="waitlist.decline_offer",
             methods=["POST"],
+            operation_id="waitlist_decline_offer",
             response_model=SlotOfferView,
         )
 

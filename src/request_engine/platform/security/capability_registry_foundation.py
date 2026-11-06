@@ -85,6 +85,7 @@ FOUNDATION_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="appointments.manage",
         override_capability="appointments.subject_override",
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
     ),
     command_capability(
         "appointments.record_arrival_estimate",

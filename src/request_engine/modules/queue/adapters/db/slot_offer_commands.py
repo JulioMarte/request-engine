@@ -55,6 +55,7 @@ from request_engine.platform.idempotency.postgres import (
 )
 from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.scheduling.store import lock_action_claim, schedule_action
+from request_engine.platform.security.inbound_contact import InboundContact
 from request_engine.platform.worker.runtime import LeaseLostWorkError
 
 
@@ -174,6 +175,7 @@ class PostgresSlotOfferCommands:
                 subject_party_id=subject_party_id,
                 scope_key=MANAGE_WAITLIST_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             _ensure_offer_revision(offer_row, command.slot_offer_id, command.expected_revision)
             offer_status = cast(str, offer_row["status"])
@@ -330,6 +332,7 @@ class PostgresSlotOfferCommands:
                 idempotency_id=idempotency_id,
                 require_authority=True,
                 allow_subject_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             await complete_idempotency(session, idempotency_id, _resolution_to_json(resolution))
             return resolution
@@ -409,6 +412,7 @@ class PostgresSlotOfferCommands:
         idempotency_id: UUID,
         require_authority: bool,
         allow_subject_override: bool,
+        inbound_contact: InboundContact | None = None,
     ) -> SlotOfferResolution:
         probe = await _read_offer(session, organization_id, slot_offer_id)
         opportunity = await _lock_opportunity(
@@ -427,6 +431,7 @@ class PostgresSlotOfferCommands:
                 subject_party_id=cast(UUID, offer_row["subject_party_id"]),
                 scope_key=MANAGE_WAITLIST_SCOPE,
                 allow_operator_override=allow_subject_override,
+                inbound_contact=inbound_contact,
             )
             authority_details = authority.audit_details()
 

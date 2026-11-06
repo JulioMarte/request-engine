@@ -316,3 +316,12 @@ Critical Queue/Delivery races run against real PostgreSQL, including:
 - resume/complete races.
 
 Tests must prove winner, loser and authoritative final state, not merely response codes.
+
+## Holder authority on the waitlist (E9, migration 0013)
+
+`waitlist_join`, `waitlist_leave`, `waitlist_accept_offer` and `waitlist_decline_offer`
+accept `X-RE-Inbound-Contact`: `adapters/db/subject_authority.py` attests the sender's
+WhatsApp possession and resolves the holder's own authority (exact scopes `waitlist.join`
+/ `waitlist.manage`) before the override and Principal Representation rules.
+`waitlist_list_mine` (`GET /v1/waitlist/mine`, `waitlist.read_own`) lists the holder's
+active entries and open offers. Contract: `docs/architecture/third-party-identity.md`.
