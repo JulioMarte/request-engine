@@ -197,4 +197,30 @@ THIRD_PARTY_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
         TenantIsolationMode.CONTEXTUAL,
         HttpProbe("/v1/third-party-consent-requests/mine"),
     ),
+    PublicHttpOperation(
+        "waitlist.list_mine",
+        "GET",
+        "/v1/waitlist/mine",
+        "waitlist.read_own",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe("/v1/waitlist/mine"),
+    ),
+    PublicHttpOperation(
+        "communications.summary_read",
+        "GET",
+        "/v1/communications/summary",
+        "communications.read_summary",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(
+            "/v1/communications/summary",
+            query=(
+                ("window_start", "2030-01-01T00:00:00+00:00"),
+                ("window_end", "2030-01-31T00:00:00+00:00"),
+            ),
+        ),
+    ),
 )

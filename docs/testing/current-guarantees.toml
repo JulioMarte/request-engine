@@ -740,7 +740,7 @@ risk = ["security"]
 
 [[guarantees]]
 id = "INV-HOLDER-RESERVATIONS-001"
-statement = "appointments_list_mine requires the attested sender (400 inbound_contact_required otherwise) and appointments.read_own, bounds the window to 182 days and the page to 50, and returns, earliest first, only confirmed Reservations whose subject the sender currently possesses (holder_contact), represents through an active appointments.manage client-to-client Representation (party_representation) or that the sender booked within 180 days (booked_by); appointments_read with the header grants the same access to one Reservation and otherwise falls back to the existing override and Representation rules."
+statement = "appointments_list_mine requires the attested sender (400 inbound_contact_required otherwise) and appointments.read_own, bounds the window to 182 days and the page to 50, and returns, earliest first, only confirmed Reservations whose subject the sender currently possesses (holder_contact), represents through an active appointments.manage client-to-client Representation (party_representation) or that the sender booked within 180 days (booked_by); appointments_read and appointments_confirm_attendance (explicit operationId, risk class low_impact_write) with the header grant the same access to one Reservation and otherwise fall back to the existing override and Representation rules."
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
@@ -751,3 +751,17 @@ statement = "requests_submit with X-RE-Inbound-Contact (admitted only with chann
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
+
+[[guarantees]]
+id = "INV-HOLDER-WAITLIST-AUTHORITY-001"
+statement = "waitlist_join, waitlist_leave, waitlist_accept_offer and waitlist_decline_offer have explicit operationIds and agent risk classes (reversible_write, reversible_write, external_commitment, reversible_write); with X-RE-Inbound-Contact each first records or refreshes the sender's channel possession and then acts with the holder's own authority (holder_contact, exact scopes waitlist.join / waitlist.manage, locked FOR SHARE in the command transaction) without waitlist.subject_override, while client-to-client Representations never reach the waitlist and another number gets 403; waitlist_list_mine requires the header and returns only active entries (at most 50) of the current possessor of the sender's own number with their open, unexpired offers."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-COMMUNICATION-SUMMARY-001"
+statement = "communications_summary_read (communications.read_summary) counts only the caller tenant's CommunicationTasks whose scheduled send time COALESCE(not_before, created_at) falls in [window_start, window_end) of at most 92 days, by purpose, task status and the status of the latest delivery attempt (not_attempted when none), and returns no content, recipient or render context."
+severity = "medium"
+required_evidence = ["invariant", "contract"]
+risk = []

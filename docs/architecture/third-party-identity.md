@@ -2,14 +2,15 @@
 
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
 `0010_third_party_consent`, `0011_holder_secretary_authority`,
-`0012_holder_request_authority`). Product direction:
+`0012_holder_request_authority`, `0013_holder_waitlist_authority`). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
 `INV-PARTY-REPRESENTATION-001`, `INV-PARTY-RELATIONSHIP-001`,
 `INV-THIRD-PARTY-CONSENT-001`, `INV-CHANNEL-POSSESSION-001`,
 `INV-RESERVATION-BOOKED-BY-001`, `INV-HOLDER-RESERVATIONS-001`, `INV-SLOT-FILTER-001`,
-`INV-CATALOG-PRODUCT-OFFERING-001`, `INV-HOLDER-REQUEST-AUTHORITY-001`.
+`INV-CATALOG-PRODUCT-OFFERING-001`, `INV-HOLDER-REQUEST-AUTHORITY-001`,
+`INV-HOLDER-WAITLIST-AUTHORITY-001`, `INV-COMMUNICATION-SUMMARY-001`.
 
 ## Model in one paragraph
 
@@ -95,7 +96,7 @@ All are HUMAN-staff-only (an AGENT holding the capability is refused with
 policy "accept third-party requests or not" can switch the `third_party_consent`
 purpose off with `communications_configure_channel_policy`.
 
-## Holder secretary contract (E1–E8)
+## Holder secretary contract (E1–E11)
 
 Final engine contract for `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md`.
 Every call that acts on a customer sends `X-RE-Inbound-Contact: whatsapp:<sender E.164>`
@@ -114,6 +115,21 @@ Every call that acts on a customer sends `X-RE-Inbound-Contact: whatsapp:<sender
 | E6 | (no new operation) | `appointments_book` with the header | existing | The Reservation stores the booking contact (immutable) and its possessor Party if any. The same number may then read, cancel and reschedule **that** Reservation (`booked_by`), for 180 days after booking, even when its Representation only covers `appointments.book` or it booked with the override. |
 | E7 | `catalog_manage_offerings` | `POST /v1/catalog/offerings` | `catalog.manage` | `duration_minutes` optional when `bookable=false` and `requestable=true`; optional `unit_label` (1..40, stored in `public_data.unit_label`); the per-unit price is `catalog_offering_booking_terms_configure` (amount, currency). Such products are never bookable (`appointments_find_slots` → `409 offering_not_bookable`). |
 | E8 | `requests_submit` | `POST /v1/requests/definitions/{request_key}/submit` | `requests.submit` | Optional header = the customer writing. With it, the named `requester_party_id` needs no `requests.party_override` when the sender currently possesses that Party's own number (the submit first attests, E5); audited `subject_authority`-style as `holder_contact`. Another number, a shared family number or a representative → `403 party_authority_required` (unless the actor also holds the override). Body unchanged: `{definition_version, payload, requester_party_id?, recipient_party_id?, participants?, correlations?}`; `201` with `{request_key, definition_version, request}`. |
+
+| E9 | `waitlist_join`, `waitlist_leave`, `waitlist_accept_offer`, `waitlist_decline_offer` | `POST /v1/waitlist`, `POST /v1/waitlist/{waitlist_entry_id}/leave`, `POST /v1/waitlist/offers/{slot_offer_id}/accept`, `POST /v1/waitlist/offers/{slot_offer_id}/decline` | `waitlist.join`, `waitlist.leave`, `waitlist.accept_offer`, `waitlist.decline_offer` (agent risk: reversible_write, reversible_write, external_commitment, reversible_write) | Optional header = the customer. With it the holder's own authority applies (`holder_contact`; attests first, E5) without `waitlist.subject_override`; Representations do not reach the waitlist; another number → `403 subject_authority_required`. Bodies unchanged: join `{offering_id, subject_party_id, location_id?, preferred_resource_id?, earliest_start?, latest_start?}` → 201; leave `{expected_revision, reason?}`; accept/decline `{expected_revision}` (accept returns the Reservation). |
+| E9 | `waitlist_list_mine` | `GET /v1/waitlist/mine` | `waitlist.read_own` (query) | Header required (`400` otherwise). Active entries (≤ 50, oldest first) of the current possessor of the sender's own number: `waitlist_entry_id`, `expected_revision`, `status`, `offering_id`, `offering_key`, `offering_display_name`, `subject_party_id`, `subject_display_name`, `location_id`, `earliest_start`, `latest_start`, `offers[{slot_offer_id, expected_revision, expires_at, start_at, end_at, location_id}]` (only `offered`, unexpired). `no-store`. |
+| E10 | `appointments_confirm_attendance` | `POST /v1/appointments/{reservation_id}/attendance` | `appointments.confirm_attendance` (agent risk: low_impact_write) | Body `{response: "accepted"|"declined", expected_revision}` where `expected_revision` is the Reservation revision (read it with `appointments_read` + header). With the header: holder, Representation (`appointments.manage`) or booked-by authority. Result `{reservation_id, reservation_revision, response_status, outcome_status, responded_at, checked_in_at, no_show_at}`. |
+| E11 | `communications_summary_read` | `GET /v1/communications/summary?window_start&window_end` | `communications.read_summary` (query, operator) | Window ≤ 92 days (`422` otherwise), timezone required. `{window_start, window_end, purposes[{purpose, total, by_task_status{pending, delivering, completed, cancelled, failed}, by_delivery_status{attempting, accepted, delivered, failed, ambiguous, not_attempted}}]}` counted by scheduled send time; only non-zero keys appear. No contents or recipients. For the owner dashboard (BFF). |
+
+**Reminder and attendance messages.** The `render_context` of `appointment_confirmation`,
+`appointment_reminder` (plus `minutes_before`) and `attendance_confirmation_request`
+already carries `reservation_id`, `start_at`, `end_at` and `location_id`; it deliberately
+does **not** carry the Reservation revision: the context is part of the dedupe identity of
+the task, so a revision that changes after an attendance answer would turn the next
+reconciliation into a dedupe conflict. `apps/channels` keeps `reservation_id`; the agent
+reads the current revision with `appointments_read` (header) right before calling
+`appointments_confirm_attendance`, which is also what makes a stale answer fail safely
+with the revision conflict instead of overwriting a newer state.
 
 Order of authority inside a Booking command with the header: attest (E5) → holder or
 client-to-client Representation → booked-by (existing Reservation, manage scope) →

@@ -981,3 +981,18 @@ evidence = ["contract"]
 guarantee = "INV-HOLDER-REQUEST-AUTHORITY-001"
 path = "tests/e2e/test_request_quote_definition.py"
 evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-WAITLIST-AUTHORITY-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-SUMMARY-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-RESERVATIONS-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["adversarial", "contract"]
