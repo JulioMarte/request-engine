@@ -160,6 +160,7 @@ uv run pytest \
   tests/db/test_staff_invitation_links.py \
   tests/db/test_staff_representation_delegation.py \
   tests/db/test_party_third_party_authority.py \
+  tests/db/test_holder_secretary_authority.py \
   tests/db/test_identity_governance_audit.py \
   tests/db/test_controller_policy_upgrade.py \
   tests/db/test_controller_policy_adoption_provenance.py \

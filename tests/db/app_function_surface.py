@@ -171,6 +171,14 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "p_principal_id uuid, p_represented_party_id uuid, p_scope_key text)"
     ),
     (
+        "request_engine.attest_inbound_contact_possession(p_organization_id uuid, "
+        "p_channel text, p_normalized_value text, p_principal_id uuid)"
+    ),
+    (
+        "request_engine.contact_possession_is_current(p_method text, "
+        "p_last_attested_at timestamp with time zone)"
+    ),
+    (
         "request_engine.lock_inbound_contact_party_authority(p_organization_id uuid, "
         "p_channel text, p_normalized_value text, p_subject_party_id uuid, p_scope_key text)"
     ),

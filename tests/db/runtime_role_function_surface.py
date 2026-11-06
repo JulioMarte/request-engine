@@ -17,6 +17,8 @@ EXPECTED_FUNCTIONS = {
         "request_engine.current_correlation_id()",
         "request_engine.current_organization_id()",
         "request_engine.lock_current_party_authority(uuid, uuid, uuid, text)",
+        "request_engine.attest_inbound_contact_possession(uuid, text, text, uuid)",
+        "request_engine.contact_possession_is_current(text, timestamp with time zone)",
         "request_engine.lock_inbound_contact_party_authority(uuid, text, text, uuid, text)",
         "request_engine.lookup_active_service_classification(text)",
         "request_engine.lookup_service_classification(uuid)",
@@ -92,6 +94,8 @@ EXPECTED_FUNCTIONS = {
             "bigint, uuid, uuid, jsonb, timestamp with time zone)"
         ),
         "request_engine.lock_current_party_authority(uuid, uuid, uuid, text)",
+        "request_engine.attest_inbound_contact_possession(uuid, text, text, uuid)",
+        "request_engine.contact_possession_is_current(text, timestamp with time zone)",
         "request_engine.lock_inbound_contact_party_authority(uuid, text, text, uuid, text)",
         "request_engine.read_discovery_booking_handoff(text)",
         "request_engine.resolve_current_party_authority(uuid, uuid, uuid, text)",

@@ -48,7 +48,7 @@ def _id(conn: PgConnection, query: str, params: tuple[object, ...]) -> UUID:
     return cast(UUID, row[0])
 
 
-def _organization(conn: PgConnection) -> tuple[UUID, UUID]:
+def seed_organization(conn: PgConnection) -> tuple[UUID, UUID]:
     key = f"tp-{uuid4().hex}"
     organization_id = _id(
         conn,
@@ -65,7 +65,7 @@ def _organization(conn: PgConnection) -> tuple[UUID, UUID]:
     return organization_id, staff_id
 
 
-def _party(conn: PgConnection, organization_id: UUID, name: str) -> UUID:
+def seed_party(conn: PgConnection, organization_id: UUID, name: str) -> UUID:
     return _id(
         conn,
         "INSERT INTO request_engine.parties (organization_id, party_kind, display_name) "
@@ -74,7 +74,7 @@ def _party(conn: PgConnection, organization_id: UUID, name: str) -> UUID:
     )
 
 
-def _contact(
+def seed_contact(
     conn: PgConnection,
     organization_id: UUID,
     party_id: UUID,
@@ -147,11 +147,13 @@ def _authority(
 
 
 def test_possession_is_unique_own_and_withdrawn_on_deactivation(admin_conn: PgConnection) -> None:
-    organization_id, staff_id = _organization(admin_conn)
-    mother, father, child = (_party(admin_conn, organization_id, n) for n in ("Ana", "Luis", "Mia"))
-    mother_phone = _contact(admin_conn, organization_id, mother)
-    father_phone = _contact(admin_conn, organization_id, father)
-    child_phone = _contact(admin_conn, organization_id, child, belongs_to=mother)
+    organization_id, staff_id = seed_organization(admin_conn)
+    mother, father, child = (
+        seed_party(admin_conn, organization_id, n) for n in ("Ana", "Luis", "Mia")
+    )
+    mother_phone = seed_contact(admin_conn, organization_id, mother)
+    father_phone = seed_contact(admin_conn, organization_id, father)
+    child_phone = seed_contact(admin_conn, organization_id, child, belongs_to=mother)
 
     _prove_possession(admin_conn, mother_phone, staff_id)
     with pytest.raises(psycopg.errors.UniqueViolation):
@@ -187,12 +189,12 @@ def test_possession_is_unique_own_and_withdrawn_on_deactivation(admin_conn: PgCo
 def test_inbound_contact_authority_holder_and_representative_paths(
     admin_conn: PgConnection, app_role_conn: PgConnection
 ) -> None:
-    organization_id, staff_id = _organization(admin_conn)
+    organization_id, staff_id = seed_organization(admin_conn)
     mother, child, stranger = (
-        _party(admin_conn, organization_id, n) for n in ("Ana", "Mia", "Otro")
+        seed_party(admin_conn, organization_id, n) for n in ("Ana", "Mia", "Otro")
     )
-    mother_phone = _contact(admin_conn, organization_id, mother)
-    _contact(admin_conn, organization_id, child, belongs_to=mother)
+    mother_phone = seed_contact(admin_conn, organization_id, mother)
+    seed_contact(admin_conn, organization_id, child, belongs_to=mother)
 
     # Registered and operator-verified, but possession never proven: no authority.
     assert _authority(app_role_conn, organization_id, mother) == []
@@ -267,10 +269,10 @@ def test_inbound_contact_authority_holder_and_representative_paths(
 def test_inbound_contact_authority_is_tenant_opaque(
     admin_conn: PgConnection, app_role_conn: PgConnection
 ) -> None:
-    first_org, first_staff = _organization(admin_conn)
-    second_org, _ = _organization(admin_conn)
-    holder = _party(admin_conn, first_org, "Ana")
-    _prove_possession(admin_conn, _contact(admin_conn, first_org, holder), first_staff)
+    first_org, first_staff = seed_organization(admin_conn)
+    second_org, _ = seed_organization(admin_conn)
+    holder = seed_party(admin_conn, first_org, "Ana")
+    _prove_possession(admin_conn, seed_contact(admin_conn, first_org, holder), first_staff)
 
     app_role_conn.execute(
         "SELECT set_config('request_engine.organization_id', %s, false)", (str(second_org),)
@@ -302,8 +304,10 @@ def test_inbound_contact_authority_is_tenant_opaque(
 def test_representation_grants_expire_and_are_revoked_never_rewritten(
     admin_conn: PgConnection,
 ) -> None:
-    organization_id, staff_id = _organization(admin_conn)
-    mother, child, other = (_party(admin_conn, organization_id, n) for n in ("Ana", "Mia", "Leo"))
+    organization_id, staff_id = seed_organization(admin_conn)
+    mother, child, other = (
+        seed_party(admin_conn, organization_id, n) for n in ("Ana", "Mia", "Leo")
+    )
 
     with pytest.raises(psycopg.errors.CheckViolation):
         _represent(
@@ -358,9 +362,9 @@ def test_representation_grants_expire_and_are_revoked_never_rewritten(
 def test_revocation_waits_for_admitted_authority_and_denies_the_next_check(
     admin_conn: PgConnection, app_role_conn_factory: Callable[[], PgConnection]
 ) -> None:
-    organization_id, staff_id = _organization(admin_conn)
-    mother, child = (_party(admin_conn, organization_id, n) for n in ("Ana", "Mia"))
-    mother_phone = _contact(admin_conn, organization_id, mother)
+    organization_id, staff_id = seed_organization(admin_conn)
+    mother, child = (seed_party(admin_conn, organization_id, n) for n in ("Ana", "Mia"))
+    mother_phone = seed_contact(admin_conn, organization_id, mother)
     _prove_possession(admin_conn, mother_phone, staff_id)
     grant = _represent(admin_conn, organization_id, staff_id, mother, child)
 

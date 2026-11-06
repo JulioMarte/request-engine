@@ -83,13 +83,13 @@ class World:
         org = sandbox.organization_id
         self.agent_id = self._principal("agent")
         self.staff_id = self._principal("human")
-        self.juan = self._party("Juan Pérez")
-        self.ana = self._party("Ana Gómez")
-        self.mia = self._party("Mia Pérez")
-        self.juan_phone = self._contact(self.juan, JUAN)
-        self.ana_phone = self._contact(self.ana, ANA)
+        self.juan = self.add_party("Juan Pérez")
+        self.ana = self.add_party("Ana Gómez")
+        self.mia = self.add_party("Mia Pérez")
+        self.juan_phone = self.add_contact(self.juan, JUAN)
+        self.ana_phone = self.add_contact(self.ana, ANA)
         # The family registered the child with the mother's number.
-        self.mia_phone = self._contact(self.mia, ANA)
+        self.mia_phone = self.add_contact(self.mia, ANA)
         self.actors = {
             "agent": ActorContext(
                 organization_id=org,
@@ -132,7 +132,7 @@ class World:
         assert row is not None
         return cast(UUID, row[0])
 
-    def _party(self, name: str) -> UUID:
+    def add_party(self, name: str) -> UUID:
         row = self.conn.execute(
             "INSERT INTO request_engine.parties (organization_id, party_kind, display_name, "
             "source_kind) VALUES (%s, 'person', %s, 'operator') RETURNING id",
@@ -141,7 +141,7 @@ class World:
         assert row is not None
         return cast(UUID, row[0])
 
-    def _contact(self, party_id: UUID, value: str) -> UUID:
+    def add_contact(self, party_id: UUID, value: str) -> UUID:
         row = self.conn.execute(
             "INSERT INTO request_engine.party_contact_points (organization_id, party_id, "
             "channel, normalized_value, verified, source_kind) "
@@ -238,7 +238,9 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         )
         assert malformed.status_code == 400, malformed.text
 
-        # Operator-entered (verified=true) but possession never proven: no authority.
+        # Operator-entered (verified=true) on a number two Parties list as their own: the
+        # channel cannot tell who writes (E5), so possession is never proven.
+        world.add_contact(world.add_party("Juan (hermano)"), JUAN)
         unproven = await _book(
             client, slots[0]["option_id"], world.juan, token="agent", contact=JUAN
         )
@@ -332,14 +334,21 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         assert child_authority["acting_party_id"] == str(world.ana)
         assert child_authority["party_representation_id"] is not None
 
-        # Exact scope: the book grant does not let the mother cancel.
+        # Exact scope: the book grant does not let the mother cancel an appointment she
+        # did not book herself (reception booked it, without her number). Her own
+        # booking is manageable through booked-by (E6), not through the grant.
+        by_reception = await _book(
+            client, slots[4]["option_id"], world.mia, token="override-agent", contact=None
+        )
+        assert by_reception.status_code in (200, 201), by_reception.text
+        reception_reservation = by_reception.json()
         cancel = await client.post(
-            f"/v1/appointments/{child_reservation['id']}/cancel",
-            json={"expected_revision": child_reservation["revision"]},
+            f"/v1/appointments/{reception_reservation['id']}/cancel",
+            json={"expected_revision": reception_reservation["revision"]},
             headers=_headers("agent", f"cancel-{uuid4().hex}", contact=ANA),
         )
         assert cancel.status_code == 403, cancel.text
-        assert _reservation(e2e_admin_conn, child_reservation["id"])[0] == "confirmed"
+        assert _reservation(e2e_admin_conn, reception_reservation["id"])[0] == "confirmed"
 
         # Revocation denies the very next command.
         representation_id = grant.json()["representations"][0]["representation_id"]
