@@ -18,6 +18,10 @@ from request_engine.modules.booking.api.models import (
     ReservationReadView,
     ReservationView,
 )
+from request_engine.modules.booking.api.slot_filter_params import (
+    LOCAL_TIME_PATTERN as _LOCAL_TIME_PATTERN,
+)
+from request_engine.modules.booking.api.slot_filter_params import slot_start_filter
 from request_engine.modules.booking.application import errors as booking_errors
 from request_engine.modules.booking.application.authority import SUBJECT_OVERRIDE_PERMISSION
 from request_engine.modules.booking.application.commands.add_appointment_note import (
@@ -94,8 +98,32 @@ def create_router(
         location_id: UUID | None = None,
         resource_id: UUID | None = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        weekdays: Annotated[
+            list[str] | None,
+            Query(
+                description=(
+                    "Only slots starting on these ISO weekdays (1 = Monday .. 7 = Sunday) in "
+                    "the slot's location timezone; repeat the parameter or separate by commas."
+                ),
+            ),
+        ] = None,
+        local_time_from: Annotated[
+            str | None,
+            Query(
+                pattern=_LOCAL_TIME_PATTERN,
+                description="Only slots starting at or after this local HH:MM (inclusive).",
+            ),
+        ] = None,
+        local_time_to: Annotated[
+            str | None,
+            Query(
+                pattern=_LOCAL_TIME_PATTERN,
+                description="Only slots starting before this local HH:MM (exclusive).",
+            ),
+        ] = None,
     ) -> tuple[AppointmentSlotView, ...]:
         require_capability(actor, "appointments.find_slots")
+        start_filter = slot_start_filter(weekdays, local_time_from, local_time_to)
         result = await find_appointment_slots.find_appointment_slots(
             availability_reader,
             find_appointment_slots.FindAppointmentSlotsQuery(
@@ -106,6 +134,7 @@ def create_router(
                 location_id=location_id,
                 resource_id=resource_id,
                 limit=limit,
+                start_filter=start_filter,
             ),
         )
         return tuple(
@@ -245,8 +274,10 @@ def create_router(
         tool_audiences=("operator",),
         summary="Find appointment slots",
         description=(
-            "Find bookable appointment options for an offering version in a time window. "
-            "Each returned option_id is a signed, short-lived token used to book or reschedule."
+            "Find bookable appointment options for an offering version in a time window, "
+            "earliest first. Optional weekdays and local_time_from/local_time_to filter slot "
+            "starts in the location timezone before the limit is applied. Each returned "
+            "option_id is a signed, short-lived token used to book or reschedule."
         ),
         response_model=tuple[AppointmentSlotView, ...],
         response_model_exclude_none=True,

@@ -255,3 +255,13 @@ that resolves nothing do the operator override and the Principal's own Represent
 apply, unchanged. `consented_changes` is the published port the Requests consent envelope
 uses to execute a holder-consented change; it never sets the override. See
 `docs/architecture/third-party-identity.md`.
+
+## Slot search filters
+
+`appointments_find_slots` accepts optional `weekdays` (ISO 1 = Monday .. 7 = Sunday,
+repeated or comma-separated) and `local_time_from` / `local_time_to` (`HH:MM`, from
+inclusive, to exclusive) on the slot **start**, evaluated in the timezone of the slot's
+Location (`domain/slot_filters.py`). The filter runs inside the slot enumeration, before
+`limit` counts a slot, so a busy calendar months out returns the first matching slots in
+one call; order stays earliest first. Invalid values or an empty range return 422.
+

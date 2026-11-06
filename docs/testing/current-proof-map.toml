@@ -935,3 +935,9 @@ evidence = ["invariant", "adversarial"]
 guarantee = "INV-THIRD-PARTY-CONSENT-001"
 path = "tests/e2e/test_third_party_authority_http.py"
 evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-SLOT-FILTER-001"
+path = "tests/e2e/test_appointment_slot_filters.py"
+evidence = ["invariant", "contract"]
+

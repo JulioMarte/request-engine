@@ -708,3 +708,11 @@ statement = "A third party's cancel/reschedule request for somebody else's appoi
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security", "provenance"]
+
+[[guarantees]]
+id = "INV-SLOT-FILTER-001"
+statement = "appointments_find_slots optionally filters slot starts by ISO weekdays (1-7, repeated or comma-separated) and a local wall-clock range [local_time_from, local_time_to) in HH:MM, both evaluated in the timezone of the Location the slot would be booked at; the filter only narrows which bookable options are returned (availability, terms and booking rules are unchanged), is applied before limit (1..200) so limit counts matching slots, keeps earliest-first order, and malformed or empty ranges are rejected with 422 instead of being ignored."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["capacity"]
+

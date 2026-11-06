@@ -3,7 +3,7 @@ import json
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from itertools import product
 from typing import cast
 from uuid import UUID
@@ -368,6 +368,8 @@ def _contextual_slots(
         ]
         for combination in product(*choices_by_requirement):
             location_id = _slot_location(query.location_id, combination)
+            if not _matches_start_filter(query, combination, location_id, start_at):
+                continue
             slot = _contextual_slot(
                 combination,
                 offering_version_id=query.offering_version_id,
@@ -383,6 +385,25 @@ def _contextual_slots(
             if len(slots) >= query.limit:
                 return tuple(slots)
     return tuple(slots)
+
+
+def _matches_start_filter(
+    query: FindAppointmentSlotsQuery,
+    combination: tuple[_CandidateResource, ...],
+    location_id: UUID | None,
+    start_at: datetime,
+) -> bool:
+    """Apply the caller's weekday/local-time filter before the limit counts a slot."""
+
+    start_filter = query.start_filter
+    if start_filter is None or not start_filter.active or location_id is None:
+        return True
+    timezone = next(
+        candidate.location.timezone
+        for candidate in combination
+        if candidate.location_id == location_id
+    )
+    return start_filter.matches(start_at, timezone)
 
 
 def _contextual_slot(

@@ -59,6 +59,11 @@ executes the change with the holder's authority.
    verified number. Retrying with the same `Idempotency-Key` is safe and never changes the
    appointment twice; a request left `accepted` (crash) is resumed by retrying.
 5. **Status**: `GET /v1/third-party-consent-requests/{id}` (`third_party_consent_read`).
+6. **Slot search filters** (owner-approved follow-up, `INV-SLOT-FILTER-001`):
+   `appointments_find_slots` takes `weekdays=2` (ISO, repeatable or `2,4`) and
+   `local_time_from=08:00&local_time_to=12:00` (location timezone, to exclusive). The
+   filter applies before `limit`, so one call over a long window replaces paging in
+   14-day windows; keep the code-side filter only as a fallback.
 
 The MCP tool gateway never forwards `X-RE-Inbound-Contact`; tool calls run without
 holder authority.
@@ -93,7 +98,6 @@ purpose off with `communications_configure_channel_policy`.
 - Email consent: there is no engine email transport for CommunicationTasks (all
   channels go through the webhook provider), so the consent message is WhatsApp only.
 - No date of birth or legal name on Party (doc 38 §7 anti-goal; undecided).
-- `appointments_find_slots` is unchanged on purpose (the owner is measuring it).
 - No sweeper expires pending consent requests; expiry is applied when someone answers
   or a new request is made for the same Reservation, and reads show the stored status.
 - Classification and possession changes are audited but do not append
