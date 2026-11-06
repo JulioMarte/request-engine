@@ -3,6 +3,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from request_engine.modules.booking.contracts.attendance import ReservationAttendanceState
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +16,7 @@ class RecordAttendanceResponseCommand:
     idempotency_key: str
     expected_revision: int
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class RecordAttendanceResponseHandler(Protocol):

@@ -257,8 +257,10 @@ def create_router(
         body: AttendanceResponseBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> AttendanceStateView:
         require_capability(actor, "appointments.confirm_attendance")
+        sender = admit_inbound_contact(inbound_contact, actor)
         attendance = await record_attendance_response(
             attendance_handler,
             RecordAttendanceResponseCommand(
@@ -270,6 +272,7 @@ def create_router(
                 idempotency_key=idempotency_key,
                 expected_revision=body.expected_revision,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=sender,
             ),
         )
         return AttendanceStateView.from_contract(attendance)
@@ -369,6 +372,13 @@ def create_router(
         attendance_response,
         capability="appointments.confirm_attendance",
         methods=["POST"],
+        operation_id="appointments_confirm_attendance",
+        summary="Record the holder's answer to an attendance confirmation request",
+        description=(
+            "accepted or declined, with expected_revision = the Reservation revision "
+            "(appointments_read). With X-RE-Inbound-Contact the holder's own authority "
+            "applies (holder, client-to-client Representation or booked-by)."
+        ),
         response_model=AttendanceStateView,
     )
     add_arrival_estimate_routes(router, arrival_estimate_handler, actor_resolver)
