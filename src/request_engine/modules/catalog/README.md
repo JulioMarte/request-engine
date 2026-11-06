@@ -249,3 +249,22 @@ The configuration reads keep returning coordinates as decimal strings (unchanged
 
 No map link is stored: clients build one from the coordinates. Media (photos,
 videos, PDF spec sheets) is a separate, not implemented proposal: ADR 0022.
+
+## Products priced per unit (2026-11-06)
+
+Not every offering is an appointment. A hardware-store product ("pintura blanca",
+sold per "galón") is created through `catalog_manage_offerings` with
+`bookable=false`, `requestable=true`, no `duration_minutes` and an optional
+`unit_label` (trimmed, 1-40 characters), stored on the version as
+`public_data.unit_label`. Its per-unit price is the ordinary version booking terms
+(`catalog_offering_booking_terms_configure`, amount + currency); customers ask for it
+through Requests, and `appointments_find_slots` rejects it with
+`offering_not_bookable`.
+
+Rules (typed `invalid_catalog_input` 422): a bookable offering still requires
+`duration_minutes` 1-1440; an offering without a duration must be requestable;
+a blank `unit_label` is rejected. Resource requirements stay optional.
+`catalog_offering_version_supersede` copies `public_data` (so the label survives a
+price change) and keeps a null duration. `unit_label` enters the create fingerprint
+only when sent, so existing callers' idempotency fingerprints are unchanged.
+Guarantee: `INV-CATALOG-PRODUCT-OFFERING-001`.

@@ -4,6 +4,8 @@ from uuid import UUID
 
 from request_engine.modules.catalog.application.errors import CatalogInvalidInput
 
+MAX_DURATION_MINUTES = 1440
+
 
 @dataclass(frozen=True, slots=True)
 class CreateResourceCapabilityCommand:
@@ -57,13 +59,14 @@ class CreateOfferingCommand:
     offering_key: str
     display_name: str
     description: str | None
-    duration_minutes: int
+    duration_minutes: int | None
     bookable: bool
     requestable: bool
     slot_step_minutes: int
     requirements: tuple[OfferingRequirementInput, ...]
     reservation_policy: ReservationPolicyInput
     idempotency_key: str
+    unit_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,14 +105,32 @@ async def create_offering(
         raise CatalogInvalidInput("idempotency_key is required")
     if not command.offering_key.strip() or not command.display_name.strip():
         raise CatalogInvalidInput("offering_key and display_name are required")
-    if command.duration_minutes <= 0 or command.slot_step_minutes <= 0:
-        raise CatalogInvalidInput("duration_minutes and slot_step_minutes must be positive")
+    _validate_duration(command)
+    if command.unit_label is not None and not 1 <= len(command.unit_label.strip()) <= 40:
+        raise CatalogInvalidInput("unit_label must contain between 1 and 40 characters")
     if len({item.capability_id for item in command.requirements}) != len(command.requirements):
         raise CatalogInvalidInput("requirements must not repeat capability_id")
     if any(item.quantity <= 0 for item in command.requirements):
         raise CatalogInvalidInput("requirement quantity must be positive")
     _validate_reservation_policy(command.reservation_policy)
     return await handler.create_offering(command)
+
+
+def _validate_duration(command: CreateOfferingCommand) -> None:
+    # A bookable offering consumes capacity for a duration; a non-bookable
+    # product (priced per unit, quoted through Requests) may have none, but then
+    # it must at least be requestable or it could never be used.
+    if command.slot_step_minutes <= 0:
+        raise CatalogInvalidInput("slot_step_minutes must be positive")
+    duration = command.duration_minutes
+    if duration is not None and not 1 <= duration <= MAX_DURATION_MINUTES:
+        raise CatalogInvalidInput("duration_minutes must be between 1 and 1440")
+    if duration is None and command.bookable:
+        raise CatalogInvalidInput("duration_minutes is required when bookable is true")
+    if duration is None and not command.requestable:
+        raise CatalogInvalidInput(
+            "an offering without duration_minutes must be requestable when it is not bookable"
+        )
 
 
 def _validate_reservation_policy(policy: ReservationPolicyInput) -> None:

@@ -77,12 +77,26 @@ class OfferingBody(BaseModel):
     offering_key: str = Field(min_length=1, max_length=160)
     display_name: str = Field(min_length=1, max_length=200)
     description: str | None = None
-    duration_minutes: int = Field(gt=0, le=1440)
+    duration_minutes: int | None = Field(
+        default=None,
+        gt=0,
+        le=1440,
+        description=(
+            "Required when bookable is true. A non-bookable product may omit it; "
+            "without a duration it must be requestable."
+        ),
+    )
     bookable: bool = True
     requestable: bool = True
     slot_step_minutes: int = Field(default=30, gt=0, le=1440)
     requirements: tuple[OfferingRequirementBody, ...] = ()
     reservation_policy: ReservationPolicyBody = ReservationPolicyBody()
+    unit_label: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=40,
+        description="Sale unit for per-unit priced products, e.g. 'galón' or 'caja de 100'.",
+    )
 
 
 class BookingAttendancePolicyBody(BaseModel):
@@ -242,6 +256,7 @@ def create_bootstrap_router(
                     slot_recovery_minimum_lead_minutes=(policy.slot_recovery_minimum_lead_minutes),
                 ),
                 idempotency_key=idempotency_key,
+                unit_label=body.unit_label,
             ),
         )
         return OfferingBootstrapView.model_validate(result)
