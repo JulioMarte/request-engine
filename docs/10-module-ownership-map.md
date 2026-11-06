@@ -126,7 +126,7 @@ The executable source of truth for allowed synchronous Python edges is `tests/ar
 tenancy              -> none
 platform_configuration -> none
 catalog              -> none
-requests             -> tenancy
+requests             -> booking, tenancy
 booking              -> catalog, tenancy
 queue                -> booking, tenancy
 communications       -> booking, platform_configuration
@@ -138,6 +138,11 @@ operational_copilot  -> booking, catalog, discovery, live_capacity,
                         operational_recovery, queue, tenancy
 onboarding            -> booking, catalog, communications, queue, tenancy
 ```
+
+`requests -> booking` exists for one contract only: the third-party consent envelope
+executes the holder's consented cancel/reschedule through
+`booking.contracts.consented_changes` (Booking keeps the mutation, its transaction and
+its authority check; see `architecture/third-party-identity.md`).
 
 Permission is not usage and does not transfer ownership. Every cross-module import must still use the target module’s supported `contracts` surface. The actual dependency graph must remain acyclic.
 

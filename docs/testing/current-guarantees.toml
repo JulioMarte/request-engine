@@ -680,3 +680,31 @@ statement = "Administrative admission accepts a recent verified normal password 
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
+
+[[guarantees]]
+id = "INV-CONTACT-POSSESSION-001"
+statement = "A contact point's possession state is separate from its operator-entered verified flag: only a current HUMAN actor holding parties.verify_contact_possession records (staff_attested, with provenance) or withdraws it, only on an active contact point that belongs to its own Party; at most one possession-verified contact point exists per tenant, channel and normalized value; deactivating the contact point withdraws possession. A channel-attested inbound contact (X-RE-Inbound-Contact, admitted only for actors holding channels.attest_inbound_contact and rejected when malformed) is holder authority for appointments.book/appointments.manage over that Party, resolved FOR SHARE inside the Booking transaction and audited as holder_contact with the contact point and acting Party; an operator-entered, shared-family or another Party's number grants nothing, and possession withdrawal or contact deactivation waits for an admitted command and denies the next one. The operator override (appointments.subject_override) keeps working and applies only when no attested holder authority resolves."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-PARTY-REPRESENTATION-001"
+statement = "A client-to-client Representation lets a representative Party act for one represented Party only with one exact scope (appointments.book or appointments.manage), only between valid_from and a mandatory valid_until at most 19 years later, only through the representative's own possession-verified attested contact, and never transitively; delegated authority is the intersection of the calling actor's capability and that grant. Grants and revocations are HUMAN-staff-only commands (parties.manage_representations, never an AGENT) that record who granted, why and the grant source, are idempotent and audited; grant facts are immutable, rows are never deleted, the only transition is active to revoked, and a revocation waits for an admitted command and denies the next one."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-PARTY-RELATIONSHIP-001"
+statement = "A Party-to-Party relationship (partner, guardian, child, caregiver, emergency_contact) records its source, provenance, validity and revocation as immutable history (only active to revoked, no DELETE, one active row per link and kind) and is informative only: no authority path reads it, so a relationship without a Representation grants nothing."
+severity = "high"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-THIRD-PARTY-CONSENT-001"
+statement = "A third party's cancel/reschedule request for somebody else's appointment changes nothing on the Reservation: it records the requester (attested contact, resolved Party, declared name), the holder and the frozen action, verifies the Reservation status, revision and any option now, and in the same transaction creates exactly one third_party_consent CommunicationTask pinned to the holder's possession-verified WhatsApp contact point (refusing with holder_unreachable and recording nothing otherwise); at most one live request exists per Reservation and requests expire within 7 days. Only an answer attested from the holder's own possession-verified contact point (not a representative's, not the requester's) before the expiry is accepted; a decline or an expired request executes nothing; an acceptance executes the Booking command with the holder's contact authority and never with the operator override, under an idempotency key derived from the request, so replaying the answer or resuming an accepted-but-unfinished request cannot change the appointment twice; every step audits who asked and on whose behalf."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security", "provenance"]

@@ -35,7 +35,7 @@ The executable source is `tests/architecture/dependency_policy.py`. The test dis
 | `tenancy` | none |
 | `platform_configuration` | none |
 | `catalog` | none |
-| `requests` | `tenancy` |
+| `requests` | `booking` (consented-change port only), `tenancy` |
 | `booking` | `catalog`, `tenancy` |
 | `queue` | `booking`, `tenancy` |
 | `communications` | `booking`, `platform_configuration` |

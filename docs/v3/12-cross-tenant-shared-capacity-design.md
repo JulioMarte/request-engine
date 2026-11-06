@@ -287,3 +287,14 @@ change shared-capacity semantics: capability replacement locks only the
 tenant-local Resource `FOR UPDATE` (the same first lock `guard_capacity_claim`
 takes), never touches CapacityClaims or `shared_capacity_claim_links`, and never
 locks a `SharedCapacityIdentity` root. Rename is a label precondition only.
+
+## Note (2026-11-06): holder authority from an attested inbound contact
+
+`reservation_commands.py`, `commitment_commands.py` and `booking/api/__init__.py` now pass
+an optional channel-attested inbound contact into the subject-authority check
+(`architecture/third-party-identity.md`) and `install_http` returns the holder-consented
+change port. The authority check still runs before any Resource lock in the same
+transaction and adds only `FOR SHARE` locks on tenant-local Party, contact point and
+Representation rows; capacity identity, serialization roots, lock order and privacy
+semantics of shared capacity are unchanged.
+
