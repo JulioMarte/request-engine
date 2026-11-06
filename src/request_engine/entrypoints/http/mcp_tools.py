@@ -15,9 +15,12 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import quote
 
+from request_engine.platform.security.inbound_contact import INBOUND_CONTACT_HEADER
+
 MCP_TOOL_AUDIENCE = "operator"
 IDEMPOTENCY_ARGUMENT = "idempotency_key"
 IDEMPOTENCY_HEADER = "Idempotency-Key"
+
 TENANT_HEADER = "X-RE-Organization-ID"
 _IDEMPOTENCY_DESCRIPTION = (
     "Unique key for this intended change; reuse the same key only when retrying the same change."
@@ -147,6 +150,10 @@ def project_tool(openapi: Mapping[str, object], pointer: str, tool_name: str) ->
             return None
         if location == "header" and name.lower() == TENANT_HEADER.lower():
             continue  # supplied by the trusted connection path, never by the model
+        if location == "header" and name.lower() == INBOUND_CONTACT_HEADER.lower():
+            # A channel adapter's sender attestation; the gateway never forwards one
+            # and the model must never author it, so tool calls run without it.
+            continue
         if location == "header" and name.lower() == IDEMPOTENCY_HEADER.lower():
             idempotency = True
             idempotency_required = parameter.get("required") is True

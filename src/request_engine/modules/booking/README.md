@@ -242,3 +242,16 @@ audit and a PII-free outbox fact (`resource.updated.v1`,
   exceptions no longer affect slot search, and `booking_resource_exception_list`
   projects the real `active` value. The Resource must be active to change its
   exceptions, as before.
+
+## Holder authority from an attested inbound contact (S4)
+
+`appointments_book`, `appointments_cancel` and `appointments_reschedule` accept the
+optional `X-RE-Inbound-Contact` header (`channels.attest_inbound_contact` required). Inside
+the command transaction `require_subject_authority` first resolves
+`request_engine.lock_inbound_contact_party_authority`: a current possession-verified own
+contact point of the subject (`mode = holder_contact`) or of a Party holding an exact-scope
+client-to-client Representation of the subject (`mode = party_representation`). Only when
+that resolves nothing do the operator override and the Principal's own Representation
+apply, unchanged. `consented_changes` is the published port the Requests consent envelope
+uses to execute a holder-consented change; it never sets the override. See
+`docs/architecture/third-party-identity.md`.

@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 from request_engine.platform.public_contacts import PublicContactValidationError
+from request_engine.platform.security.inbound_contact import InboundContactInvalid
 from request_engine.platform.security.operational_authority import OperationalAuthorityRequired
 
 
@@ -43,6 +44,19 @@ async def public_contact_validation_error_handler(
         status.HTTP_422_UNPROCESSABLE_CONTENT,
         ErrorBody(
             code="public_contact_invalid",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+        ),
+    )
+
+
+async def inbound_contact_invalid_handler(_: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, InboundContactInvalid):
+        raise exc
+    return _response(
+        status.HTTP_400_BAD_REQUEST,
+        ErrorBody(
+            code="inbound_contact_invalid",
             message=str(exc),
             resolution=ErrorResolution.FIX_REQUEST,
         ),

@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.booking.contracts.appointments import Reservation
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +15,7 @@ class CancelReservationCommand:
     expected_revision: int
     reason: str | None = None
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class CancelReservationHandler(Protocol):

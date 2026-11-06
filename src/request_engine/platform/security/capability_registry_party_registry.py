@@ -81,6 +81,50 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         CapabilityExposure.OPERATOR,
         "Adopt a consented portable identity into a new tenant-owned Party.",
     ),
+    command_capability(
+        "parties.classify_contact_point",
+        CapabilityExposure.OPERATOR,
+        "Set a contact point's role and whether the number belongs to another Party.",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "parties.verify_contact_possession",
+        CapabilityExposure.OPERATOR,
+        (
+            "Record or withdraw staff-attested proof that a Party holds one of its own "
+            "contact points; possession makes the contact point appointment authority."
+        ),
+        risk_class=OperationRiskClass.AUTHORITY_CHANGE,
+    ),
+    command_capability(
+        "parties.manage_relationships",
+        CapabilityExposure.OPERATOR,
+        "Record or revoke an informative Party-to-Party relationship; it grants nothing.",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "parties.manage_representations",
+        CapabilityExposure.OPERATOR,
+        (
+            "Grant or revoke an exact-scope, expiring client-to-client Representation "
+            "recorded by staff."
+        ),
+        risk_class=OperationRiskClass.AUTHORITY_CHANGE,
+    ),
+    query_capability(
+        "parties.read_relationships",
+        CapabilityExposure.PUBLIC,
+        "Read a Party's relationships and client-to-client Representations.",
+    ),
+    command_capability(
+        "channels.attest_inbound_contact",
+        CapabilityExposure.OPERATOR,
+        (
+            "Permission for a trusted channel adapter to attest the contact point an "
+            "inbound message came from (X-RE-Inbound-Contact)."
+        ),
+        runtime_available=False,
+    ),
     query_capability(
         "parties.lookup",
         CapabilityExposure.PUBLIC,

@@ -59,6 +59,10 @@ from request_engine.modules.tenancy.contracts.authority import PartyAuthorityRea
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 
 def create_router(
@@ -116,11 +120,13 @@ def create_router(
         body: BookAppointmentBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> ReservationView:
         require_capability(actor, "appointments.book")
         reservation = await book_selected_option(
             body=body,
             actor=actor,
+            inbound_contact=admit_inbound_contact(inbound_contact, actor),
             idempotency_key=idempotency_key,
             option_codec=option_codec,
             handoff_reader=discovery_handoff_reader,
@@ -155,8 +161,10 @@ def create_router(
         body: CancelReservationBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> ReservationView:
         require_capability(actor, "appointments.cancel")
+        attested_contact = admit_inbound_contact(inbound_contact, actor)
         reservation = await cancel_reservation(
             cancel_handler,
             CancelReservationCommand(
@@ -167,6 +175,7 @@ def create_router(
                 idempotency_key=idempotency_key,
                 expected_revision=body.expected_revision,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=attested_contact,
             ),
         )
         return ReservationView.from_contract(reservation)
@@ -176,8 +185,10 @@ def create_router(
         body: RescheduleReservationBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> ReservationView:
         require_capability(actor, "appointments.reschedule")
+        attested_contact = admit_inbound_contact(inbound_contact, actor)
         option = option_codec.decode(actor.organization_id, body.option_id)
         reservation = await reschedule_reservation(
             reschedule_handler,
@@ -196,6 +207,7 @@ def create_router(
                 idempotency_key=idempotency_key,
                 expected_revision=body.expected_revision,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=attested_contact,
             ),
         )
         return ReservationView.from_contract(reservation)

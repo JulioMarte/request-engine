@@ -29,6 +29,7 @@ from request_engine.entrypoints.http.native_auth_errors import (
     workload_authentication_error_handler,
 )
 from request_engine.entrypoints.http.operational_errors import (
+    inbound_contact_invalid_handler,
     operational_authority_required_handler,
     public_contact_validation_error_handler,
 )
@@ -68,6 +69,7 @@ from request_engine.platform.security.identity_resolution import (
     TenantContextAmbiguous,
     TenantContextRequired,
 )
+from request_engine.platform.security.inbound_contact import InboundContactInvalid
 from request_engine.platform.security.native_auth import NativeAuthenticationError
 from request_engine.platform.security.native_http import TenantContextInvalid
 from request_engine.platform.security.oidc_auth import OidcAuthenticationRequired
@@ -188,6 +190,7 @@ def add_global_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AgentRiskDenied, agent_risk_denied_handler)
     app.add_exception_handler(AgentBudgetExceeded, agent_budget_exceeded_handler)
     app.add_exception_handler(PublicContactValidationError, public_contact_validation_error_handler)
+    app.add_exception_handler(InboundContactInvalid, inbound_contact_invalid_handler)
     app.add_exception_handler(IdempotencyConflict, idempotency_conflict_handler)
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)

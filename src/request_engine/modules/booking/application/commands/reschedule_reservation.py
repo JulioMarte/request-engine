@@ -5,6 +5,7 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.booking.contracts.appointments import Reservation, ResourceChoice
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,7 @@ class RescheduleReservationCommand:
     expected_location_operational_revision: int
     expected_configuration_fingerprint: str
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class RescheduleReservationHandler(Protocol):

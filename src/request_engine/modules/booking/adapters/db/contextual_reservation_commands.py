@@ -156,6 +156,7 @@ class PostgresContextualReservationCommands:
                 subject_party_id=command.subject_party_id,
                 scope_key=BOOK_APPOINTMENT_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
 
             location_id = command.location_id

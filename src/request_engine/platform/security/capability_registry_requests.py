@@ -80,6 +80,30 @@ REQUEST_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
     ),
     command_capability(
+        "requests.request_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        (
+            "Record an appointment change a third party asked for and ask the holder "
+            "to consent from the holder's verified contact point; nothing changes yet."
+        ),
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "requests.respond_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        (
+            "Record the holder's answer, attested from the holder's own verified "
+            "contact point; a yes executes the change with the holder's authority."
+        ),
+        revision=RevisionPolicy.REQUIRED,
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    query_capability(
+        "requests.read_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        "Read the status and outcome of a third-party consent request.",
+    ),
+    command_capability(
         "requests.party_override",
         CapabilityExposure.OPERATOR,
         "Permission to operate on Requests without requester Party authority.",

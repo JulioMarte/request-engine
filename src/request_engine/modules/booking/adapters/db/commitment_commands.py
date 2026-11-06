@@ -110,6 +110,7 @@ class PostgresBookingCommitmentCommands:
                 subject_party_id=subject_party_id,
                 scope_key=MANAGE_APPOINTMENT_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             ensure_reservation_revision(
                 reservation_row, command.reservation_id, command.expected_revision

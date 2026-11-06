@@ -10,6 +10,7 @@ from request_engine.modules.booking.application.errors import (
     OfferingVersionNotFound,
 )
 from request_engine.modules.booking.contracts.appointments import Reservation, ResourceChoice
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +30,7 @@ class BookAppointmentCommand:
     expected_configuration_fingerprint: str
     origin_request_id: UUID | None = None
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class BookAppointmentHandler(Protocol):

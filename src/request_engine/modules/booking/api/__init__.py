@@ -18,6 +18,9 @@ from request_engine.modules.booking.adapters.db.capacity_error_boundary import (
     CapacitySafeBookingCommitmentCommands,
     CapacitySafeReservationCommands,
 )
+from request_engine.modules.booking.adapters.db.consented_change_port import (
+    PostgresConsentedChangeBookingPort,
+)
 from request_engine.modules.booking.adapters.db.contextual_config_commands import (
     PostgresContextualConfigCommands,
 )
@@ -75,6 +78,7 @@ from request_engine.modules.booking.application.operational_errors import (
     ResourceLocationAssignmentRevisionConflict,
 )
 from request_engine.modules.booking.contracts.appointment_options import AppointmentOptionCodec
+from request_engine.modules.booking.contracts.consented_changes import ConsentedChangeBookingPort
 from request_engine.modules.tenancy.contracts.authority import PartyAuthorityReader
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.http import ActorResolver
@@ -88,7 +92,12 @@ def install_http(
     party_authority_reader: PartyAuthorityReader,
     appointment_option_signing_key: bytes | None = None,
     appointment_option_codec: AppointmentOptionCodec | None = None,
-) -> None:
+) -> ConsentedChangeBookingPort:
+    """Install Booking HTTP and return the holder-consented change port.
+
+    The port shares the option codec used by the HTTP surface, so a consent
+    request verifies the very same option tokens the slot search issues.
+    """
     if appointment_option_codec is not None and appointment_option_signing_key is not None:
         raise ValueError("provide appointment option codec or signing key, not both")
     option_codec = appointment_option_codec
@@ -129,6 +138,7 @@ def install_http(
             actor_resolver=actor_resolver,
         )
     )
+    return PostgresConsentedChangeBookingPort(session_factory, option_codec)
 
 
 def install_operational_http(
