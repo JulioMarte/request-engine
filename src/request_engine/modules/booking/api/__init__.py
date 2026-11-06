@@ -30,6 +30,9 @@ from request_engine.modules.booking.adapters.db.contextual_supply_lifecycle_comm
 from request_engine.modules.booking.adapters.db.contextual_terms_supersession_commands import (
     PostgresContextualTermsSupersessionCommands,
 )
+from request_engine.modules.booking.adapters.db.holder_reservation_reader import (
+    PostgresHolderReservationReader,
+)
 from request_engine.modules.booking.adapters.db.reservation_reader import PostgresReservationReader
 from request_engine.modules.booking.adapters.db.resource_creation_commands import (
     PostgresResourceCreationCommands,
@@ -130,6 +133,7 @@ def install_http(
             reservation_reader=PostgresReservationReader(session_factory),
             authority_reader=party_authority_reader,
             actor_resolver=actor_resolver,
+            holder_reader=PostgresHolderReservationReader(session_factory),
         )
     )
     app.include_router(

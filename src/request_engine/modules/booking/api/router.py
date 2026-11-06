@@ -8,6 +8,9 @@ from request_engine.modules.booking.api.appointment_note_routes import add_appoi
 from request_engine.modules.booking.api.arrival_estimate_routes import add_arrival_estimate_routes
 from request_engine.modules.booking.api.dependencies import IdempotencyKey
 from request_engine.modules.booking.api.discovery_booking import book_selected_option
+from request_engine.modules.booking.api.holder_reservation_routes import (
+    add_holder_reservation_routes,
+)
 from request_engine.modules.booking.api.models import (
     AppointmentSlotView,
     AttendanceResponseBody,
@@ -53,6 +56,9 @@ from request_engine.modules.booking.application.queries.get_reservation_status i
     ReservationReader,
     get_reservation_status,
 )
+from request_engine.modules.booking.application.queries.holder_reservations import (
+    HolderReservationReader,
+)
 from request_engine.modules.booking.application.queries.list_appointment_notes import (
     NOTES_READ_CAPABILITY,
     AppointmentNoteReader,
@@ -84,6 +90,7 @@ def create_router(
     reservation_reader: ReservationReader,
     authority_reader: PartyAuthorityReader,
     actor_resolver: ActorResolver,
+    holder_reader: HolderReservationReader | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/appointments", tags=["appointments"])
 
@@ -166,8 +173,10 @@ def create_router(
     async def reservation_status(
         reservation_id: UUID,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        inbound_contact: InboundContactHeader = None,
     ) -> ReservationReadView:
         require_capability(actor, "appointments.read")
+        sender = admit_inbound_contact(inbound_contact, actor)
         reservation = await get_reservation_status(
             reservation_reader,
             authority_reader,
@@ -175,6 +184,8 @@ def create_router(
             principal_id=actor.principal_id,
             reservation_id=reservation_id,
             allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+            sender=sender,
+            holder_reader=holder_reader,
         )
         if reservation is None:
             raise booking_errors.ReservationNotFound(reservation_id)
@@ -299,6 +310,11 @@ def create_router(
         response_model=ReservationView,
         status_code=status.HTTP_201_CREATED,
     )
+    # Registered before "/{reservation_id}" so "mine" is never parsed as an id.
+    if holder_reader is not None:
+        add_holder_reservation_routes(
+            router, reader=holder_reader, authenticated_actor=authenticated_actor
+        )
     add_capability_route(
         router,
         "/{reservation_id}",

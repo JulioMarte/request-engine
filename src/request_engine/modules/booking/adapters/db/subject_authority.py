@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
@@ -8,6 +9,8 @@ from request_engine.modules.booking.application.errors import SubjectAuthorityRe
 from request_engine.modules.booking.contracts.arrival_estimates import ArrivalEstimateSource
 from request_engine.modules.tenancy.contracts.authority import AuthorityKind
 from request_engine.platform.security.inbound_contact import InboundContact
+
+_MANAGE = "appointments.manage"
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +22,7 @@ class SubjectAuthorityEvidence:
     contact_point_id: UUID | None = None
     acting_party_id: UUID | None = None
     party_representation_id: UUID | None = None
+    booked_by_contact: InboundContact | None = None
 
     def derived_source_kind(self) -> ArrivalEstimateSource:
         if self.mode == "operator":
@@ -36,6 +40,11 @@ class SubjectAuthorityEvidence:
                 self.authority_kind.value if self.authority_kind is not None else None
             ),
         }
+        if self.booked_by_contact is not None:
+            details["booked_by_contact"] = self.booked_by_contact.audit_details()
+            details["acting_party_id"] = (
+                str(self.acting_party_id) if self.acting_party_id is not None else None
+            )
         if self.contact_point_id is not None:
             # Who acted (the Party proven by its own contact point) and, for a
             # client-to-client Representation, the grant it acted under.
@@ -58,16 +67,25 @@ async def require_subject_authority(
     scope_key: str,
     allow_operator_override: bool,
     inbound_contact: InboundContact | None = None,
+    reservation_id: UUID | None = None,
 ) -> SubjectAuthorityEvidence:
     """Lock current exact-scope Party authority inside a booking mutation transaction.
 
     A channel-attested inbound contact is tried first, so a channel adapter that
     still holds the operator override records the holder's own authority whenever
-    the holder is proven (S4). Without one, the operator override and then the
-    Principal's own Representation apply exactly as before.
+    the holder is proven (S4). The command first records or refreshes the channel's
+    possession of that WhatsApp number (E5); for an existing Reservation the contact
+    that booked it may manage it (E6). Without a contact, the operator override and
+    then the Principal's own Representation apply exactly as before.
     """
 
     if inbound_contact is not None:
+        await attest_inbound_contact(
+            session,
+            organization_id=organization_id,
+            principal_id=principal_id,
+            inbound_contact=inbound_contact,
+        )
         evidence = await _inbound_contact_authority(
             session,
             organization_id=organization_id,
@@ -75,6 +93,14 @@ async def require_subject_authority(
             scope_key=scope_key,
             inbound_contact=inbound_contact,
         )
+        if evidence is None and reservation_id is not None and scope_key == _MANAGE:
+            evidence = await _booked_by_authority(
+                session,
+                organization_id=organization_id,
+                reservation_id=reservation_id,
+                scope_key=scope_key,
+                inbound_contact=inbound_contact,
+            )
         if evidence is not None:
             return evidence
 
@@ -163,4 +189,111 @@ async def _inbound_contact_authority(
         contact_point_id=row["contact_point_id"],
         acting_party_id=row["acting_party_id"],
         party_representation_id=party_representation_id,
+    )
+
+
+async def attest_inbound_contact(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    principal_id: UUID,
+    inbound_contact: InboundContact,
+) -> UUID | None:
+    """Record or refresh channel possession of the sender's number (E5)."""
+
+    return cast(
+        UUID | None,
+        (
+            await session.execute(
+                text(
+                    "SELECT request_engine.attest_inbound_contact_possession("
+                    ":organization_id, :channel, :value, :principal_id)"
+                ),
+                {
+                    "organization_id": organization_id,
+                    "channel": inbound_contact.channel,
+                    "value": inbound_contact.normalized_value,
+                    "principal_id": principal_id,
+                },
+            )
+        ).scalar_one(),
+    )
+
+
+async def current_possessor_party(
+    session: AsyncSession, *, organization_id: UUID, inbound_contact: InboundContact
+) -> UUID | None:
+    """The Party that currently possesses the sender's number as its own, if any."""
+
+    return cast(
+        UUID | None,
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT cp.party_id
+                    FROM request_engine.party_contact_points cp
+                    WHERE cp.organization_id = :organization_id
+                      AND cp.channel = :channel
+                      AND cp.normalized_value = :value
+                      AND cp.possession_verified_at IS NOT NULL
+                      AND request_engine.contact_possession_is_current(
+                              cp.possession_method, cp.possession_last_attested_at)
+                      AND cp.active
+                      AND cp.belongs_to_party_id IS NULL
+                    """
+                ),
+                {
+                    "organization_id": organization_id,
+                    "channel": inbound_contact.channel,
+                    "value": inbound_contact.normalized_value,
+                },
+            )
+        ).scalar_one_or_none(),
+    )
+
+
+async def _booked_by_authority(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    reservation_id: UUID,
+    scope_key: str,
+    inbound_contact: InboundContact,
+) -> SubjectAuthorityEvidence | None:
+    # The caller already holds the Reservation row lock; booked-by facts are immutable.
+    row = (
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT booked_by_party_id
+                    FROM request_engine.reservations
+                    WHERE organization_id = :organization_id
+                      AND id = :reservation_id
+                      AND booked_by_contact_channel = :channel
+                      AND booked_by_contact_value = :value
+                      -- Same bound as channel possession: a booking older than 180 days
+                      -- does not let a possibly recycled number manage it.
+                      AND created_at > clock_timestamp() - interval '180 days'
+                    """
+                ),
+                {
+                    "organization_id": organization_id,
+                    "reservation_id": reservation_id,
+                    "channel": inbound_contact.channel,
+                    "value": inbound_contact.normalized_value,
+                },
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        return None
+    return SubjectAuthorityEvidence(
+        mode="booked_by",
+        scope_key=scope_key,
+        acting_party_id=row["booked_by_party_id"],
+        booked_by_contact=inbound_contact,
     )

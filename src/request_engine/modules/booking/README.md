@@ -265,3 +265,16 @@ Location (`domain/slot_filters.py`). The filter runs inside the slot enumeration
 `limit` counts a slot, so a busy calendar months out returns the first matching slots in
 one call; order stays earliest first. Invalid values or an empty range return 422.
 
+
+## Holder secretary reads and booked-by (E1, E2, E6)
+
+`appointments_list_mine` (`GET /v1/appointments/mine`, capability `appointments.read_own`)
+lists the confirmed Reservations the attested sender holds, represents for
+`appointments.manage` or booked from the same number within 180 days
+(`adapters/db/holder_reservation_reader.py`); `appointments_read` accepts the same
+header. A Reservation booked with the header stores `booked_by_contact_*` (immutable,
+trigger-guarded) and, when the number has a current possessor, `booked_by_party_id`;
+`require_subject_authority` grants `booked_by` manage authority over that Reservation
+after the holder/representative paths. Every attested command first calls
+`request_engine.attest_inbound_contact_possession` (E5). Contract:
+`docs/architecture/third-party-identity.md`.

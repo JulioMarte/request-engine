@@ -50,6 +50,14 @@ FOUNDATION_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         override_capability="appointments.subject_override",
         legacy_aliases=frozenset({"booking.read"}),
     ),
+    query_capability(
+        "appointments.read_own",
+        CapabilityExposure.PUBLIC,
+        (
+            "List the upcoming appointments the channel-attested sender holds, booked "
+            "or manages through a client-to-client Representation."
+        ),
+    ),
     command_capability(
         "appointments.cancel",
         CapabilityExposure.PUBLIC,
