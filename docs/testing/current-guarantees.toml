@@ -683,7 +683,7 @@ risk = ["security"]
 
 [[guarantees]]
 id = "INV-CONTACT-POSSESSION-001"
-statement = "A contact point's possession state is separate from its operator-entered verified flag: only a current HUMAN actor holding parties.verify_contact_possession records (staff_attested, with provenance) or withdraws it, only on an active contact point that belongs to its own Party; at most one possession-verified contact point exists per tenant, channel and normalized value; deactivating the contact point withdraws possession. A channel-attested inbound contact (X-RE-Inbound-Contact, admitted only for actors holding channels.attest_inbound_contact and rejected when malformed) is holder authority for appointments.book/appointments.manage over that Party, resolved FOR SHARE inside the Booking transaction and audited as holder_contact with the contact point and acting Party; an operator-entered, shared-family or another Party's number grants nothing, and possession withdrawal or contact deactivation waits for an admitted command and denies the next one. The operator override (appointments.subject_override) keeps working and applies only when no attested holder authority resolves."
+statement = "A contact point's possession state is separate from its operator-entered verified flag: only a current HUMAN actor holding parties.verify_contact_possession records (staff_attested, with provenance) or withdraws it, only on an active contact point that belongs to its own Party; at most one possession-verified contact point exists per tenant, channel and normalized value; deactivating the contact point withdraws possession. A channel-attested inbound contact (X-RE-Inbound-Contact, admitted only for actors holding channels.attest_inbound_contact and rejected when malformed) is holder authority for appointments.book/appointments.manage over that Party, resolved FOR SHARE inside the Booking transaction and audited as holder_contact with the contact point and acting Party; a shared-family number (listed as own by several Parties) or another Party's number grants nothing, an operator-entered own WhatsApp number becomes possessed only under INV-CHANNEL-POSSESSION-001, and possession withdrawal or contact deactivation waits for an admitted command and denies the next one. The operator override (appointments.subject_override) keeps working and applies only when no attested holder authority resolves."
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
 risk = ["security"]
@@ -704,7 +704,7 @@ risk = ["security"]
 
 [[guarantees]]
 id = "INV-THIRD-PARTY-CONSENT-001"
-statement = "A third party's cancel/reschedule request for somebody else's appointment changes nothing on the Reservation: it records the requester (attested contact, resolved Party, declared name), the holder and the frozen action, verifies the Reservation status, revision and any option now, and in the same transaction creates exactly one third_party_consent CommunicationTask pinned to the holder's possession-verified WhatsApp contact point (refusing with holder_unreachable and recording nothing otherwise); at most one live request exists per Reservation and requests expire within 7 days. Only an answer attested from the holder's own possession-verified contact point (not a representative's, not the requester's) before the expiry is accepted; a decline or an expired request executes nothing; an acceptance executes the Booking command with the holder's contact authority and never with the operator override, under an idempotency key derived from the request, so replaying the answer or resuming an accepted-but-unfinished request cannot change the appointment twice; every step audits who asked and on whose behalf."
+statement = "A third party's cancel/reschedule request for somebody else's appointment changes nothing on the Reservation: it records the requester (attested contact, resolved Party, declared name), the holder and the frozen action, verifies the Reservation status, revision and any option now, and in the same transaction creates exactly one third_party_consent CommunicationTask pinned to the holder's possession-verified WhatsApp contact point (refusing with holder_unreachable and recording nothing otherwise); at most one live request exists per Reservation and requests expire within 7 days. The hint mode (third_party_consent_request_by_holder_contact) names the holder's number and a local day instead of a Reservation, creates the same envelope only when exactly one upcoming appointment of the current possessor matches, resolves a desired local time to a slot of the same offering only when the holder accepts, and answers 202 accepted for every well-formed request so it reveals nothing; third_party_consent_list_mine shows pending requests only to the attested current holder. Only an answer attested from the holder's own possession-verified contact point (not a representative's, not the requester's) before the expiry is accepted; a decline or an expired request executes nothing; an acceptance executes the Booking command with the holder's contact authority and never with the operator override, under an idempotency key derived from the request, so replaying the answer or resuming an accepted-but-unfinished request cannot change the appointment twice; every step audits who asked and on whose behalf."
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security", "provenance"]
@@ -716,3 +716,31 @@ severity = "high"
 required_evidence = ["invariant", "contract"]
 risk = ["capacity"]
 
+
+[[guarantees]]
+id = "INV-CATALOG-PRODUCT-OFFERING-001"
+statement = "catalog_manage_offerings accepts a non-bookable, requestable offering (a product priced per unit and quoted through Requests) without duration_minutes and with an optional trimmed unit_label of 1-40 characters stored as offering_versions.public_data.unit_label; its per-unit price is the version's booking terms; catalog reads return it with a null duration, and Booking never offers slots for it (offering_not_bookable). A bookable offering still requires duration_minutes 1-1440, a duration-less offering that is neither bookable nor requestable is rejected with a typed 422, supersession keeps the unit label, and unit_label enters the idempotency fingerprint only when present."
+severity = "medium"
+required_evidence = ["contract", "invariant"]
+risk = []
+
+[[guarantees]]
+id = "INV-CHANNEL-POSSESSION-001"
+statement = "A channel-attested WhatsApp sender on an appointment command or a Party registration records channel_attested possession only when exactly one active Party lists that number as its own active contact point and nobody possesses it; only WhatsApp qualifies; staff possession is never downgraded; a channel possession counts only while attested within the last 180 days, is refreshed only while current, and a lapsed one is never refreshed, never moved to another Party and still blocks a new possessor until staff withdraw it; concurrent first messages from one number serialize on the row and record one possession. Queries never attest."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-RESERVATION-BOOKED-BY-001"
+statement = "A Reservation booked with an attested inbound contact records that contact (and its current possessor Party, when one exists) immutably; the same attested contact then has appointments.manage authority (audited as booked_by) over that Reservation only, and only while the Reservation was created less than 180 days ago; any other number, including the holder of a different Reservation, gets nothing from it."
+severity = "critical"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-HOLDER-RESERVATIONS-001"
+statement = "appointments_list_mine requires the attested sender (400 inbound_contact_required otherwise) and appointments.read_own, bounds the window to 182 days and the page to 50, and returns, earliest first, only confirmed Reservations whose subject the sender currently possesses (holder_contact), represents through an active appointments.manage client-to-client Representation (party_representation) or that the sender booked within 180 days (booked_by); appointments_read with the header grants the same access to one Reservation and otherwise falls back to the existing override and Representation rules."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]

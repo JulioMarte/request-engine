@@ -941,3 +941,38 @@ guarantee = "INV-SLOT-FILTER-001"
 path = "tests/e2e/test_appointment_slot_filters.py"
 evidence = ["invariant", "contract"]
 
+
+[[proofs]]
+guarantee = "INV-CATALOG-PRODUCT-OFFERING-001"
+path = "tests/e2e/test_catalog_product_offerings.py"
+evidence = ["contract", "invariant"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/db/test_holder_secretary_authority.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-RESERVATION-BOOKED-BY-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-RESERVATIONS-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-THIRD-PARTY-CONSENT-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-AUTHORITY-001"
+path = "tests/e2e/test_request_quote_definition.py"
+evidence = ["contract"]
