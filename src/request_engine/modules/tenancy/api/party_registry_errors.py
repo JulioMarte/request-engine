@@ -4,11 +4,20 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from request_engine.modules.tenancy.application.errors import (
+    PartyAuthorityInputInvalid,
+    PartyAuthorityStaffOnly,
+    PartyContactPointBelongsToOtherParty,
     PartyContactPointExists,
     PartyContactPointNotFound,
+    PartyContactPointPossessionVerified,
+    PartyContactPossessionConflict,
     PartyDocumentConflict,
     PartyNotFound,
     PartyRegistryError,
+    PartyRelationshipExists,
+    PartyRelationshipNotFound,
+    PartyRepresentationExists,
+    PartyRepresentationNotFound,
     PartyRevisionNotFound,
     PartyRevisionTargetInvalid,
 )
@@ -64,7 +73,87 @@ def _contact_point_not_found_details(exc: PartyContactPointNotFound) -> dict[str
     return details
 
 
+_CONTACT_CONFLICT_CODES: dict[type[PartyRegistryError], str] = {
+    PartyContactPointPossessionVerified: "contact_point_possession_verified",
+    PartyContactPointBelongsToOtherParty: "contact_point_belongs_to_other_party",
+    PartyContactPossessionConflict: "contact_possession_conflict",
+}
+
+
+def _third_party_authority_error(exc: PartyRegistryError) -> tuple[int, ErrorBody] | None:
+    """Typed F1 failures; 404s stay opaque and conflicts never reveal another Party."""
+
+    if isinstance(exc, PartyAuthorityStaffOnly):
+        return status.HTTP_403_FORBIDDEN, ErrorBody(
+            code="party_authority_staff_only",
+            message=str(exc),
+            resolution=ErrorResolution.OPERATOR_INTERVENTION,
+            details={"principal_id": str(exc.principal_id)},
+        )
+    if isinstance(exc, PartyAuthorityInputInvalid):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code="party_authority_input_invalid",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"reason": exc.reason},
+        )
+    if isinstance(
+        exc,
+        PartyContactPointPossessionVerified
+        | PartyContactPointBelongsToOtherParty
+        | PartyContactPossessionConflict,
+    ):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code=_CONTACT_CONFLICT_CODES[type(exc)],
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"party_id": str(exc.party_id), "contact_point_id": str(exc.contact_point_id)},
+        )
+    if isinstance(exc, PartyRelationshipExists):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="party_relationship_exists",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={
+                "party_id": str(exc.party_id),
+                "related_party_id": str(exc.related_party_id),
+                "kind": exc.kind,
+            },
+        )
+    if isinstance(exc, PartyRepresentationExists):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="party_representation_exists",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={
+                "represented_party_id": str(exc.represented_party_id),
+                "representative_party_id": str(exc.representative_party_id),
+            },
+        )
+    if isinstance(exc, PartyRelationshipNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="party_relationship_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"party_id": str(exc.party_id), "relationship_id": str(exc.relationship_id)},
+        )
+    if isinstance(exc, PartyRepresentationNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="party_representation_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={
+                "party_id": str(exc.party_id),
+                "representation_id": str(exc.representation_id),
+            },
+        )
+    return None
+
+
 def _party_registry_error(exc: PartyRegistryError) -> tuple[int, ErrorBody]:
+    third_party = _third_party_authority_error(exc)
+    if third_party is not None:
+        return third_party
     if isinstance(exc, PartyDocumentConflict):
         return status.HTTP_409_CONFLICT, ErrorBody(
             code="party_document_conflict",

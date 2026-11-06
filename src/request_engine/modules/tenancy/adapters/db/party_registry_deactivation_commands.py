@@ -52,7 +52,8 @@ _DEACTIVATE_CONTACT_POINT_SQL = text(
     " SET active = false, updated_at = clock_timestamp()"
     " WHERE organization_id = :organization_id AND id = :contact_point_id"
     " AND party_id = :party_id"
-    " RETURNING id, party_id, channel, normalized_value, verified, source_kind"
+    " RETURNING id, party_id, channel, normalized_value, verified, source_kind,"
+    " role, belongs_to_party_id, possession_verified_at"
 )
 
 _DEACTIVATE_PARTY_SQL = text(

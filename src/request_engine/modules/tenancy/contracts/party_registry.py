@@ -35,6 +35,15 @@ class PartyContactPoint:
     normalized_value: str
     verified: bool
     source_kind: PartySourceKind | None
+    role: str = "primary"
+    belongs_to_party_id: UUID | None = None
+    possession_verified_at: datetime | None = None
+
+    @property
+    def possession_verified(self) -> bool:
+        """Staff-attested possession, distinct from `verified` (operator-entered)."""
+
+        return self.possession_verified_at is not None
 
 
 @dataclass(frozen=True, slots=True)

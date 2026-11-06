@@ -5,6 +5,13 @@ from fastapi import APIRouter, FastAPI, Request
 from request_engine.modules.tenancy.adapters.db.party_administrative_identifier_reader import (
     PostgresPartyAdministrativeIdentifierReader,
 )
+from request_engine.modules.tenancy.adapters.db.party_contact_authority_commands import (
+    PostgresPartyContactAuthorityCommands,
+)
+from request_engine.modules.tenancy.adapters.db.party_link_commands import (
+    PostgresPartyLinkCommands,
+)
+from request_engine.modules.tenancy.adapters.db.party_link_reader import PostgresPartyLinkReader
 from request_engine.modules.tenancy.adapters.db.party_registry_commands import (
     PostgresPartyRegistryCommands,
 )
@@ -31,6 +38,9 @@ from request_engine.modules.tenancy.api.party_registry_errors import (
 )
 from request_engine.modules.tenancy.api.party_registry_routes import add_party_registry_routes
 from request_engine.modules.tenancy.api.party_revision_routes import add_party_revision_routes
+from request_engine.modules.tenancy.api.party_third_party_authority_routes import (
+    add_party_third_party_authority_routes,
+)
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver
@@ -81,6 +91,17 @@ def install_party_registry_http(
         router,
         revision_history_reader=PostgresPartyRevisionHistoryReader(session_factory),
         rollback_handler=commands,
+        authenticated_actor=authenticated_actor,
+    )
+    contact_authority = PostgresPartyContactAuthorityCommands(session_factory)
+    link_commands = PostgresPartyLinkCommands(session_factory)
+    add_party_third_party_authority_routes(
+        router,
+        contact_handler=contact_authority,
+        possession_handler=contact_authority,
+        relationship_handler=link_commands,
+        representation_handler=link_commands,
+        links_reader=PostgresPartyLinkReader(session_factory),
         authenticated_actor=authenticated_actor,
     )
     app.include_router(router)

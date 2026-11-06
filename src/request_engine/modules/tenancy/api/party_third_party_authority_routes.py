@@ -1,0 +1,328 @@
+"""F1 third-party authority routes under `/v1/parties`.
+
+Staff commands (classification, possession, relationships, Representations)
+are HUMAN-only: holding the capability is necessary but an AGENT/INTEGRATION
+principal can never record authority facts. The read is open to any principal
+kind that holds `parties.read_relationships`. Path identifiers map verbatim
+into application commands; organization and principal come from ActorContext.
+"""
+
+from collections.abc import Awaitable, Callable
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request, Response, status
+
+from request_engine.modules.tenancy.api.party_registry_dependencies import IdempotencyKey
+from request_engine.modules.tenancy.api.party_registry_models import PartyContactPointView
+from request_engine.modules.tenancy.api.party_third_party_authority_models import (
+    ClassifyContactPointBody,
+    GrantPartyRepresentationBody,
+    PartyLinksView,
+    PartyRelationshipView,
+    PartyRepresentationGrantView,
+    PartyRepresentationView,
+    RecordPartyRelationshipBody,
+    VerifyContactPossessionBody,
+    WithdrawalReasonBody,
+)
+from request_engine.modules.tenancy.application.commands import (
+    classify_party_contact_point as classify,
+)
+from request_engine.modules.tenancy.application.commands import (
+    party_contact_possession as possession,
+)
+from request_engine.modules.tenancy.application.commands import (
+    party_relationships as relationships,
+)
+from request_engine.modules.tenancy.application.commands import (
+    party_representations as representations,
+)
+from request_engine.modules.tenancy.application.errors import PartyAuthorityStaffOnly
+from request_engine.modules.tenancy.application.queries import party_links
+from request_engine.platform.http.capability_routes import add_capability_route
+from request_engine.platform.security.context import ActorContext, PrincipalKind
+from request_engine.platform.security.http import require_capability
+
+ActorDependency = Callable[[Request], Awaitable[ActorContext]]
+
+_CLASSIFY = "parties.classify_contact_point"
+_POSSESSION = "parties.verify_contact_possession"
+_RELATIONSHIPS = "parties.manage_relationships"
+_REPRESENTATIONS = "parties.manage_representations"
+_READ = "parties.read_relationships"
+
+
+def require_staff(actor: ActorContext, capability: str) -> None:
+    """Capability first, then the HUMAN-only rule for third-party authority facts."""
+
+    require_capability(actor, capability)
+    if actor.principal_kind is not PrincipalKind.HUMAN:
+        raise PartyAuthorityStaffOnly(actor.principal_id)
+
+
+def add_party_third_party_authority_routes(
+    router: APIRouter,
+    *,
+    contact_handler: classify.ClassifyPartyContactPointHandler,
+    possession_handler: possession.ContactPossessionHandler,
+    relationship_handler: relationships.PartyRelationshipHandler,
+    representation_handler: representations.PartyRepresentationHandler,
+    links_reader: party_links.PartyLinksReader,
+    authenticated_actor: ActorDependency,
+) -> None:
+    async def classify_route(
+        party_id: UUID,
+        contact_point_id: UUID,
+        body: ClassifyContactPointBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyContactPointView:
+        require_staff(actor, _CLASSIFY)
+        contact = await classify.classify_party_contact_point(
+            contact_handler,
+            classify.ClassifyPartyContactPointCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                party_id=party_id,
+                contact_point_id=contact_point_id,
+                role=body.role,
+                belongs_to_party_id=body.belongs_to_party_id,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyContactPointView.from_contract(contact)
+
+    async def verify_possession_route(
+        party_id: UUID,
+        contact_point_id: UUID,
+        body: VerifyContactPossessionBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyContactPointView:
+        require_staff(actor, _POSSESSION)
+        contact = await possession.verify_contact_possession(
+            possession_handler,
+            possession.VerifyContactPossessionCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                party_id=party_id,
+                contact_point_id=contact_point_id,
+                provenance_reference=body.provenance_reference,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyContactPointView.from_contract(contact)
+
+    async def withdraw_possession_route(
+        party_id: UUID,
+        contact_point_id: UUID,
+        body: WithdrawalReasonBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyContactPointView:
+        require_staff(actor, _POSSESSION)
+        contact = await possession.withdraw_contact_possession(
+            possession_handler,
+            possession.WithdrawContactPossessionCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                party_id=party_id,
+                contact_point_id=contact_point_id,
+                reason=body.reason,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyContactPointView.from_contract(contact)
+
+    async def record_relationship_route(
+        party_id: UUID,
+        body: RecordPartyRelationshipBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyRelationshipView:
+        require_staff(actor, _RELATIONSHIPS)
+        relationship = await relationships.record_party_relationship(
+            relationship_handler,
+            relationships.RecordPartyRelationshipCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                party_id=party_id,
+                related_party_id=body.related_party_id,
+                kind=body.kind,
+                source=body.source,
+                provenance_reference=body.provenance_reference,
+                valid_until=body.valid_until,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyRelationshipView.from_contract(relationship)
+
+    async def revoke_relationship_route(
+        party_id: UUID,
+        relationship_id: UUID,
+        body: WithdrawalReasonBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyRelationshipView:
+        require_staff(actor, _RELATIONSHIPS)
+        relationship = await relationships.revoke_party_relationship(
+            relationship_handler,
+            relationships.RevokePartyRelationshipCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                party_id=party_id,
+                relationship_id=relationship_id,
+                reason=body.reason,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyRelationshipView.from_contract(relationship)
+
+    async def grant_representation_route(
+        party_id: UUID,
+        body: GrantPartyRepresentationBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyRepresentationGrantView:
+        require_staff(actor, _REPRESENTATIONS)
+        granted = await representations.grant_party_representation(
+            representation_handler,
+            representations.GrantPartyRepresentationCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                represented_party_id=party_id,
+                representative_party_id=body.representative_party_id,
+                scopes=tuple(body.scopes),
+                authority_kind=body.authority_kind,
+                grant_source=body.grant_source,
+                provenance_reference=body.provenance_reference,
+                valid_until=body.valid_until,
+                relationship_id=body.relationship_id,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyRepresentationGrantView(
+            representations=tuple(PartyRepresentationView.from_contract(r) for r in granted)
+        )
+
+    async def revoke_representation_route(
+        party_id: UUID,
+        representation_id: UUID,
+        body: WithdrawalReasonBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> PartyRepresentationView:
+        require_staff(actor, _REPRESENTATIONS)
+        revoked = await representations.revoke_party_representation(
+            representation_handler,
+            representations.RevokePartyRepresentationCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                represented_party_id=party_id,
+                representation_id=representation_id,
+                reason=body.reason,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyRepresentationView.from_contract(revoked)
+
+    async def list_links_route(
+        party_id: UUID,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        response: Response,
+    ) -> PartyLinksView:
+        require_capability(actor, _READ)
+        links = await party_links.read_party_links(
+            links_reader,
+            party_links.PartyLinksQuery(organization_id=actor.organization_id, party_id=party_id),
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return PartyLinksView.from_contract(links)
+
+    contact_path = "/{party_id}/contact-points/{contact_point_id}"
+    routes: tuple[tuple[str, Callable[..., Awaitable[object]], str, str, str, type, int], ...] = (
+        (
+            f"{contact_path}/classify",
+            classify_route,
+            _CLASSIFY,
+            "parties_classify_contact_point",
+            "POST",
+            PartyContactPointView,
+            status.HTTP_200_OK,
+        ),
+        (
+            f"{contact_path}/verify-possession",
+            verify_possession_route,
+            _POSSESSION,
+            "parties_verify_contact_possession",
+            "POST",
+            PartyContactPointView,
+            status.HTTP_200_OK,
+        ),
+        (
+            f"{contact_path}/withdraw-possession",
+            withdraw_possession_route,
+            _POSSESSION,
+            "parties_withdraw_contact_possession",
+            "POST",
+            PartyContactPointView,
+            status.HTTP_200_OK,
+        ),
+        (
+            "/{party_id}/relationships",
+            record_relationship_route,
+            _RELATIONSHIPS,
+            "parties_relationship_record",
+            "POST",
+            PartyRelationshipView,
+            status.HTTP_201_CREATED,
+        ),
+        (
+            "/{party_id}/relationships/{relationship_id}/revoke",
+            revoke_relationship_route,
+            _RELATIONSHIPS,
+            "parties_relationship_revoke",
+            "POST",
+            PartyRelationshipView,
+            status.HTTP_200_OK,
+        ),
+        (
+            "/{party_id}/representations",
+            grant_representation_route,
+            _REPRESENTATIONS,
+            "parties_representation_grant",
+            "POST",
+            PartyRepresentationGrantView,
+            status.HTTP_201_CREATED,
+        ),
+        (
+            "/{party_id}/representations/{representation_id}/revoke",
+            revoke_representation_route,
+            _REPRESENTATIONS,
+            "parties_representation_revoke",
+            "POST",
+            PartyRepresentationView,
+            status.HTTP_200_OK,
+        ),
+        (
+            "/{party_id}/relationships",
+            list_links_route,
+            _READ,
+            "parties_relationships_list",
+            "GET",
+            PartyLinksView,
+            status.HTTP_200_OK,
+        ),
+    )
+    for path, endpoint, capability, operation_id, method, response_model, status_code in routes:
+        add_capability_route(
+            router,
+            path,
+            endpoint,
+            capability=capability,
+            methods=[method],
+            operation_id=operation_id,
+            response_model=response_model,
+            status_code=status_code,
+        )

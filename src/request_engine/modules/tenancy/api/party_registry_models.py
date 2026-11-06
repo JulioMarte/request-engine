@@ -64,6 +64,10 @@ class PartyContactPointView(BaseModel):
     normalized_value: str
     verified: bool
     source_kind: str | None = None
+    role: str = "primary"
+    belongs_to_party_id: UUID | None = None
+    possession_verified: bool = False
+    possession_verified_at: datetime | None = None
 
     @classmethod
     def from_contract(cls, contact_point: PartyContactPoint) -> "PartyContactPointView":
@@ -73,6 +77,10 @@ class PartyContactPointView(BaseModel):
             normalized_value=contact_point.normalized_value,
             verified=contact_point.verified,
             source_kind=(contact_point.source_kind.value if contact_point.source_kind else None),
+            role=contact_point.role,
+            belongs_to_party_id=contact_point.belongs_to_party_id,
+            possession_verified=contact_point.possession_verified,
+            possession_verified_at=contact_point.possession_verified_at,
         )
 
 

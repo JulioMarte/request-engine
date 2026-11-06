@@ -96,6 +96,58 @@ party mutation appends one full-identity revision to the append-only
 `party_identity_revisions` ledger in the same transaction (§9.3); rollback
 applies a prior snapshot as a new revision while verification stays monotone.
 
+## Third-party authority (F1)
+
+Lets one client act for another (a parent for a minor, a spouse) and lets the
+engine tell a family's shared phone from a holder's own number, without a phone
+number alone ever granting authority. Schema: migration
+`0009_party_third_party_authority`. Routes live under `/v1/parties`
+(`api/party_third_party_authority_routes.py`); every command needs
+`Idempotency-Key`, runs in one tenant transaction, is audited and replays its
+receipt. Staff commands are HUMAN-only (`403 party_authority_staff_only` for any
+other principal kind even with the capability); missing, foreign or inactive
+targets are an opaque `404`.
+
+| operationId | Route | Capability |
+| --- | --- | --- |
+| `parties_classify_contact_point` | `POST /{party_id}/contact-points/{id}/classify` | `parties.classify_contact_point` |
+| `parties_verify_contact_possession` | `POST /{party_id}/contact-points/{id}/verify-possession` | `parties.verify_contact_possession` |
+| `parties_withdraw_contact_possession` | `POST /{party_id}/contact-points/{id}/withdraw-possession` | `parties.verify_contact_possession` |
+| `parties_relationship_record` | `POST /{party_id}/relationships` | `parties.manage_relationships` |
+| `parties_relationship_revoke` | `POST /{party_id}/relationships/{id}/revoke` | `parties.manage_relationships` |
+| `parties_representation_grant` | `POST /{party_id}/representations` | `parties.manage_representations` |
+| `parties_representation_revoke` | `POST /{party_id}/representations/{id}/revoke` | `parties.manage_representations` |
+| `parties_relationships_list` | `GET /{party_id}/relationships` | `parties.read_relationships` |
+
+- **Contact points** gain `role` (`primary`/`alternate`) and
+  `belongs_to_party_id` (the number on this record is another Party's, e.g. the
+  mother's phone on a child's record). **Possession**, not `verified`, is what
+  makes a contact point appointment authority: `verified` only means an
+  operator entered the value. Possession is staff-attested with a provenance
+  note, only on an active contact point that is the Party's own, and one value
+  per channel can be possessed by at most one Party in the tenant
+  (`409 contact_possession_conflict`, never naming the other Party).
+  Deactivating the contact point withdraws possession. Lookup views expose
+  `role`, `belongs_to_party_id`, `possession_verified` and
+  `possession_verified_at` additively.
+- **Relationships** (`related_party_id` IS `kind` OF `party_id`: partner,
+  guardian, child, caregiver, emergency_contact) are informative only and grant
+  nothing. They move only from active to revoked; a duplicate active link is
+  `409 party_relationship_exists`.
+- **Client-to-client Representations** (path Party = the represented holder)
+  are exact-scope (`appointments.book` and/or `appointments.manage`, one row per
+  scope, never chained), always expire (`valid_until` required, in the future,
+  at most 19 years ahead) and in F1 are recorded only by staff from a verified
+  document or the holder in person. An optional `relationship_id` must be an
+  active relationship between the two Parties. Revocation is final and
+  idempotent. Booking consumes them only through
+  `request_engine.lock_inbound_contact_party_authority`.
+
+Other typed failures: `422 party_authority_input_invalid`,
+`409 contact_point_possession_verified`, `409 contact_point_belongs_to_other_party`,
+`409 party_representation_exists`, `404 party_relationship_not_found`,
+`404 party_representation_not_found`.
+
 ## Business onboarding authority (docs/v3/44)
 
 `organization.bootstrap` allows a freshly provisioned principal to establish

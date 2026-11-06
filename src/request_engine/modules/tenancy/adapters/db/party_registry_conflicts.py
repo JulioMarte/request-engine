@@ -31,22 +31,22 @@ def _reports_constraint(exc: IntegrityError, constraint: str) -> bool:
     return f'"{constraint}"' in str(exc.orig)
 
 
-def _unique_violation(exc: IntegrityError, constraint: str) -> bool:
+def unique_violation(exc: IntegrityError, constraint: str) -> bool:
     return getattr(exc.orig, "sqlstate", None) == _UNIQUE_SQLSTATE and _reports_constraint(
         exc, constraint
     )
 
 
 def is_document_value_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _DOCUMENT_VALUE_UNIQUE)
+    return unique_violation(exc, _DOCUMENT_VALUE_UNIQUE)
 
 
 def is_document_kind_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _DOCUMENT_KIND_UNIQUE)
+    return unique_violation(exc, _DOCUMENT_KIND_UNIQUE)
 
 
 def is_contact_point_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _CONTACT_POINT_UNIQUE)
+    return unique_violation(exc, _CONTACT_POINT_UNIQUE)
 
 
 _CONFLICTING_DOCUMENT_SQL = text(

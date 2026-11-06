@@ -1,6 +1,7 @@
 """Party registry view assembly and idempotent-replay JSON serialization."""
 
-from typing import cast
+from datetime import datetime
+from typing import TypedDict, cast
 from uuid import UUID
 
 from sqlalchemy.engine import RowMapping
@@ -25,9 +26,54 @@ def contact_point_views_from_rows(rows: list[RowMapping]) -> tuple[PartyContactP
                 normalized_value=cast(str, row["normalized_value"]),
                 verified=cast(bool, row["verified"]),
                 source_kind=PartySourceKind(raw_kind) if raw_kind else None,
+                **contact_point_authority_from_row(row),
             )
         )
     return tuple(views)
+
+
+class ContactPointAuthorityFields(TypedDict):
+    role: str
+    belongs_to_party_id: UUID | None
+    possession_verified_at: datetime | None
+
+
+def contact_point_authority_from_row(row: RowMapping) -> ContactPointAuthorityFields:
+    """Decode the F1 classification/possession columns when the row carries them."""
+
+    return {
+        "role": cast(str, row.get("role") or "primary"),
+        "belongs_to_party_id": cast(UUID | None, row.get("belongs_to_party_id")),
+        "possession_verified_at": cast(datetime | None, row.get("possession_verified_at")),
+    }
+
+
+def contact_point_authority_to_json(item: PartyContactPoint) -> dict[str, object]:
+    return {
+        "role": item.role,
+        "belongs_to_party_id": (
+            str(item.belongs_to_party_id) if item.belongs_to_party_id is not None else None
+        ),
+        "possession_verified_at": (
+            item.possession_verified_at.isoformat()
+            if item.possession_verified_at is not None
+            else None
+        ),
+    }
+
+
+def contact_point_authority_from_json(item: dict[str, object]) -> ContactPointAuthorityFields:
+    """Older replay receipts predate F1 and decode as primary, own, unpossessed."""
+
+    belongs_to = cast(str | None, item.get("belongs_to_party_id"))
+    possessed_at = cast(str | None, item.get("possession_verified_at"))
+    return {
+        "role": cast(str, item.get("role") or "primary"),
+        "belongs_to_party_id": UUID(belongs_to) if belongs_to is not None else None,
+        "possession_verified_at": (
+            datetime.fromisoformat(possessed_at) if possessed_at is not None else None
+        ),
+    }
 
 
 def document_views_from_rows(rows: list[RowMapping]) -> tuple[PartyIdentityDocument, ...]:
@@ -74,6 +120,7 @@ def party_to_json(view: RegisteredParty) -> dict[str, object]:
                 "normalized_value": item.normalized_value,
                 "verified": item.verified,
                 "source_kind": item.source_kind.value if item.source_kind else None,
+                **contact_point_authority_to_json(item),
             }
             for item in view.contact_points
         ],
@@ -109,6 +156,7 @@ def party_from_json(data: dict[str, object]) -> RegisteredParty:
                     if item["source_kind"] is not None
                     else None
                 ),
+                **contact_point_authority_from_json(item),
             )
             for item in cast(list[dict[str, object]], data["contact_points"])
         ),

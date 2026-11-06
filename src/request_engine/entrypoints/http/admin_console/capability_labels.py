@@ -81,6 +81,21 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("parties.read_revisions", "Ver historial de cambios de pacientes"),
             ("parties.deactivate", "Desactivar pacientes"),
             ("parties.rollback_identity", "Deshacer cambios de identidad de pacientes"),
+            ("parties.classify_contact_point", "Indicar de quién es cada contacto de un paciente"),
+            (
+                "parties.verify_contact_possession",
+                "Confirmar en persona que un número es del paciente",
+            ),
+            ("parties.manage_relationships", "Registrar familiares y relaciones de pacientes"),
+            (
+                "parties.manage_representations",
+                "Autorizar a alguien a manejar citas de un paciente",
+            ),
+            ("parties.read_relationships", "Ver familiares y autorizados de pacientes"),
+            (
+                "channels.attest_inbound_contact",
+                "Atestiguar el número desde el que escribe un cliente",
+            ),
         ),
     ),
     (
@@ -95,6 +110,9 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("requests.publish_definition_version", "Publicar tipos de solicitud"),
             ("requests.set_definition_active", "Activar o desactivar tipos de solicitud"),
             ("requests.party_override", "Actuar por cualquier paciente en solicitudes"),
+            ("requests.request_third_party_consent", "Pedir confirmación al titular de una cita"),
+            ("requests.respond_third_party_consent", "Registrar la respuesta del titular"),
+            ("requests.read_third_party_consent", "Ver pedidos de confirmación del titular"),
         ),
     ),
     (

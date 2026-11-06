@@ -398,6 +398,23 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "customer-identity-runtime-api",
+        (
+            "Customer contact roles, staff-attested possession, relationships and "
+            "client-to-client Representations; the customer record screen that uses "
+            "them is phase F2 of the third-party identity plan, not business setup"
+        ),
+        (
+            "parties_classify_contact_point",
+            "parties_relationship_record",
+            "parties_relationship_revoke",
+            "parties_representation_grant",
+            "parties_representation_revoke",
+            "parties_verify_contact_possession",
+            "parties_withdraw_contact_possession",
+        ),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "
