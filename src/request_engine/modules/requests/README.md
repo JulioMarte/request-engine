@@ -322,3 +322,8 @@ Hint mode (E3) `third_party_consent_request_by_holder_contact` names the holder'
 and a local day; it creates the same envelope only for exactly one match and always
 answers `202 accepted`. `third_party_consent_list_mine` (E4) shows the attested holder
 its pending requests. A desired local time is resolved by Booking when the holder accepts.
+
+Holder authority for submit (E8, migration 0012): `requests_submit` accepts
+`X-RE-Inbound-Contact`; when the sender currently possesses the named requester's own
+number, the submit is authorized as `holder_contact` without `requests.party_override`
+(`adapters/db/party_authority.py`). Read and cancel keep their existing rules.

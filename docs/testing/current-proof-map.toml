@@ -976,3 +976,8 @@ evidence = ["contract", "adversarial", "invariant"]
 guarantee = "INV-AUTHORITY-001"
 path = "tests/e2e/test_request_quote_definition.py"
 evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-REQUEST-AUTHORITY-001"
+path = "tests/e2e/test_request_quote_definition.py"
+evidence = ["contract", "adversarial", "invariant"]

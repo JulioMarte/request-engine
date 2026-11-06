@@ -56,6 +56,7 @@ REQUEST_QUOTE_INPUT_SCHEMA: dict[str, object] = {
         "nota": {"type": "string", "maxLength": 1000},
     },
 }
+CUSTOMER, OTHER = "+18095550111", "+18095550222"
 QUOTE = {
     "lineas": [
         {
@@ -114,11 +115,26 @@ async def test_agent_submits_a_request_quote_only_with_the_party_override(
             principal_kind=PrincipalKind.AGENT,
         )
 
-    actors = {"plain": actor(base), "override": actor(base | {"requests.party_override"})}
+    e2e_admin_conn.execute(
+        "INSERT INTO request_engine.party_contact_points (organization_id, party_id, channel, "
+        "normalized_value, verified, source_kind) VALUES (%s, %s, 'whatsapp', %s, true, "
+        "'operator')",
+        (sandbox.organization_id, sandbox.party_id, CUSTOMER),
+    )
+    actors = {
+        "plain": actor(base),
+        "override": actor(base | {"requests.party_override"}),
+        "attest": actor(base | {"channels.attest_inbound_contact"}),
+    }
 
     async with client_with_actors(e2e_session_factory, actors) as client:
 
-        async def submit(token: str, payload: dict[str, Any], key: str) -> Any:
+        async def submit(
+            token: str, payload: dict[str, Any], key: str, contact: str | None = None
+        ) -> Any:
+            headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": key}
+            if contact is not None:
+                headers["X-RE-Inbound-Contact"] = f"whatsapp:{contact}"
             return await client.post(
                 "/v1/requests/definitions/request_quote/submit",
                 json={
@@ -126,7 +142,7 @@ async def test_agent_submits_a_request_quote_only_with_the_party_override(
                     "payload": payload,
                     "requester_party_id": str(sandbox.party_id),
                 },
-                headers={"Authorization": f"Bearer {token}", "Idempotency-Key": key},
+                headers=headers,
             )
 
         listed = await client.get(
@@ -137,6 +153,20 @@ async def test_agent_submits_a_request_quote_only_with_the_party_override(
 
         refused = await submit("plain", QUOTE, f"q-{uuid4().hex}")
         assert refused.status_code == 403, refused.text
+
+        # E8: from the customer's own WhatsApp number no override is needed; another
+        # number (the requester's number of somebody else) gets nothing.
+        foreign = await submit("attest", QUOTE, f"q-{uuid4().hex}", contact=OTHER)
+        assert foreign.status_code == 403, foreign.text
+        holder_key = f"q-{uuid4().hex}"
+        by_holder = await submit("attest", QUOTE, holder_key, contact=CUSTOMER)
+        assert by_holder.status_code == 201, by_holder.text
+        audit = e2e_admin_conn.execute(
+            "SELECT details FROM request_engine.audit_records WHERE command_name = "
+            "'requests.submit' AND aggregate_id = %s",
+            (UUID(by_holder.json()["request"]["id"]),),
+        ).fetchone()
+        assert audit is not None and "holder_contact" in json.dumps(audit[0])
 
         key = f"q-{uuid4().hex}"
         submitted = await submit("override", QUOTE, key)
@@ -153,4 +183,4 @@ async def test_agent_submits_a_request_quote_only_with_the_party_override(
         "WHERE organization_id = %s",
         (sandbox.organization_id,),
     ).fetchone()
-    assert stored == (1, "galón")
+    assert stored == (2, "galón")

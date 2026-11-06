@@ -1,14 +1,15 @@
 # Third-party identity and holder authority (F1)
 
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
-`0010_third_party_consent`, `0011_holder_secretary_authority`). Product direction:
+`0010_third_party_consent`, `0011_holder_secretary_authority`,
+`0012_holder_request_authority`). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
 `INV-PARTY-REPRESENTATION-001`, `INV-PARTY-RELATIONSHIP-001`,
 `INV-THIRD-PARTY-CONSENT-001`, `INV-CHANNEL-POSSESSION-001`,
 `INV-RESERVATION-BOOKED-BY-001`, `INV-HOLDER-RESERVATIONS-001`, `INV-SLOT-FILTER-001`,
-`INV-CATALOG-PRODUCT-OFFERING-001`.
+`INV-CATALOG-PRODUCT-OFFERING-001`, `INV-HOLDER-REQUEST-AUTHORITY-001`.
 
 ## Model in one paragraph
 
@@ -94,7 +95,7 @@ All are HUMAN-staff-only (an AGENT holding the capability is refused with
 policy "accept third-party requests or not" can switch the `third_party_consent`
 purpose off with `communications_configure_channel_policy`.
 
-## Holder secretary contract (E1–E7)
+## Holder secretary contract (E1–E8)
 
 Final engine contract for `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md`.
 Every call that acts on a customer sends `X-RE-Inbound-Contact: whatsapp:<sender E.164>`
@@ -112,6 +113,7 @@ Every call that acts on a customer sends `X-RE-Inbound-Contact: whatsapp:<sender
 | E5 | (no new operation) | `appointments_book/cancel/reschedule` and `parties_register` with the header | existing | The sender's WhatsApp contact point becomes `channel_attested` possession only if exactly one active Party lists the number as its own and nobody possesses it. A shared family number (two Parties listing it) is never attested: use E6 or staff tools. Each attested command refreshes it; **after 180 days without an attested command it lapses**, grants nothing, is not refreshed and does not move to another Party (recycled numbers); staff withdraw it (`parties_withdraw_contact_possession`) or verify the number (`parties_verify_contact_possession`). `staff_attested` never lapses. Queries never attest. |
 | E6 | (no new operation) | `appointments_book` with the header | existing | The Reservation stores the booking contact (immutable) and its possessor Party if any. The same number may then read, cancel and reschedule **that** Reservation (`booked_by`), for 180 days after booking, even when its Representation only covers `appointments.book` or it booked with the override. |
 | E7 | `catalog_manage_offerings` | `POST /v1/catalog/offerings` | `catalog.manage` | `duration_minutes` optional when `bookable=false` and `requestable=true`; optional `unit_label` (1..40, stored in `public_data.unit_label`); the per-unit price is `catalog_offering_booking_terms_configure` (amount, currency). Such products are never bookable (`appointments_find_slots` → `409 offering_not_bookable`). |
+| E8 | `requests_submit` | `POST /v1/requests/definitions/{request_key}/submit` | `requests.submit` | Optional header = the customer writing. With it, the named `requester_party_id` needs no `requests.party_override` when the sender currently possesses that Party's own number (the submit first attests, E5); audited `subject_authority`-style as `holder_contact`. Another number, a shared family number or a representative → `403 party_authority_required` (unless the actor also holds the override). Body unchanged: `{definition_version, payload, requester_party_id?, recipient_party_id?, participants?, correlations?}`; `201` with `{request_key, definition_version, request}`. |
 
 Order of authority inside a Booking command with the header: attest (E5) → holder or
 client-to-client Representation → booked-by (existing Reservation, manage scope) →
@@ -141,17 +143,17 @@ operator override → Principal Representation.
 ```
 
 Staff create the definition with `request_definition_create` (or the business setup
-script). The AGENT needs standing grants `requests.submit`, `requests.read_definitions`
-**and `requests.party_override`** when it names the customer as `requester_party_id`:
-Requests has no holder-contact authority path yet, so without the override the submit is
-`403 party_authority_required`. The agent's `pnpm dev:provision` does not create the
-definition nor grant these today (agent repo, not changed here).
+script). The AGENT needs standing grants `requests.submit` and `requests.read_definitions`
+(the definition reads recheck the standing grant) plus `channels.attest_inbound_contact`,
+and sends the customer's header (E8); `requests.party_override` is then only needed when
+the agent submits for somebody who is not the sender. The agent's `pnpm dev:provision`
+does not create the definition nor grant these today (agent repo, not changed here).
 
 ## Not in F1 (pending decisions or later phases)
 
 - Possession by one-time code or by a holder reply (case C) and the "verify identity"
   queue: F2/F3. Today possession is `staff_attested` or `channel_attested` (E5).
-- Holder-contact authority for Requests (quotes without `requests.party_override`).
+- Holder-contact authority for `requests_read` / `requests_cancel` (E8 covers submit only).
 - A holder granting standing authority from WhatsApp ("sí, y que pueda hacerlo
   siempre"): needs an owner decision, because it is an authority change and AGENT
   actors are banned from `authority_change` operations.

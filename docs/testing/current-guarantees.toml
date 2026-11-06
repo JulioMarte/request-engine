@@ -744,3 +744,10 @@ statement = "appointments_list_mine requires the attested sender (400 inbound_co
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
+
+[[guarantees]]
+id = "INV-HOLDER-REQUEST-AUTHORITY-001"
+statement = "requests_submit with X-RE-Inbound-Contact (admitted only with channels.attest_inbound_contact) first records or refreshes channel possession of the sender (INV-CHANNEL-POSSESSION-001) and then accepts the named requester_party_id without requests.party_override only when the sender currently possesses that Party's own contact point (audited as holder_contact), locked FOR SHARE in the same transaction; client-to-client Representations never authorize Requests, another number gets 403 party_authority_required, and without the header the override and Principal Representation rules are unchanged."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
