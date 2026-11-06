@@ -25,6 +25,7 @@ from .http_surface_s0c import S0C_HTTP_OPERATIONS
 from .http_surface_s0d import S0D_HTTP_OPERATIONS
 from .http_surface_s5 import S5_HTTP_OPERATIONS
 from .http_surface_staff import STAFF_HTTP_OPERATIONS
+from .http_surface_third_party import THIRD_PARTY_HTTP_OPERATIONS
 
 PUBLIC_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
     V3_HTTP_OPERATIONS
@@ -53,6 +54,7 @@ PUBLIC_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
     + OPERATION_CATALOG_HTTP_OPERATIONS
     + ADMINISTRATIVE_CONFIGURATION_HTTP_OPERATIONS
     + CHANGES_HTTP_OPERATIONS
+    + THIRD_PARTY_HTTP_OPERATIONS
 )
 
 MATRIX_OPERATIONS: tuple[PublicHttpOperation, ...] = (

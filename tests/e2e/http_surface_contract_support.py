@@ -75,6 +75,15 @@ _OPERATION_ID_OVERRIDES = {
     "booking.manage_supply": "booking_resource_create",
     "queue.configure": "queue_service_queue_create",
     "communications.configure_channel_policy": "communications_configure_channel_policy",
+    "parties.relationship_record": "parties_relationship_record",
+    "parties.relationship_revoke": "parties_relationship_revoke",
+    "parties.representation_grant": "parties_representation_grant",
+    "parties.representation_revoke": "parties_representation_revoke",
+    "parties.relationships_list": "parties_relationships_list",
+    "parties.withdraw_contact_possession": "parties_withdraw_contact_possession",
+    "third_party_consent.request": "third_party_consent_request",
+    "third_party_consent.respond": "third_party_consent_respond",
+    "third_party_consent.read": "third_party_consent_read",
 }
 
 
