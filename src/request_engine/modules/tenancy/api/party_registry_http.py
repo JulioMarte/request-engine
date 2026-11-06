@@ -2,6 +2,9 @@
 
 from fastapi import APIRouter, FastAPI, Request
 
+from request_engine.modules.tenancy.adapters.db.inbound_contact_attestation import (
+    PostgresInboundContactAttestation,
+)
 from request_engine.modules.tenancy.adapters.db.party_administrative_identifier_reader import (
     PostgresPartyAdministrativeIdentifierReader,
 )
@@ -68,6 +71,7 @@ def install_party_registry_http(
         confirm_handler=commands,
         lookup_reader=PostgresPartyLookupReader(session_factory),
         actor_resolver=actor_resolver,
+        attestation=PostgresInboundContactAttestation(session_factory),
     )
     add_party_administrative_identifier_routes(
         router,

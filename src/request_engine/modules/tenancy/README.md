@@ -352,3 +352,9 @@ pagination and replay-safe native account provisioning are documented in
 `docs/architecture/platform-administration-read-and-provision.md`. Account
 provisioning never implies tenant membership or grants. Current native actor
 posture is validated before provisioning receipts are returned.
+
+Channel-attested possession (E5, migration 0011): `parties_register` with
+`X-RE-Inbound-Contact` (and any attested Booking command) calls
+`request_engine.attest_inbound_contact_possession`, which records `channel_attested`
+possession of a WhatsApp number only for its single own holder and lets it lapse after
+180 days without an attested command; a lapsed possession is never refreshed or moved.

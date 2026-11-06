@@ -1,6 +1,7 @@
 """Public tenancy party registry HTTP surface composition (`parties.*`)."""
 
-from typing import Annotated
+from typing import Annotated, Protocol
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 
@@ -38,6 +39,17 @@ from request_engine.modules.tenancy.contracts.party_registry import (
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContact,
+    InboundContactHeader,
+    admit_inbound_contact,
+)
+
+
+class InboundContactAttestation(Protocol):
+    async def attest(
+        self, *, organization_id: UUID, principal_id: UUID, contact: InboundContact
+    ) -> UUID | None: ...
 
 
 def add_party_registry_routes(
@@ -48,6 +60,7 @@ def add_party_registry_routes(
     confirm_handler: ConfirmPartyContactPointHandler,
     lookup_reader: PartyLookupReader,
     actor_resolver: ActorResolver,
+    attestation: InboundContactAttestation | None = None,
 ) -> None:
     async def authenticated_actor(request: Request) -> ActorContext:
         return await actor_resolver.resolve_actor(request)
@@ -56,8 +69,10 @@ def add_party_registry_routes(
         body: RegisterPartyBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> RegisteredPartyView:
         require_capability(actor, "parties.register")
+        sender = admit_inbound_contact(inbound_contact, actor)
         try:
             party = await register_party(
                 register_handler,
@@ -82,6 +97,14 @@ def add_party_registry_routes(
             )
         except ValueError as error:
             raise PartyRegistryInputInvalid(str(error)) from None
+        if sender is not None and attestation is not None:
+            # E5: a Party registered from this very WhatsApp number; the attestation
+            # rule decides (exactly one own holder, nobody possessing it yet).
+            await attestation.attest(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                contact=sender,
+            )
         return RegisteredPartyView.from_contract(party)
 
     add_capability_route(
