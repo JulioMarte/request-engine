@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from request_engine.modules.requests.api.holder_consent_routes import add_holder_consent_routes
 from request_engine.modules.requests.api.router import IdempotencyKey
 from request_engine.modules.requests.application.commands.third_party_consent import (
     MAX_CONSENT_MINUTES,
@@ -168,6 +169,8 @@ def create_third_party_consent_router(
             raise ConsentRequestNotFound("ThirdPartyConsentRequest", consent_request_id)
         return ThirdPartyConsentView.from_contract(consent)
 
+    # Fixed paths before "/{consent_request_id}" so they are never parsed as an id.
+    add_holder_consent_routes(router, commands=commands, authenticated_actor=authenticated_actor)
     add_capability_route(
         router,
         "",

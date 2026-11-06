@@ -28,8 +28,10 @@ from request_engine.modules.booking.contracts.consented_changes import (
     ConsentedChange,
     ConsentedChangeBookingPort,
     ConsentedChangeRejected,
+    desired_local_parameters,
 )
 from request_engine.modules.requests.application.commands.third_party_consent import (
+    RequestConsentByHolderContactCommand,
     RequestThirdPartyConsentCommand,
     RespondThirdPartyConsentCommand,
 )
@@ -45,6 +47,7 @@ from request_engine.modules.requests.application.errors import (
     ConsentTargetNotChangeable,
 )
 from request_engine.modules.requests.contracts.third_party_consent import (
+    PendingThirdPartyConsent,
     ThirdPartyConsentAction,
     ThirdPartyConsentNotificationPort,
     ThirdPartyConsentRequest,
@@ -98,7 +101,11 @@ class PostgresThirdPartyConsentCommands:
     ) -> ThirdPartyConsentRequest:
         parameters: dict[str, object] = {}
         proposed_start_at: datetime | None = None
-        if command.action is ThirdPartyConsentAction.RESCHEDULE:
+        if command.desired_local_date is not None and command.desired_local_time is not None:
+            parameters = desired_local_parameters(
+                command.desired_local_date, command.desired_local_time
+            )
+        elif command.action is ThirdPartyConsentAction.RESCHEDULE:
             try:
                 parameters, proposed_start_at = self._booking.prepare_reschedule_parameters(
                     command.organization_id, cast(str, command.option_id)
@@ -167,6 +174,8 @@ class PostgresThirdPartyConsentCommands:
                     "proposed_start_at": (
                         proposed_start_at.isoformat() if proposed_start_at else None
                     ),
+                    "desired_local_date": parameters.get("desired_local_date"),
+                    "desired_local_time": parameters.get("desired_local_time"),
                     "expires_at": consent.expires_at.isoformat(),
                 },
                 expires_at=consent.expires_at,
@@ -211,6 +220,111 @@ class PostgresThirdPartyConsentCommands:
                 session, idempotency_id, {"consent_request": _to_json(consent)}
             )
             return consent
+
+    async def request_by_holder_contact(
+        self, command: RequestConsentByHolderContactCommand
+    ) -> None:
+        """E3: ask the holder found by number and day; the caller learns nothing.
+
+        Every outcome (no current holder, no or several matching appointments, the
+        requester already holding authority, an unreachable holder or a live request)
+        returns normally, so the response cannot reveal another person's calendar.
+        """
+
+        async with tenant_transaction(self._session_factory, command.organization_id) as session:
+            holder_party_id = await _possession_holder(
+                session, command.organization_id, command.holder_contact
+            )
+        if holder_party_id is None:
+            return
+        targets = await self._booking.find_holder_targets(
+            command.organization_id, holder_party_id, command.local_date, command.offering_key
+        )
+        if len(targets) != 1:
+            return
+        target = targets[0]
+        try:
+            await self.request_consent(
+                RequestThirdPartyConsentCommand(
+                    organization_id=command.organization_id,
+                    principal_id=command.principal_id,
+                    reservation_id=target.reservation_id,
+                    expected_reservation_revision=target.revision,
+                    action=command.action,
+                    idempotency_key=f"by-holder-contact:{command.idempotency_key}",
+                    expires_in_minutes=command.expires_in_minutes,
+                    reason=command.reason,
+                    requester_display_name=command.requester_display_name.strip(),
+                    requester_contact=command.requester_contact,
+                    desired_local_date=command.desired_local_date,
+                    desired_local_time=command.desired_local_time,
+                )
+            )
+        except (
+            ConsentNotRequired,
+            ConsentHolderUnreachable,
+            ConsentRequestAlreadyLive,
+            ConsentTargetNotChangeable,
+            ConsentRequestNotFound,
+        ):
+            return
+
+    async def list_pending_for_holder(
+        self, organization_id: UUID, holder_contact: InboundContact
+    ) -> tuple[PendingThirdPartyConsent, ...]:
+        async with tenant_transaction(self._session_factory, organization_id) as session:
+            holder_party_id = await _possession_holder(session, organization_id, holder_contact)
+            if holder_party_id is None:
+                return ()
+            rows = (
+                (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT id, revision, action, requester_display_name,
+                                   reservation_id, action_parameters, expires_at
+                            FROM request_engine.third_party_consent_requests
+                            WHERE organization_id = :organization_id
+                              AND holder_party_id = :holder_party_id
+                              AND status = 'pending'
+                              AND expires_at > clock_timestamp()
+                            ORDER BY created_at, id
+                            LIMIT 20
+                            """
+                        ),
+                        {"organization_id": organization_id, "holder_party_id": holder_party_id},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        pending: list[PendingThirdPartyConsent] = []
+        for row in rows:
+            target = await self._booking.read_consent_target(
+                organization_id, cast(UUID, row["reservation_id"])
+            )
+            if target is None:
+                continue
+            parameters = cast(dict[str, object], row["action_parameters"])
+            proposed = parameters.get("start_at")
+            pending.append(
+                PendingThirdPartyConsent(
+                    id=cast(UUID, row["id"]),
+                    revision=int(row["revision"]),
+                    action=ThirdPartyConsentAction(row["action"]),
+                    requester_display_name=cast(str | None, row["requester_display_name"]),
+                    reservation_id=target.reservation_id,
+                    appointment_start_at=target.start_at,
+                    offering_display_name=target.offering_display_name,
+                    proposed_start_at=(
+                        datetime.fromisoformat(cast(str, proposed)) if proposed else None
+                    ),
+                    desired_local_date=cast(str | None, parameters.get("desired_local_date")),
+                    desired_local_time=cast(str | None, parameters.get("desired_local_time")),
+                    expires_at=cast(datetime, row["expires_at"]),
+                )
+            )
+        return tuple(pending)
 
     async def respond(self, command: RespondThirdPartyConsentCommand) -> ThirdPartyConsentRequest:
         consent, idempotency_id = await self._record_answer(command)
@@ -487,6 +601,10 @@ async def _possession_holder(
               AND cp.channel = :channel
               AND cp.normalized_value = :value
               AND cp.possession_verified_at IS NOT NULL
+              AND request_engine.contact_possession_is_current(
+                      cp.possession_method, cp.possession_last_attested_at)
+              AND cp.active
+              AND cp.belongs_to_party_id IS NULL
               AND p.active
             """
         ),
@@ -514,6 +632,8 @@ async def _lock_holder_contact_point(
               AND cp.party_id = :party_id
               AND cp.channel = 'whatsapp'
               AND cp.possession_verified_at IS NOT NULL
+              AND request_engine.contact_possession_is_current(
+                      cp.possession_method, cp.possession_last_attested_at)
               AND cp.active
               AND p.active
             ORDER BY (cp.role = 'primary') DESC, cp.created_at, cp.id
@@ -676,6 +796,14 @@ def _create_fingerprint(command: RequestThirdPartyConsentCommand) -> str:
                 else None
             ),
             "expires_in_minutes": command.expires_in_minutes,
+            **(
+                {
+                    "desired_local_date": command.desired_local_date.isoformat(),
+                    "desired_local_time": command.desired_local_time.strftime("%H:%M"),
+                }
+                if command.desired_local_date is not None and command.desired_local_time is not None
+                else {}
+            ),
         },
     )
 

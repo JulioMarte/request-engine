@@ -317,3 +317,8 @@ Lifecycle `pending -> accepted|declined|expired`, `accepted -> executed|executio
 an `accepted` row without an outcome is resumed by replaying the answer. Cancel and
 reschedule remain Booking Commands: the envelope only records the request and consent.
 Contract and callers: `docs/architecture/third-party-identity.md`.
+
+Hint mode (E3) `third_party_consent_request_by_holder_contact` names the holder's number
+and a local day; it creates the same envelope only for exactly one match and always
+answers `202 accepted`. `third_party_consent_list_mine` (E4) shows the attested holder
+its pending requests. A desired local time is resolved by Booking when the holder accepts.

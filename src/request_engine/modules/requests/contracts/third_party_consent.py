@@ -39,6 +39,23 @@ class ThirdPartyConsentRequest:
     outcome_reservation_revision: int | None
 
 
+@dataclass(frozen=True, slots=True)
+class PendingThirdPartyConsent:
+    """What the holder is asked to decide (E4); never shown to the requester."""
+
+    id: UUID
+    revision: int
+    action: ThirdPartyConsentAction
+    requester_display_name: str | None
+    reservation_id: UUID
+    appointment_start_at: datetime
+    offering_display_name: str
+    proposed_start_at: datetime | None
+    desired_local_date: str | None
+    desired_local_time: str | None
+    expires_at: datetime
+
+
 class ThirdPartyConsentNotificationPort(Protocol):
     """Communications-owned intent created inside the consent request transaction."""
 
