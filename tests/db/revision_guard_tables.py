@@ -23,4 +23,8 @@ REVISION_GUARD_TABLES = {
     "slot_offers",
     "communication_tasks",
     "reminder_plans",
+    # 0009/0010: client-to-client Representation revocation and the third-party
+    # consent envelope lifecycle.
+    "party_representations",
+    "third_party_consent_requests",
 }
