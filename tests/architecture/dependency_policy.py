@@ -7,7 +7,9 @@ MODULE_DEPENDENCY_POLICY: dict[str, frozenset[str]] = {
     "tenancy": frozenset(),
     "platform_configuration": frozenset(),
     "catalog": frozenset(),
-    "requests": frozenset({"tenancy"}),
+    # requests -> booking: the third-party consent envelope executes the holder's
+    # consented cancel/reschedule through booking.contracts.consented_changes.
+    "requests": frozenset({"booking", "tenancy"}),
     "booking": frozenset({"catalog", "tenancy"}),
     "queue": frozenset({"booking", "tenancy"}),
     "communications": frozenset({"booking", "platform_configuration"}),

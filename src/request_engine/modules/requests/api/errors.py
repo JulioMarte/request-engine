@@ -2,6 +2,15 @@ from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
 from request_engine.modules.requests.application.errors import (
+    ConsentHolderProofRequired,
+    ConsentHolderUnreachable,
+    ConsentNotRequired,
+    ConsentRequestAlreadyLive,
+    ConsentRequestInvalid,
+    ConsentRequestNotFound,
+    ConsentRequestNotPending,
+    ConsentRevisionConflict,
+    ConsentTargetNotChangeable,
     ExternalCorrelationConflict,
     RequestDefinitionConfigurationConflict,
     RequestDefinitionInactive,
@@ -17,6 +26,7 @@ from request_engine.modules.requests.application.errors import (
     RequestResultNotDefined,
     RequestResultRequired,
     RequestRevisionConflict,
+    ThirdPartyConsentError,
     UnsupportedRequestSchema,
 )
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
@@ -33,6 +43,8 @@ async def request_error_handler(_: Request, exc: Exception) -> JSONResponse:
 
 
 def _request_error(exc: RequestError) -> tuple[int, ErrorBody]:
+    if isinstance(exc, ThirdPartyConsentError):
+        return _consent_error(exc)
     if isinstance(exc, RequestDefinitionConfigurationConflict):
         return status.HTTP_409_CONFLICT, ErrorBody(
             code="request_definition_configuration_conflict",
@@ -159,4 +171,75 @@ def _conflict(
         message=str(exc),
         resolution=ErrorResolution.REFRESH_AND_RETRY,
         details={"request_id": str(exc.request_id)},
+    )
+
+
+def _consent_error(exc: ThirdPartyConsentError) -> tuple[int, ErrorBody]:
+    if isinstance(exc, ConsentRequestNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="consent_target_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"target_kind": exc.target_kind, "target_id": str(exc.target_id)},
+        )
+    if isinstance(exc, ConsentHolderProofRequired):
+        return status.HTTP_403_FORBIDDEN, ErrorBody(
+            code="holder_contact_required",
+            message=str(exc),
+            resolution=ErrorResolution.REQUEST_AUTHORITY,
+        )
+    if isinstance(exc, ConsentRequestInvalid):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code="consent_request_invalid",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"reason": exc.reason},
+        )
+    if isinstance(exc, ConsentTargetNotChangeable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="appointment_not_changeable",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"reason": exc.reason, "current_revision": exc.current_revision},
+        )
+    if isinstance(exc, ConsentNotRequired):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="consent_not_required",
+            message=str(exc),
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+        )
+    if isinstance(exc, ConsentHolderUnreachable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="holder_unreachable",
+            message=str(exc),
+            resolution=ErrorResolution.OPERATOR_INTERVENTION,
+        )
+    if isinstance(exc, ConsentRequestAlreadyLive):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="consent_request_pending",
+            message=str(exc),
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details={"reservation_id": str(exc.reservation_id)},
+        )
+    if isinstance(exc, ConsentRequestNotPending):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="consent_request_not_pending",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"status": exc.status},
+        )
+    if isinstance(exc, ConsentRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="revision_conflict",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={
+                "aggregate_kind": "ThirdPartyConsentRequest",
+                "aggregate_id": str(exc.consent_request_id),
+                "expected_revision": exc.expected,
+                "current_revision": exc.actual,
+            },
+        )
+    return status.HTTP_409_CONFLICT, ErrorBody(
+        code="third_party_consent_conflict", message=str(exc)
     )

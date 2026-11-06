@@ -300,3 +300,20 @@ rollback. Canonical lane: Python quality/module tests. No migration is needed.
 Generic Request payload can reference Offering public IDs through its validated schema when needed. Introduce relational Request items only after a concrete Request capability requires independent item identity/cardinality/invariants.
 
 `OutcomeScope` and a universal Workflow abstraction are not V3 baseline dependencies. Introduce an outcome/execution abstraction only after a concrete production capability demonstrates independent lifecycle/concurrency requirements.
+
+## Third-party consent envelope (F1)
+
+`third_party_consent_requests` is a typed envelope, not a definition-driven Request: a
+third party (no authority) asked to cancel or reschedule somebody else's appointment.
+Creating it (`third_party_consent_request`, capability
+`requests.request_third_party_consent`) changes nothing on the Reservation; it pins the
+holder's possession-verified WhatsApp contact point and, in the same transaction, creates
+the Communications `third_party_consent` intent. Only the holder's answer attested from
+that holder's own possession-verified contact (`third_party_consent_respond`) is
+accepted; a yes executes the ordinary Booking cancel/reschedule through
+`booking.contracts.consented_changes` in Booking's own transaction, with the holder's
+contact authority (never the operator override) and a key derived from the envelope.
+Lifecycle `pending -> accepted|declined|expired`, `accepted -> executed|execution_failed`;
+an `accepted` row without an outcome is resumed by replaying the answer. Cancel and
+reschedule remain Booking Commands: the envelope only records the request and consent.
+Contract and callers: `docs/architecture/third-party-identity.md`.

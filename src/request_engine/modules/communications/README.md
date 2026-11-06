@@ -99,7 +99,7 @@ purpose (`PUT /v1/communications/channel-policies/{purpose}`, capability
 revision). The purpose vocabulary is closed: `appointment_confirmation`,
 `appointment_reminder`, `attendance_confirmation_request`,
 `slot_offer_available`, `operational_recovery_impact`,
-`operational_recovery_rescheduled`. Resolution precedence for a task:
+`operational_recovery_rescheduled`, `third_party_consent`. Resolution precedence for a task:
 
 ```text
 task-level channel_policy > enabled organization policy > hardcoded default
@@ -214,3 +214,21 @@ does not overwrite the winner or retain an idempotency receipt/audit record.
 Current capability and Representation checks still precede creation and replay.
 Refresh configuration before proposing a new revision-sensitive intent; do not
 blindly retry with a replacement key. This does not alter delivery semantics.
+
+
+## Third-party consent intent (`third_party_consent`)
+
+The Requests consent envelope (`third_party_consent_request`) creates, in its own
+transaction, one CommunicationTask for the holder through
+`PostgresThirdPartyConsentNotificationIntent`: purpose and template
+`third_party_consent` (`template_key = third_party_consent.request`, version 1),
+pinned to the holder's possession-verified WhatsApp contact point, task-level
+policy `{"channels": ["whatsapp"]}` (so an organization policy never widens it),
+`expires_at` equal to the envelope expiry and dedupe key
+`third-party-consent:{id}:request:v1`. The render context carries the envelope
+id, action, the requester's declared name, the current and proposed start and the
+expiry; the webhook transport maps the template key to the approved WhatsApp
+template. There is no engine email transport for CommunicationTasks (every
+channel goes through the webhook provider), so email consent is not offered.
+An organization may disable the purpose with its channel policy; creation then
+fails with `channel_purpose_disabled` and nothing is recorded.

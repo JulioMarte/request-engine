@@ -15,6 +15,9 @@ from request_engine.modules.communications.adapters.db.reminder_reader import (
 from request_engine.modules.communications.adapters.db.staff_invitation_delivery import (
     PostgresStaffInvitationDeliveryRecorder,
 )
+from request_engine.modules.communications.adapters.db.third_party_consent_intent import (
+    PostgresThirdPartyConsentNotificationIntent,
+)
 from request_engine.modules.communications.api.channel_policy_router import (
     create_channel_policy_router,
 )
@@ -26,6 +29,12 @@ from request_engine.modules.communications.contracts.staff_invitations import (
 from request_engine.modules.communications.domain.errors import CommunicationsError
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.http import ActorResolver
+
+
+def build_third_party_consent_notification() -> PostgresThirdPartyConsentNotificationIntent:
+    """Holder consent message intent for the Requests third-party consent envelope."""
+
+    return PostgresThirdPartyConsentNotificationIntent()
 
 
 def build_staff_invitation_delivery_recorder() -> StaffInvitationDeliveryRecorder:

@@ -32,6 +32,7 @@ class ChannelPolicyPurpose(StrEnum):
     SLOT_OFFER_AVAILABLE = "slot_offer_available"
     OPERATIONAL_RECOVERY_IMPACT = "operational_recovery_impact"
     OPERATIONAL_RECOVERY_RESCHEDULED = "operational_recovery_rescheduled"
+    THIRD_PARTY_CONSENT = "third_party_consent"
 
 
 ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)

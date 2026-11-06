@@ -25,6 +25,7 @@ from request_engine.modules.catalog.api import install_http as install_catalog_h
 from request_engine.modules.catalog.api.copilot import build_copilot_catalog_reader
 from request_engine.modules.communications.api import (
     build_staff_invitation_delivery_recorder,
+    build_third_party_consent_notification,
 )
 from request_engine.modules.communications.api import (
     install_http as install_communications_http,
@@ -44,6 +45,7 @@ from request_engine.modules.queue.api.live_capacity import (
     build_live_capacity_source as build_queue_live_capacity_source,
 )
 from request_engine.modules.requests.api import install_http as install_requests_http
+from request_engine.modules.requests.api import install_third_party_consent_http
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.secrets.delivery import RecoverySecretStaging
 from request_engine.platform.security.http import ActorResolver
@@ -81,13 +83,20 @@ def install_business_modules(
     )
     install_requests_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
     install_catalog_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
-    booking_api.install_http(
+    consented_changes = booking_api.install_http(
         app,
         session_factory=session_factory,
         actor_resolver=actor_resolver,
         party_authority_reader=tenancy_api.build_party_authority_reader(session_factory),
         appointment_option_signing_key=appointment_option_signing_key,
         appointment_option_codec=appointment_option_codec,
+    )
+    install_third_party_consent_http(
+        app,
+        session_factory=session_factory,
+        actor_resolver=actor_resolver,
+        booking=consented_changes,
+        notification=build_third_party_consent_notification(),
     )
     queue_api.install_http(
         app,

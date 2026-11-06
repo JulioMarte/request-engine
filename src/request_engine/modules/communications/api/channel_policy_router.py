@@ -27,6 +27,7 @@ PurposePath = Literal[
     "slot_offer_available",
     "operational_recovery_impact",
     "operational_recovery_rescheduled",
+    "third_party_consent",
 ]
 
 
