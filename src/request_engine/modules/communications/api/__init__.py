@@ -3,6 +3,9 @@ from fastapi import FastAPI
 from request_engine.modules.communications.adapters.db.channel_configuration_reader import (
     PostgresChannelConfigurationReader,
 )
+from request_engine.modules.communications.adapters.db.communication_summary_reader import (
+    PostgresCommunicationSummaryReader,
+)
 from request_engine.modules.communications.adapters.db.organization_channel_policy_commands import (
     PostgresOrganizationChannelPolicyCommands,
 )
@@ -23,6 +26,7 @@ from request_engine.modules.communications.api.channel_policy_router import (
 )
 from request_engine.modules.communications.api.errors import communications_error_handler
 from request_engine.modules.communications.api.router import create_router
+from request_engine.modules.communications.api.summary_router import create_summary_router
 from request_engine.modules.communications.contracts.staff_invitations import (
     StaffInvitationDeliveryRecorder,
 )
@@ -56,6 +60,12 @@ def install_http(
         create_router(
             commands=commands,
             reader=PostgresReminderPlanReader(session_factory),
+            actor_resolver=actor_resolver,
+        )
+    )
+    app.include_router(
+        create_summary_router(
+            reader=PostgresCommunicationSummaryReader(session_factory),
             actor_resolver=actor_resolver,
         )
     )

@@ -415,6 +415,14 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "owner-dashboard-runtime-api",
+        (
+            "Read-only owner dashboard counts of confirmations, reminders and attendance "
+            "requests (BFF metrics), not a configuration screen"
+        ),
+        ("communications_summary_read",),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

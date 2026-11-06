@@ -216,6 +216,13 @@ Refresh configuration before proposing a new revision-sensitive intent; do not
 blindly retry with a replacement key. This does not alter delivery semantics.
 
 
+## Owner dashboard summary (`communications_summary_read`)
+
+`GET /v1/communications/summary` (capability `communications.read_summary`) counts the
+tenant's CommunicationTasks scheduled in a window of at most 92 days by purpose, task
+status and latest delivery status (`adapters/db/communication_summary_reader.py`). It is
+read-only and never returns contents or recipients.
+
 ## Third-party consent intent (`third_party_consent`)
 
 The Requests consent envelope (`third_party_consent_request`) creates, in its own
