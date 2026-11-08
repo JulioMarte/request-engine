@@ -27,6 +27,8 @@ from request_engine.entrypoints.worker.outbox_runtime import (
     OutboxPublisher,
     ReservationLifecycleOutboxHandler,
 )
+from request_engine.entrypoints.worker.patient_notice_events import PatientNoticeOutboxHandler
+from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
 from request_engine.modules.booking.adapters.db.attendance_commands import (
     PostgresAttendanceCommands,
 )
@@ -39,7 +41,13 @@ from request_engine.modules.booking.adapters.db.lifecycle_reader import (
 from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     PostgresReservationLifecycleScheduling,
 )
+from request_engine.modules.booking.adapters.db.notice_reader import (
+    PostgresReservationNoticeReader,
+)
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
+from request_engine.modules.communications.adapters.db.patient_notice_intent import (
+    PostgresPatientNoticeIntent,
+)
 from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
     PostgresReservationLifecycleNotificationIntent,
 )
@@ -67,11 +75,18 @@ from request_engine.modules.queue.adapters.db.slot_offer_commands import (
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
 )
-from request_engine.platform.db.session import create_postgres_engine, create_session_factory
+from request_engine.platform.db.session import (
+    SessionFactory,
+    create_postgres_engine,
+    create_session_factory,
+)
 from request_engine.platform.observability.p7_metrics import P7OperationalMetrics
 
 WEBHOOK_BASE_URL_ENV = "REQUEST_ENGINE_WEBHOOK_BASE_URL"
 WEBHOOK_AUTH_HEADER_ENV = "REQUEST_ENGINE_WEBHOOK_AUTH_HEADER"
+# Development only: "true" admits http://localhost|127.0.0.1|[::1] as the bootstrap
+# webhook URL. Unset/anything else keeps https mandatory. Never set it in production.
+WEBHOOK_ALLOW_INSECURE_LOOPBACK_ENV = "REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK"
 WORKER_DATABASE_URL_ENV = "REQUEST_ENGINE_WORKER_DATABASE_URL"
 APP_DATABASE_URL_ENV = "REQUEST_ENGINE_APP_DATABASE_URL"
 WORKER_PRINCIPAL_ID_ENV = "REQUEST_ENGINE_WORKER_PRINCIPAL_ID"
@@ -95,6 +110,15 @@ def _webhook_auth_header() -> tuple[str, str] | None:
     return name.strip(), value.strip()
 
 
+def _webhook_allow_insecure_loopback() -> bool:
+    raw = os.environ.get(WEBHOOK_ALLOW_INSECURE_LOOPBACK_ENV)
+    if raw is None or raw == "" or raw == "false":
+        return False
+    if raw != "true":
+        raise RuntimeError(f"{WEBHOOK_ALLOW_INSECURE_LOOPBACK_ENV} must be 'true' or 'false'")
+    return True
+
+
 def _outbox_publisher() -> OutboxPublisher:
     factory_path = _required_env(OUTBOX_PUBLISHER_FACTORY_ENV)
     module_name, separator, attribute_name = factory_path.partition(":")
@@ -107,6 +131,13 @@ def _outbox_publisher() -> OutboxPublisher:
     if not isinstance(publisher, OutboxPublisher):
         raise RuntimeError(f"{OUTBOX_PUBLISHER_FACTORY_ENV} factory result is not OutboxPublisher")
     return publisher
+
+
+def _patient_notices(session_factory: SessionFactory) -> PatientNoticeComposition:
+    return PatientNoticeComposition(
+        reader=PostgresReservationNoticeReader(session_factory),
+        notices=PostgresPatientNoticeIntent(session_factory),
+    )
 
 
 def create_worker() -> WorkerProcess:
@@ -141,6 +172,7 @@ def create_worker() -> WorkerProcess:
             webhook_base_url=webhook_base_url,
             webhook_auth_header=webhook_auth_header,
             managed_webhook_resolver=platform_configuration_resolver,
+            webhook_allow_insecure_loopback=_webhook_allow_insecure_loopback(),
         )
     )
 
@@ -187,7 +219,9 @@ def create_worker() -> WorkerProcess:
         ),
         communication_providers=providers,
         outbox_publisher=outbound_fence.outbox(_outbox_publisher()),
-        outbox_internal_handlers={},
+        outbox_internal_handlers=PatientNoticeOutboxHandler(
+            _patient_notices(domain_sessions)
+        ).handlers(),
         provider_event_handlers=build_communication_provider_event_handlers(domain_sessions),
         reservation_lifecycle_factory=lambda factory: ReservationLifecycleOutboxHandler(
             worker_principal_id=worker_principal_id,
@@ -199,6 +233,7 @@ def create_worker() -> WorkerProcess:
                 capacity=CapacitySafeSlotOfferCapacity(),
                 notification=PostgresSlotOfferNotificationIntent(),
             ),
+            patient_notices=_patient_notices(factory),
         ),
         identity_recovery_delivery=identity_recovery_delivery,
         native_recovery_delivery=native_recovery_delivery,

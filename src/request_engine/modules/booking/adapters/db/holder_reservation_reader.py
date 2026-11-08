@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 
 from request_engine.modules.booking.application.queries.holder_reservations import (
+    HolderLastVisit,
     HolderReservation,
     ListHolderReservationsQuery,
 )
@@ -113,6 +114,71 @@ class PostgresHolderReservationReader:
             )
         return tuple(_holder_reservation(row) for row in rows)
 
+    async def list_holder_last_visits(
+        self, organization_id: UUID, sender: InboundContact, *, limit: int
+    ) -> tuple[HolderLastVisit, ...]:
+        async with tenant_transaction(self._session_factory, organization_id) as session:
+            rows = (
+                (
+                    await session.execute(
+                        text(
+                            _SENDER_SCOPE
+                            + f"""
+                            , visits AS (
+                                SELECT DISTINCT ON (r.subject_party_id, o.id)
+                                       r.id, r.offering_version_id, r.subject_party_id,
+                                       r.location_id, o.id AS offering_id, o.offering_key,
+                                       o.display_name AS offering_display_name,
+                                       subj.display_name AS subject_display_name,
+                                       {_MODE} AS authority_mode,
+                                       v.visited_at
+                                FROM request_engine.reservations r
+                                JOIN request_engine.offering_versions ov
+                                  ON ov.organization_id = r.organization_id
+                                 AND ov.id = r.offering_version_id
+                                JOIN request_engine.offerings o
+                                  ON o.organization_id = ov.organization_id
+                                 AND o.id = ov.offering_id
+                                JOIN request_engine.parties subj
+                                  ON subj.organization_id = r.organization_id
+                                 AND subj.id = r.subject_party_id
+                                CROSS JOIN LATERAL (
+                                    SELECT COALESCE(
+                                        (SELECT ra.checked_in_at
+                                         FROM request_engine.reservation_attendance ra
+                                         WHERE ra.organization_id = r.organization_id
+                                           AND ra.reservation_id = r.id),
+                                        (SELECT max(qe.completed_at)
+                                         FROM request_engine.queue_entries qe
+                                         WHERE qe.organization_id = r.organization_id
+                                           AND qe.reservation_id = r.id
+                                           AND qe.status = 'completed')
+                                    ) AS visited_at
+                                ) v
+                                WHERE r.organization_id = :organization_id
+                                  AND v.visited_at IS NOT NULL
+                                  AND v.visited_at <= clock_timestamp()
+                                  AND {_VISIBLE}
+                                ORDER BY r.subject_party_id, o.id, v.visited_at DESC, r.id
+                            )
+                            SELECT * FROM visits
+                            ORDER BY visited_at DESC, id
+                            LIMIT :limit
+                            """
+                        ),
+                        {
+                            "organization_id": organization_id,
+                            "channel": sender.channel,
+                            "value": sender.normalized_value,
+                            "limit": limit,
+                        },
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return tuple(_last_visit(row) for row in rows)
+
     async def sender_may_manage(
         self, organization_id: UUID, sender: InboundContact, reservation_id: UUID
     ) -> bool:
@@ -147,6 +213,21 @@ def _holder_reservation(row: RowMapping) -> HolderReservation:
         status=cast(str, row["status"]),
         start_at=cast(datetime, row["start_at"]),
         end_at=cast(datetime, row["end_at"]),
+        offering_version_id=cast(UUID, row["offering_version_id"]),
+        offering_key=cast(str, row["offering_key"]),
+        offering_display_name=cast(str, row["offering_display_name"]),
+        subject_party_id=cast(UUID, row["subject_party_id"]),
+        subject_display_name=cast(str, row["subject_display_name"]),
+        location_id=cast(UUID | None, row["location_id"]),
+        authority_mode=cast(str, row["authority_mode"]),
+    )
+
+
+def _last_visit(row: RowMapping) -> HolderLastVisit:
+    return HolderLastVisit(
+        reservation_id=cast(UUID, row["id"]),
+        visited_at=cast(datetime, row["visited_at"]),
+        offering_id=cast(UUID, row["offering_id"]),
         offering_version_id=cast(UUID, row["offering_version_id"]),
         offering_key=cast(str, row["offering_key"]),
         offering_display_name=cast(str, row["offering_display_name"]),

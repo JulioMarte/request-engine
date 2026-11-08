@@ -170,6 +170,16 @@ THIRD_PARTY_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
         HttpProbe("/v1/appointments/mine"),
     ),
     PublicHttpOperation(
+        "appointments.overview_mine",
+        "GET",
+        "/v1/appointments/mine/overview",
+        "appointments.read_own",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe("/v1/appointments/mine/overview"),
+    ),
+    PublicHttpOperation(
         "third_party_consent.request_by_holder_contact",
         "POST",
         "/v1/third-party-consent-requests/by-holder-contact",

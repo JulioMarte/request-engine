@@ -248,6 +248,7 @@ def policy_input_from_json(policy: dict[str, object]) -> policy_commands.Booking
             retry_after_seconds=cast(int, channel_raw.get("retry_after_seconds", 60)),
         )
     reminders = cast(list[object], communications.get("reminders_before_minutes", ()))
+    follow_up = communications.get("follow_up_after_days")
     no_show = attendance.get("no_show_after_minutes")
     attendance_request = attendance.get("attendance_request_before_minutes")
     return policy_commands.BookingPolicyInput(
@@ -267,6 +268,7 @@ def policy_input_from_json(policy: dict[str, object]) -> policy_commands.Booking
             confirmation=bool(communications.get("confirmation", False)),
             reminders_before_minutes=tuple(cast(int, item) for item in reminders),
             channel_policy=channel_policy,
+            follow_up_after_days=cast(int, follow_up) if follow_up is not None else None,
         ),
         slot_recovery=policy_commands.BookingSlotRecoveryPolicyInput(
             enabled=bool(recovery.get("enabled", False)),

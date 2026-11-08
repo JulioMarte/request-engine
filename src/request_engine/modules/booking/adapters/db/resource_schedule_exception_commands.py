@@ -25,6 +25,7 @@ from request_engine.platform.idempotency.postgres import (
     command_fingerprint,
     complete_idempotency,
 )
+from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.security.operational_authority import (
     MANAGE_CONTEXTUAL_SUPPLY_SCOPE,
     require_operational_authority,
@@ -110,6 +111,22 @@ class PostgresResourceScheduleExceptionCommands:
                     previous_revision=current_revision,
                     new_revision=final_revision,
                 )
+                if command.active and command.exception_kind == "unavailable":
+                    # A provider block may cover booked appointments; they are not
+                    # cancelled here. The worker notifies each affected patient.
+                    await append_outbox(
+                        session,
+                        organization_id=command.organization_id,
+                        event_type="booking.resource_unavailable.v1",
+                        aggregate_kind="ResourceScheduleException",
+                        aggregate_id=exception_id,
+                        payload={
+                            "resource_id": str(command.resource_id),
+                            "exception_id": str(exception_id),
+                            "start_at": start_at.isoformat(),
+                            "end_at": end_at.isoformat(),
+                        },
+                    )
                 await complete_idempotency(
                     session, idempotency_id, {"exception": codec.to_json(state)}
                 )

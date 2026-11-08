@@ -139,3 +139,28 @@ async def test_lookup_infrastructure_failure_propagates_for_lookup_retry() -> No
 
     with pytest.raises(urllib.error.HTTPError):
         await provider.lookup(fakes.lookup_request())
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:8080/engine/v1/deliveries", "http://127.0.0.1/x", "http://[::1]:9/x"],
+)
+def test_loopback_http_needs_the_explicit_development_allowance(url: str) -> None:
+    with pytest.raises(ValueError, match="https"):
+        WebhookDeliveryProvider(url)
+    WebhookDeliveryProvider(url, allow_insecure_loopback=True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://channels.example.com/engine/v1/deliveries",
+        "http://10.0.0.5/x",
+        "http://user:pw@localhost/x",
+        "http://localhost.example.com/x",
+        "ftp://localhost/x",
+    ],
+)
+def test_the_development_allowance_never_admits_a_non_loopback_http_url(url: str) -> None:
+    with pytest.raises(ValueError, match="https"):
+        WebhookDeliveryProvider(url, allow_insecure_loopback=True)

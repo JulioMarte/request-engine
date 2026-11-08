@@ -232,6 +232,7 @@ class PostgresAttendanceCommands:
                         "reservation_id": str(command.reservation_id),
                         "reason": "attendance_declined",
                         "source": "attendance_policy",
+                        "initiated_by": "customer",
                     },
                 )
 

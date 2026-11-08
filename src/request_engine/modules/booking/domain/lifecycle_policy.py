@@ -18,6 +18,8 @@ class CommunicationsPolicy:
     confirmation: bool
     reminders_before_minutes: tuple[int, ...]
     channel_policy: dict[str, object]
+    # Days after an attended visit when the follow-up recall falls due; None = off.
+    follow_up_after_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +94,10 @@ def reservation_lifecycle_policy(policy: dict[str, object]) -> ReservationLifecy
             ),
             reminders_before_minutes=reminders,
             channel_policy=channel_policy,
+            follow_up_after_days=_optional_positive_int(
+                communications_raw.get("follow_up_after_days"),
+                "booking_policy.communications.follow_up_after_days",
+            ),
         ),
         slot_recovery=SlotRecoveryPolicy(
             enabled=_boolean(

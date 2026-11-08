@@ -76,7 +76,10 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
     domain_factories: list[SessionFactory] = []
     adapter_factories: dict[str, SessionFactory] = {}
 
+    internal: list[Mapping[str, object]] = []
+
     def capture_pipeline(**kwargs: object) -> _CapturedPipeline:
+        internal.append(cast(Mapping[str, object], kwargs["internal_handlers"]))
         pipeline = _CapturedPipeline(
             fenced_internal_handlers=cast(
                 Mapping[str, Callable[..., object]],
@@ -104,6 +107,8 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "PostgresReservationLifecycleScheduling",
         "PostgresReservationLifecycleNotificationIntent",
         "PostgresReleasedSlotRecovery",
+        "PostgresReservationNoticeReader",
+        "PostgresPatientNoticeIntent",
     )
     for name in adapter_names:
         monkeypatch.setattr(
@@ -118,6 +123,13 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         isinstance(getattr(handler, "__self__", None), ReservationLifecycleOutboxHandler)
         for handler in fenced.values()
     )
+    # Patient notices: attendance facts schedule the recall, closures notify.
+    assert set(internal[0]) == {
+        "reservation.checked_in.v1",
+        "service_session.completed.v1",
+        "catalog.location_closed.v1",
+        "booking.resource_unavailable.v1",
+    }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}
     assert domain_factories[0] is not worker_factories[0]
@@ -185,3 +197,31 @@ def test_reference_factory_composes_both_recovery_delivery_streams(
     providers = cast(Mapping[str, object], captured["communication_providers"])
     assert isinstance(providers["webhook"], managed_webhook.ManagedWebhookDeliveryProvider)
     assert captured["platform_configuration_invalidation"] is not None
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("allowance", [None, "false", "true"])
+def test_loopback_http_webhook_requires_the_explicit_development_allowance(
+    monkeypatch: pytest.MonkeyPatch, allowance: str | None
+) -> None:
+    _configure_reference_environment(monkeypatch)
+    monkeypatch.setenv("REQUEST_ENGINE_WEBHOOK_BASE_URL", "http://127.0.0.1:3001/engine/v1/x")
+    if allowance is None:
+        monkeypatch.delenv("REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK", raising=False)
+    else:
+        monkeypatch.setenv("REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK", allowance)
+    if allowance == "true":
+        reference_worker_factory.create_worker()
+    else:
+        with pytest.raises(ValueError, match="https"):
+            reference_worker_factory.create_worker()
+
+
+@pytest.mark.unit
+def test_the_development_allowance_rejects_ambiguous_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _configure_reference_environment(monkeypatch)
+    monkeypatch.setenv("REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK", "yes")
+    with pytest.raises(RuntimeError, match="ALLOW_INSECURE_LOOPBACK"):
+        reference_worker_factory.create_worker()

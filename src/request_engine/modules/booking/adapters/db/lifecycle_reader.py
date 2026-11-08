@@ -3,6 +3,7 @@ from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.engine import RowMapping
 
 from request_engine.modules.booking.contracts.lifecycle import (
     ReleasedReservationSlot,
@@ -11,6 +12,37 @@ from request_engine.modules.booking.contracts.lifecycle import (
 )
 from request_engine.modules.booking.domain.lifecycle_policy import reservation_lifecycle_policy
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+
+LIFECYCLE_SNAPSHOT_COLUMNS = """
+r.id, r.offering_version_id, r.subject_party_id, r.location_id,
+lower(r.during) AS start_at, upper(r.during) AS end_at,
+r.status, r.revision, r.booking_policy_snapshot
+"""
+
+
+def lifecycle_snapshot_from_row(
+    organization_id: UUID, row: RowMapping
+) -> ReservationLifecycleSnapshot:
+    policy = reservation_lifecycle_policy(cast(dict[str, object], row["booking_policy_snapshot"]))
+    return ReservationLifecycleSnapshot(
+        organization_id=organization_id,
+        reservation_id=cast(UUID, row["id"]),
+        offering_version_id=cast(UUID, row["offering_version_id"]),
+        subject_party_id=cast(UUID, row["subject_party_id"]),
+        location_id=cast(UUID | None, row["location_id"]),
+        start_at=cast(datetime, row["start_at"]),
+        end_at=cast(datetime, row["end_at"]),
+        status=cast(str, row["status"]),
+        revision=cast(int, row["revision"]),
+        no_show_after_minutes=policy.attendance.no_show_after_minutes,
+        notification_plan=ReservationNotificationPlan(
+            confirmation=policy.communications.confirmation,
+            reminders_before_minutes=policy.communications.reminders_before_minutes,
+            attendance_confirmation_required=policy.attendance.confirmation_required,
+            attendance_request_before_minutes=policy.attendance.attendance_request_before_minutes,
+            channel_policy=policy.communications.channel_policy,
+        ),
+    )
 
 
 class PostgresReservationLifecycleReader:
@@ -28,11 +60,12 @@ class PostgresReservationLifecycleReader:
                     await session.execute(
                         text(
                             """
-                            SELECT id, offering_version_id, subject_party_id, location_id,
-                                   lower(during) AS start_at, upper(during) AS end_at,
-                                   status, revision, booking_policy_snapshot
-                            FROM request_engine.reservations
-                            WHERE organization_id = :organization_id AND id = :reservation_id
+                            SELECT """
+                            + LIFECYCLE_SNAPSHOT_COLUMNS
+                            + """
+                            FROM request_engine.reservations r
+                            WHERE r.organization_id = :organization_id
+                              AND r.id = :reservation_id
                             """
                         ),
                         {"organization_id": organization_id, "reservation_id": reservation_id},
@@ -43,30 +76,7 @@ class PostgresReservationLifecycleReader:
             )
         if row is None:
             return None
-        policy = reservation_lifecycle_policy(
-            cast(dict[str, object], row["booking_policy_snapshot"])
-        )
-        return ReservationLifecycleSnapshot(
-            organization_id=organization_id,
-            reservation_id=cast(UUID, row["id"]),
-            offering_version_id=cast(UUID, row["offering_version_id"]),
-            subject_party_id=cast(UUID, row["subject_party_id"]),
-            location_id=cast(UUID | None, row["location_id"]),
-            start_at=cast(datetime, row["start_at"]),
-            end_at=cast(datetime, row["end_at"]),
-            status=cast(str, row["status"]),
-            revision=cast(int, row["revision"]),
-            no_show_after_minutes=policy.attendance.no_show_after_minutes,
-            notification_plan=ReservationNotificationPlan(
-                confirmation=policy.communications.confirmation,
-                reminders_before_minutes=policy.communications.reminders_before_minutes,
-                attendance_confirmation_required=policy.attendance.confirmation_required,
-                attendance_request_before_minutes=(
-                    policy.attendance.attendance_request_before_minutes
-                ),
-                channel_policy=policy.communications.channel_policy,
-            ),
-        )
+        return lifecycle_snapshot_from_row(organization_id, row)
 
     async def get_released_slot(
         self,

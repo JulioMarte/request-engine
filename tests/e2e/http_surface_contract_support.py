@@ -87,6 +87,7 @@ _OPERATION_ID_OVERRIDES = {
     "third_party_consent.respond": "third_party_consent_respond",
     "third_party_consent.read": "third_party_consent_read",
     "appointments.list_mine": "appointments_list_mine",
+    "appointments.overview_mine": "appointments_overview_mine",
     "third_party_consent.request_by_holder_contact": (
         "third_party_consent_request_by_holder_contact"
     ),

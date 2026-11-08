@@ -7,6 +7,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.catalog.adapters.db.location_closure_events import (
+    append_location_closed,
+)
 from request_engine.modules.catalog.application.commands.declare_organization_holidays import (
     DeclaredOrganizationHolidaysState,
     DeclareOrganizationHolidaysCommand,
@@ -193,25 +196,36 @@ async def _declare_location_holiday(
             f"holiday {holiday_date.isoformat()}; resolve it before declaring the closure"
         )
 
-    await session.execute(
-        text(
-            """
-            INSERT INTO request_engine.location_hours_exceptions (
-                organization_id, location_id, during, exception_kind, reason, active
-            ) VALUES (
-                :organization_id, :location_id,
-                tstzrange(:day_start, :day_end, '[)'),
-                'unavailable', :reason, true
-            )
-            """
-        ),
-        {
-            "organization_id": organization_id,
-            "location_id": location_id,
-            "day_start": day_start,
-            "day_end": day_end,
-            "reason": reason,
-        },
+    exception_id = (
+        await session.execute(
+            text(
+                """
+                INSERT INTO request_engine.location_hours_exceptions (
+                    organization_id, location_id, during, exception_kind, reason, active
+                ) VALUES (
+                    :organization_id, :location_id,
+                    tstzrange(:day_start, :day_end, '[)'),
+                    'unavailable', :reason, true
+                )
+                RETURNING id
+                """
+            ),
+            {
+                "organization_id": organization_id,
+                "location_id": location_id,
+                "day_start": day_start,
+                "day_end": day_end,
+                "reason": reason,
+            },
+        )
+    ).scalar_one()
+    await append_location_closed(
+        session,
+        organization_id=organization_id,
+        location_id=location_id,
+        exception_id=cast(UUID, exception_id),
+        start_at=day_start,
+        end_at=day_end,
     )
     return True
 

@@ -29,6 +29,17 @@ class SubjectAuthorityEvidence:
             return ArrivalEstimateSource.OPERATOR
         return ArrivalEstimateSource.CUSTOMER
 
+    def initiated_by(self) -> str:
+        """Who initiated a lifecycle mutation, for patient-notice decisions.
+
+        Only the operator override (staff, owner, or an agent acting on staff
+        instruction without an attested patient contact) is the business. A holder's
+        own contact, a client-to-client Representation, the booked-by number and the
+        Principal's own Party Representation are the patient side: they already know.
+        """
+
+        return "business" if self.mode == "operator" else "customer"
+
     def audit_details(self) -> dict[str, object]:
         details: dict[str, object] = {
             "mode": self.mode,

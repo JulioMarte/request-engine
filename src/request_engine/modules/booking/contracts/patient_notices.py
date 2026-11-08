@@ -1,0 +1,76 @@
+"""Booking facts that patient notices need (business changes, closures, follow-up recall).
+
+Booking owns Reservations, attendance and the effective per-service booking policy.
+Communications decides whether and when to write to the patient; it reads these facts
+through this contract only, never Booking tables.
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID
+
+from request_engine.modules.booking.contracts.lifecycle import ReservationLifecycleSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationNoticeContext:
+    """What a notice text needs besides the Reservation snapshot itself."""
+
+    offering_id: UUID
+    offering_version_id: UUID
+    offering_key: str
+    service_name: str
+    location_name: str | None
+    # IANA zone of the Reservation's Location, else the organization default, else UTC.
+    timezone: str
+    # Display names of the Resources (professionals, rooms) the Reservation holds or,
+    # once cancelled, last held.
+    resource_names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationNotice:
+    snapshot: ReservationLifecycleSnapshot
+    context: ReservationNoticeContext
+
+
+@dataclass(frozen=True, slots=True)
+class FollowUpSource:
+    """An attended Reservation and the current follow-up rule of its service."""
+
+    notice: ReservationNotice
+    # Check-in time, else the completion of the served visit; None when not attended.
+    attended_at: datetime | None
+    # Current effective ``communications.follow_up_after_days`` of the OfferingVersion;
+    # None means follow-up recall is off for the service.
+    follow_up_after_days: int | None
+    # The subject already holds another confirmed Reservation of the same Offering
+    # starting after this one (a return visit is already booked).
+    has_later_reservation: bool
+
+
+class ReservationNoticeReader(Protocol):
+    async def get_notice(
+        self, organization_id: UUID, reservation_id: UUID
+    ) -> ReservationNotice | None: ...
+
+    async def list_closure_affected(
+        self,
+        organization_id: UUID,
+        *,
+        location_id: UUID | None,
+        resource_id: UUID | None,
+        start_at: datetime,
+        end_at: datetime,
+    ) -> tuple[ReservationNotice, ...]:
+        """Confirmed future Reservations overlapping a closed range of a Location/Resource."""
+        ...
+
+    async def get_follow_up_source(
+        self, organization_id: UUID, reservation_id: UUID
+    ) -> FollowUpSource | None: ...
+
+    async def reservation_for_queue_entry(
+        self, organization_id: UUID, queue_entry_id: UUID
+    ) -> UUID | None: ...

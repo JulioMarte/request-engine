@@ -4,7 +4,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Protocol, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from request_engine.modules.communications.contracts.delivery import (
     ProviderDeliveryResult,
@@ -14,11 +14,24 @@ from request_engine.modules.communications.contracts.delivery import (
 )
 
 WEBHOOK_PROVIDER_KEY = "webhook"
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 _LOOKUP_REMOTE_STATUSES = {
     "delivered": ProviderDeliveryStatus.DELIVERED,
     "failed": ProviderDeliveryStatus.FAILED,
 }
+
+
+def is_loopback_http_url(url: str) -> bool:
+    """Plain http to this machine only (development), never another host."""
+
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in _LOOPBACK_HOSTS
+        and parsed.username is None
+        and parsed.password is None
+    )
 
 
 class _HttpResponse(Protocol):
@@ -49,8 +62,11 @@ class WebhookDeliveryProvider:
         auth_header: tuple[str, str] | None = None,
         timeout_seconds: float = 10.0,
         transport: Callable[..., _HttpResponse] | None = None,
+        allow_insecure_loopback: bool = False,
     ) -> None:
-        if not base_url.startswith("https://"):
+        if not base_url.startswith("https://") and not (
+            allow_insecure_loopback and is_loopback_http_url(base_url)
+        ):
             raise ValueError("webhook base_url must be an https URL")
         self._base_url = base_url.rstrip("/")
         self._auth_header = auth_header

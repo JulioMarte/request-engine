@@ -354,6 +354,7 @@ class PostgresBookingCommitmentCommands:
                     "location_id": str(command.location_id),
                     "start_at": start_at.isoformat(),
                     "end_at": end_at.isoformat(),
+                    "initiated_by": authority.initiated_by(),
                 },
             )
             reservation = await read_reservation(

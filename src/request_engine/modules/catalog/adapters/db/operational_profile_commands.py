@@ -11,6 +11,9 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.catalog.adapters.db.location_closure_events import (
+    append_location_closed,
+)
 from request_engine.modules.catalog.application.commands.configure_offering_version_booking_terms import (  # noqa: E501
     ConfigureOfferingVersionBookingTermsCommand,
     OfferingVersionBookingTermsState,
@@ -520,6 +523,15 @@ class PostgresOperationalProfileCommands:
                         "new_operational_revision": final_revision,
                     },
                 )
+                if command.active and command.exception_kind == "unavailable":
+                    await append_location_closed(
+                        session,
+                        organization_id=command.organization_id,
+                        location_id=command.location_id,
+                        exception_id=exception_id,
+                        start_at=start_at,
+                        end_at=end_at,
+                    )
                 await complete_idempotency(
                     session,
                     idempotency_id,

@@ -747,10 +747,17 @@ risk = ["security"]
 
 [[guarantees]]
 id = "INV-HOLDER-RESERVATIONS-001"
-statement = "appointments_list_mine requires the attested sender (400 inbound_contact_required otherwise) and appointments.read_own, bounds the window to 182 days and the page to 50, and returns, earliest first, only confirmed Reservations whose subject the sender currently possesses (holder_contact), represents through an active appointments.manage client-to-client Representation (party_representation) or that the sender booked within 180 days (booked_by); appointments_read and appointments_confirm_attendance (explicit operationId, risk class low_impact_write) with the header grant the same access to one Reservation and otherwise fall back to the existing override and Representation rules."
+statement = "appointments_list_mine requires the attested sender (400 inbound_contact_required otherwise) and appointments.read_own, bounds the window to 182 days and the page to 50, and returns, earliest first, only confirmed Reservations whose subject the sender currently possesses (holder_contact), represents through an active appointments.manage client-to-client Representation (party_representation) or that the sender booked within 180 days (booked_by); appointments_overview_mine applies the same sender, capability and window rules to its upcoming list and adds, per visible subject and service, only the most recent attended visit (check-in, else served completion); appointments_read and appointments_confirm_attendance (explicit operationId, risk class low_impact_write) with the header grant the same access to one Reservation and otherwise fall back to the existing override and Representation rules."
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
+
+[[guarantees]]
+id = "INV-PATIENT-NOTICE-001"
+statement = "A Reservation cancellation or reschedule creates a reservation_cancelled / reservation_changed (template reservation_changed.rescheduled) CommunicationTask for the subject only when the Booking command was authorized by the operator override (initiated_by business, recorded in the lifecycle Outbox fact in the same transaction); holder_contact, party_representation, booked_by, Principal Representation, attendance-decline and operational-recovery changes create none; a later reschedule or cancellation cancels a still-pending change notice; an active unavailable Location hours exception, declared holiday or Resource schedule exception never cancels Reservations and creates one reservation_changed (template reservation_changed.day_closed, reason day_closed) per confirmed future Reservation it covers; an attended visit (check-in or served completion) of a service whose current effective booking policy has communications.follow_up_after_days creates one follow_up_due task dispatched at attended_at plus that many days unless the subject already holds a later confirmed Reservation of the same Offering, and a newly confirmed Reservation of that Offering cancels a pending recall; an organization channel policy with enabled false for the purpose creates no task; every notice uses a deterministic dedupe key so Outbox replay creates nothing new; render contexts never carry free-text reasons."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["security", "provenance"]
 
 [[guarantees]]
 id = "INV-HOLDER-REQUEST-AUTHORITY-001"

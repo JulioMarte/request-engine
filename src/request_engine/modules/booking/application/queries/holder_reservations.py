@@ -35,6 +35,31 @@ class HolderReservation:
 
 
 @dataclass(frozen=True, slots=True)
+class HolderLastVisit:
+    """The most recent attended visit per (subject, service) the sender may see.
+
+    Attended = checked in, else the served visit completed; ``visited_at`` is that time.
+    """
+
+    reservation_id: UUID
+    visited_at: datetime
+    offering_id: UUID
+    offering_version_id: UUID
+    offering_key: str
+    offering_display_name: str
+    subject_party_id: UUID
+    subject_display_name: str
+    location_id: UUID | None
+    authority_mode: str
+
+
+@dataclass(frozen=True, slots=True)
+class HolderOverview:
+    upcoming: tuple[HolderReservation, ...]
+    last_visits: tuple[HolderLastVisit, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ListHolderReservationsQuery:
     organization_id: UUID
     sender: InboundContact
@@ -47,6 +72,10 @@ class HolderReservationReader(Protocol):
     async def list_holder_reservations(
         self, query: ListHolderReservationsQuery
     ) -> tuple[HolderReservation, ...]: ...
+
+    async def list_holder_last_visits(
+        self, organization_id: UUID, sender: InboundContact, *, limit: int
+    ) -> tuple[HolderLastVisit, ...]: ...
 
     async def sender_may_manage(
         self, organization_id: UUID, sender: InboundContact, reservation_id: UUID
@@ -65,3 +94,15 @@ async def list_holder_reservations(
     if not 1 <= query.limit <= MAX_HOLDER_LIMIT:
         raise ValueError(f"limit must be between 1 and {MAX_HOLDER_LIMIT}")
     return await reader.list_holder_reservations(query)
+
+
+async def read_holder_overview(
+    reader: HolderReservationReader, query: ListHolderReservationsQuery
+) -> HolderOverview:
+    """Upcoming appointments (same rules as list_mine) plus the last visit per service."""
+
+    upcoming = await list_holder_reservations(reader, query)
+    last_visits = await reader.list_holder_last_visits(
+        query.organization_id, query.sender, limit=query.limit
+    )
+    return HolderOverview(upcoming=upcoming, last_visits=last_visits)

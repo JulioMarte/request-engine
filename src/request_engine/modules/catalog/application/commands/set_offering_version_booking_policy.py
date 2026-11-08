@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 from uuid import UUID
 
 from request_engine.modules.catalog.application.commands.bootstrap_catalog import (
@@ -8,6 +8,8 @@ from request_engine.modules.catalog.application.commands.bootstrap_catalog impor
 from request_engine.modules.catalog.application.errors import CatalogInvalidInput
 
 DeclineAction = Literal["keep", "cancel"]
+# Validation of the configured value (ten years), not a limit on any model call.
+MAX_FOLLOW_UP_AFTER_DAYS = 3660
 NoResponseAction = Literal["keep"]
 
 
@@ -25,6 +27,8 @@ class BookingCommunicationsPolicyInput:
     confirmation: bool = False
     reminders_before_minutes: tuple[int, ...] = ()
     channel_policy: ChannelPolicyInput | None = None
+    # Follow-up recall: days after an attended visit; None turns the recall off.
+    follow_up_after_days: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +104,12 @@ def validate_booking_policy(policy: BookingPolicyInput) -> None:
         raise CatalogInvalidInput(
             "communications.reminders_before_minutes must contain positive integers"
         )
+    follow_up = communications.follow_up_after_days
+    if follow_up is not None and not 1 <= follow_up <= MAX_FOLLOW_UP_AFTER_DAYS:
+        raise CatalogInvalidInput(
+            "communications.follow_up_after_days must be between 1 and "
+            f"{MAX_FOLLOW_UP_AFTER_DAYS} days"
+        )
     if policy.slot_recovery.minimum_lead_minutes <= 0:
         raise CatalogInvalidInput("slot_recovery.minimum_lead_minutes must be positive")
     communications_enabled = (
@@ -131,6 +141,8 @@ def validate_booking_policy(policy: BookingPolicyInput) -> None:
 
 
 def booking_policy_json(policy: BookingPolicyInput) -> dict[str, object]:
+    """Stored policy JSON; ``follow_up_after_days`` appears only when the recall is on."""
+
     channel_policy: dict[str, object] = {}
     channels = policy.communications.channel_policy
     if channels is not None:
@@ -141,7 +153,7 @@ def booking_policy_json(policy: BookingPolicyInput) -> dict[str, object]:
         }
         if channels.provider_key is not None:
             channel_policy["provider_key"] = channels.provider_key.strip()
-    return {
+    result: dict[str, object] = {
         "slot_step_minutes": policy.slot_step_minutes,
         "attendance": {
             "confirmation_required": policy.attendance.confirmation_required,
@@ -162,3 +174,8 @@ def booking_policy_json(policy: BookingPolicyInput) -> dict[str, object]:
             "minimum_lead_minutes": policy.slot_recovery.minimum_lead_minutes,
         },
     }
+    follow_up = policy.communications.follow_up_after_days
+    if follow_up is not None:
+        communications = cast(dict[str, object], result["communications"])
+        communications["follow_up_after_days"] = follow_up
+    return result

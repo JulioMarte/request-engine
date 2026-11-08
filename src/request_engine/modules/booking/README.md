@@ -278,3 +278,20 @@ trigger-guarded) and, when the number has a current possessor, `booked_by_party_
 after the holder/representative paths. Every attested command first calls
 `request_engine.attest_inbound_contact_possession` (E5). Contract:
 `docs/architecture/third-party-identity.md`.
+
+`appointments_overview_mine` (`GET /v1/appointments/mine/overview`, same capability,
+header, window and limit rules) returns `{upcoming, last_visits}`: `upcoming` is exactly
+the list above and `last_visits` the most recent attended visit (check-in, else served
+completion) per visible subject and Offering. It is a second projection of the same
+reader and sender scope rather than a change to `/mine`, whose bare-array response
+existing consumers depend on.
+
+## Patient-notice facts (0015)
+
+Lifecycle Outbox facts carry `initiated_by` (`business` only for the operator override,
+`customer` for the patient side, `operational_recovery`); a Resource schedule exception
+of kind `unavailable` appends `booking.resource_unavailable.v1` and never cancels the
+Reservations it covers. `contracts/patient_notices.py` +
+`adapters/db/notice_reader.py` expose the read-only facts Communications needs (service,
+timezone, resources, affected Reservations, follow-up source with the CURRENT effective
+`communications.follow_up_after_days`). See the Communications README.

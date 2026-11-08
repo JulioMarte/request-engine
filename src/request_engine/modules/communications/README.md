@@ -99,7 +99,8 @@ purpose (`PUT /v1/communications/channel-policies/{purpose}`, capability
 revision). The purpose vocabulary is closed: `appointment_confirmation`,
 `appointment_reminder`, `attendance_confirmation_request`,
 `slot_offer_available`, `operational_recovery_impact`,
-`operational_recovery_rescheduled`, `third_party_consent`. Resolution precedence for a task:
+`operational_recovery_rescheduled`, `third_party_consent`, `reservation_changed`,
+`reservation_cancelled`, `follow_up_due` (0015). Resolution precedence for a task:
 
 ```text
 task-level channel_policy > enabled organization policy > hardcoded default
@@ -239,3 +240,78 @@ template. There is no engine email transport for CommunicationTasks (every
 channel goes through the webhook provider), so email consent is not offered.
 An organization may disable the purpose with its channel policy; creation then
 fails with `channel_purpose_disabled` and nothing is recorded.
+
+
+## Patient notices: business changes, closed days, follow-up recall (0015)
+
+Owner plan `atencion-autonoma` phases 2 and 3. Contracts:
+`booking/contracts/patient_notices.py` (facts) and
+`communications/contracts/patient_notices.py` (port); adapter
+`adapters/db/patient_notice_intent.py`; worker composition
+`entrypoints/worker/reservation_lifecycle.py` and
+`entrypoints/worker/patient_notice_events.py`.
+
+| purpose | `template_key` | when |
+|---|---|---|
+| `reservation_changed` | `reservation_changed.rescheduled` | `reservation.rescheduled.v1` with `initiated_by = business` |
+| `reservation_changed` | `reservation_changed.day_closed` | `catalog.location_closed.v1` / `booking.resource_unavailable.v1`, one per confirmed future Reservation the closed range covers |
+| `reservation_cancelled` | `reservation_cancelled` | `reservation.cancelled.v1` with `initiated_by = business` |
+| `follow_up_due` | `follow_up_due` | `reservation.checked_in.v1` / `service_session.completed.v1` when the service has `follow_up_after_days` |
+
+**Who is the patient.** Booking records `initiated_by` in the lifecycle Outbox fact,
+in the same transaction as the change, from the authority that admitted the command
+(`SubjectAuthorityEvidence.initiated_by`): only the operator override
+(`appointments.subject_override` without an attested patient contact: staff, owner,
+the assistant relaying a staff instruction) is `business`. `holder_contact`,
+`party_representation`, `booked_by` and a Principal's own Party Representation are
+`customer`; an attendance decline is `customer`; recovery reschedules are
+`operational_recovery` (they notify through `operational_recovery_rescheduled`).
+Facts without the field (recorded earlier) notify nobody.
+
+**Closed days never cancel.** Catalog (Location hours exception `unavailable`,
+declared holidays) and Booking (Resource schedule exception `unavailable`) append a
+PII-free fact (ids and range, never the free-text reason). The worker asks Booking for
+the confirmed future Reservations the range covers and creates one notice each; the
+Reservation stays confirmed so the assistant can offer new times.
+
+**Follow-up recall.** Per service: `communications.follow_up_after_days` of the
+OfferingVersion booking policy (`PUT /v1/catalog/offerings/{offering_version_id}/booking-policy`,
+`catalog.manage` + `operations.manage_terms`; an AGENT can hold that Representation
+through `agent_manage_representations`). The CURRENT effective policy is read when
+the visit is attended (not the Reservation's frozen snapshot), so an owner's new rule
+applies to the next attended visit. Dispatch at `attended_at + N days`
+(`attended_at` = check-in, else served completion). Skipped when the subject already
+holds a later confirmed Reservation of the same Offering; a newly confirmed
+Reservation of that Offering (any initiator) cancels a pending recall. A recall is not
+re-created if that later Reservation is cancelled afterwards.
+
+**Channel policy.** Organization row for the purpose wins (`enabled = false` creates
+nothing; `enabled = true` freezes the patient-transactional sentinel so dispatch uses
+the organization's ordered channels), else the service's booking `channel_policy`,
+else `whatsapp, sms, email`. Escalation and the daily fatigue guard of the delivery
+ladder apply unchanged (the guard counts these tasks; it does not block creation).
+
+**Supersession.** A later reschedule or cancellation cancels a still-pending
+`reservation_changed`; `reservation_cancelled` and `follow_up_due` are not cancelled by
+the same Reservation's lifecycle. Dedupe keys:
+`reservation:{id}:changed:rescheduled:{revision}:v1`,
+`reservation:{id}:changed:day-closed:{closure_id}:{start_at}:v1`,
+`reservation:{id}:cancelled:v1`, `reservation:{id}:follow-up:v1`; replay is a no-op.
+
+render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
+`timezone` (IANA: Location, else organization default, else UTC), `service_name`,
+`offering_id`, `offering_version_id`, `offering_key`, `resource_names`; plus
+`revision`, `start_at`, `end_at` for the three reservation notices; `reason`
+(`rescheduled_by_business` with `previous_start_at`, `previous_end_at`,
+`previous_location_id`; `day_closed` with `closure_kind`, `closure_id`,
+`closure_start_at`, `closure_end_at`; `cancelled_by_business`); and for
+`follow_up_due` `last_visit_at`, `follow_up_after_days`, `due_at`.
+
+## Webhook transport in development
+
+`REQUEST_ENGINE_WEBHOOK_BASE_URL` must be https. For a local stack only,
+`REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK=true` additionally admits
+`http://localhost`, `http://127.0.0.1` and `http://[::1]` (any port/path, no userinfo);
+any other http URL is still refused, any value other than `true`/`false`/empty fails
+worker start, and API-managed webhook configuration keeps requiring https. Off by
+default; never set it in production.

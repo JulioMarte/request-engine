@@ -35,8 +35,14 @@ def build_communication_delivery_providers(
     webhook_base_url: str | None = None,
     webhook_auth_header: tuple[str, str] | None = None,
     managed_webhook_resolver: ActiveWebhookConfigurationResolver | None = None,
+    webhook_allow_insecure_loopback: bool = False,
 ) -> Mapping[str, CommunicationDeliveryProvider]:
-    """Compose Communications transports with managed-over-bootstrap precedence."""
+    """Compose Communications transports with managed-over-bootstrap precedence.
+
+    ``webhook_allow_insecure_loopback`` (development only, off by default) lets the
+    bootstrap webhook URL be ``http://localhost|127.0.0.1|[::1]``; every other http URL
+    is still refused and API-managed webhook configuration keeps requiring https.
+    """
 
     if webhook_auth_header is not None and not webhook_base_url:
         raise ValueError("webhook auth header requires a bootstrap webhook URL")
@@ -45,6 +51,7 @@ def build_communication_delivery_providers(
         webhook.WebhookDeliveryProvider(
             webhook_base_url,
             auth_header=webhook_auth_header,
+            allow_insecure_loopback=webhook_allow_insecure_loopback,
         )
         if webhook_base_url
         else None

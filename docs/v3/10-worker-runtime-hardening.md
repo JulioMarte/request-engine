@@ -338,11 +338,28 @@ The ScheduledAction router is assembled in a dedicated bootstrap component so ad
 
 The installed `request-engine-worker` command loads one trusted zero-argument deployment factory from `--factory module:attribute` or `REQUEST_ENGINE_WORKER_FACTORY`. Provider selection, publisher configuration, and credentials remain explicit deployment concerns; the launcher does not infer transports or install silent no-op adapters. `SIGINT` and `SIGTERM` set the shared graceful-shutdown event.
 
+Patient notices (2026-11-08, migration 0015). The lifecycle fact now carries
+`initiated_by` (`business` | `customer` | `operational_recovery`; absent on older
+facts). Through the same `reservation_lifecycle_factory` composition, the lifecycle
+handler additionally asks Booking's `ReservationNoticeReader` for the current notice
+facts and calls Communications' `PatientNoticePort`: a confirmed Reservation
+withdraws pending follow-up recalls of its Offering, a `business` reschedule creates
+`reservation_changed` from the event-time old slot, and a `business` cancellation
+creates `reservation_cancelled` after the stale-intent cancellation. Four other event
+types use the generic (unfenced) internal-handler surface with the same app-role
+session factory: `reservation.checked_in.v1` and `service_session.completed.v1`
+schedule the follow-up recall; `catalog.location_closed.v1` and
+`booking.resource_unavailable.v1` create one `reservation_changed` (day_closed) per
+affected Reservation. All four are idempotent by deterministic CommunicationTask
+dedupe keys (re-run after a crash before publish is a no-op); a malformed payload is a
+`PermanentWorkError`. See the Communications README.
+
 ## Reference worker factory environment contract
 
 `request_engine.bootstrap.reference_worker_factory.create_worker` is the documented `REQUEST_ENGINE_WORKER_FACTORY` target. It reads these variables once at process startup; every one is required unless stated otherwise, and a missing or malformed value raises before any I/O (the process fails loudly instead of composing a degraded runtime):
 
 - `REQUEST_ENGINE_WEBHOOK_BASE_URL` — base HTTPS URL of the remote delivery webhook transport. Without it no delivery provider is registered and every send fails through the existing `provider_not_configured` path, so it is required for the documented deployment.
+- `REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK` — optional, development only. Exactly `true` additionally admits a plain `http://localhost`, `http://127.0.0.1` or `http://[::1]` bootstrap webhook URL (no userinfo); every other http URL is still rejected at startup. Unset, empty or `false` keeps https mandatory; any other value is a startup failure. It never applies to API-managed webhook configuration. Never set it in production.
 - `REQUEST_ENGINE_WEBHOOK_AUTH_HEADER` — optional, form `Header-Name: value`; sent on every webhook handoff/status request. Present but malformed (no `:` separator or empty name/value) is a startup failure, not a silent unauthenticated transport.
 - `REQUEST_ENGINE_WORKER_DATABASE_URL` — PostgreSQL DSN for the worker-role credential; owns all claim/fence/finalize control-store traffic.
 - `REQUEST_ENGINE_APP_DATABASE_URL` — PostgreSQL DSN for the app-role credential; owns all authoritative domain transactions (scheduled business handlers, provider-event interpretation, reservation-lifecycle consequences). Composition keeps the two factories distinct and rejects reuse of one factory for both roles.

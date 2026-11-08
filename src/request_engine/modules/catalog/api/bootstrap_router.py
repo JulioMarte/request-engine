@@ -115,6 +115,17 @@ class BookingCommunicationsPolicyBody(BaseModel):
     confirmation: bool = False
     reminders_before_minutes: tuple[int, ...] = ()
     channel_policy: ChannelPolicyBody | None = None
+    follow_up_after_days: int | None = Field(
+        default=None,
+        ge=1,
+        le=3660,
+        description=(
+            "Follow-up recall: days after an attended visit (check-in or completed "
+            "service) when the engine schedules a follow_up_due notice to the patient. "
+            "Null turns the recall off. Skipped when the patient already has a later "
+            "appointment of the same service; a new booking of it cancels a pending recall."
+        ),
+    )
 
 
 class BookingSlotRecoveryPolicyBody(BaseModel):
@@ -172,6 +183,7 @@ def _policy_input(policy: BookingPolicyBody) -> policy_commands.BookingPolicyInp
             confirmation=policy.communications.confirmation,
             reminders_before_minutes=policy.communications.reminders_before_minutes,
             channel_policy=channel_policy,
+            follow_up_after_days=policy.communications.follow_up_after_days,
         ),
         slot_recovery=policy_commands.BookingSlotRecoveryPolicyInput(
             enabled=policy.slot_recovery.enabled,

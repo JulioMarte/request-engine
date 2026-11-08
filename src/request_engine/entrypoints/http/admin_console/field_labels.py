@@ -215,6 +215,7 @@ _FIELD_LABELS = {
     "reference": "Referencia",
     "reminder_plan_id": "Plan de recordatorios",
     "reminders_before_minutes": "Recordatorios (minutos antes)",
+    "follow_up_after_days": "Seguimiento (días después de la visita)",
     "request_id": "Solicitud",
     "request_key": "Clave de la solicitud",
     "requestable": "Se puede solicitar",

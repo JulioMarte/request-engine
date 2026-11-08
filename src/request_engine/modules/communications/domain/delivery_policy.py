@@ -33,6 +33,9 @@ class ChannelPolicyPurpose(StrEnum):
     OPERATIONAL_RECOVERY_IMPACT = "operational_recovery_impact"
     OPERATIONAL_RECOVERY_RESCHEDULED = "operational_recovery_rescheduled"
     THIRD_PARTY_CONSENT = "third_party_consent"
+    RESERVATION_CHANGED = "reservation_changed"
+    RESERVATION_CANCELLED = "reservation_cancelled"
+    FOLLOW_UP_DUE = "follow_up_due"
 
 
 ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)

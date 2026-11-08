@@ -212,6 +212,7 @@ class PostgresReservationCommands:
                 payload={
                     "reservation_id": str(command.reservation_id),
                     "reason": command.reason,
+                    "initiated_by": authority.initiated_by(),
                 },
             )
             reservation = await read_reservation(

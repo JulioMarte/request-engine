@@ -6,6 +6,7 @@ from uuid import UUID
 
 import request_engine.modules.delivery.contracts.access as delivery_access
 from request_engine.entrypoints.worker.reservation_lifecycle import (
+    PatientNoticeComposition,
     ReservationEventType,
     ReservationLifecycleEvent,
     handle_reservation_lifecycle_event,
@@ -106,7 +107,9 @@ class ReservationLifecycleOutboxHandler:
         notifications: ReservationLifecycleNotificationPort,
         recovery: ReleasedSlotRecoveryPort,
         reservation_access: delivery_access.ReservationAccessLifecyclePort | None = None,
+        patient_notices: PatientNoticeComposition | None = None,
     ) -> None:
+        self._patient_notices = patient_notices
         self._worker_principal_id = worker_principal_id
         self._reader = reader
         self._scheduling = scheduling
@@ -149,6 +152,7 @@ class ReservationLifecycleOutboxHandler:
                 released_start_at=released_start_at,
                 released_end_at=released_end_at,
                 released_location_id=released_location_id,
+                initiated_by=_initiated_by(event.payload),
             ),
             worker_principal_id=self._worker_principal_id,
             reader=self._reader,
@@ -161,10 +165,23 @@ class ReservationLifecycleOutboxHandler:
                 message_id=event.id,
                 claim_token=claim_token,
             ),
+            patient_notices=self._patient_notices,
         )
 
     def handlers(self) -> dict[str, FencedOutboxInternalHandler]:
         return {event_type: self.handle for event_type in self._EVENT_TYPES}
+
+
+_INITIATORS = frozenset({"business", "customer", "operational_recovery"})
+
+
+def _initiated_by(payload: dict[str, object]) -> str | None:
+    raw = payload.get("initiated_by")
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw not in _INITIATORS:
+        raise PermanentWorkError("reservation_lifecycle_payload_invalid")
+    return raw
 
 
 def _parse_reschedule_release_payload(

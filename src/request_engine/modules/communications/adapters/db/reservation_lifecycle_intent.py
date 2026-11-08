@@ -15,6 +15,16 @@ from request_engine.modules.communications.adapters.db.task_store import (
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
+# Pending intents a later lifecycle fact makes stale. A pending business-change notice
+# is superseded by the next reschedule or cancellation; a cancellation notice and a
+# follow-up recall are never cancelled by the same Reservation's lifecycle.
+SUPERSEDABLE_RESERVATION_PURPOSES = (
+    "appointment_confirmation",
+    "appointment_reminder",
+    "attendance_confirmation_request",
+    "reservation_changed",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _DesiredCommunication:
@@ -213,6 +223,7 @@ async def _cancel_stale_pending_for_reservation(
                   AND source_kind = 'Reservation'
                   AND source_id = :reservation_id
                   AND status = 'pending'
+                  AND purpose = ANY(CAST(:purposes AS text[]))
                   AND (
                       cardinality(CAST(:keep_dedupe_keys AS text[])) = 0
                       OR dedupe_key <> ALL(CAST(:keep_dedupe_keys AS text[]))
@@ -225,10 +236,20 @@ async def _cancel_stale_pending_for_reservation(
                 "organization_id": organization_id,
                 "reservation_id": reservation_id,
                 "keep_dedupe_keys": list(keep_dedupe_keys),
+                "purposes": list(SUPERSEDABLE_RESERVATION_PURPOSES),
             },
         )
     ).all()
-    task_ids = tuple(cast(UUID, row[0]) for row in task_rows)
+    await cancel_pending_tasks(
+        session, organization_id, tuple(cast(UUID, row[0]) for row in task_rows)
+    )
+
+
+async def cancel_pending_tasks(
+    session: AsyncSession, organization_id: UUID, task_ids: tuple[UUID, ...]
+) -> None:
+    """Cancel already locked pending tasks and their pending dispatch actions."""
+
     if not task_ids:
         return
     await session.execute(

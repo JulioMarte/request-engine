@@ -298,3 +298,12 @@ transaction and adds only `FOR SHARE` locks on tenant-local Party, contact point
 Representation rows; capacity identity, serialization roots, lock order and privacy
 semantics of shared capacity are unchanged.
 
+
+## Note (2026-11-08): `initiated_by` on lifecycle facts
+
+`reservation_commands.py` (cancel) and `commitment_commands.py` (reschedule) add one
+field, `initiated_by`, to the `reservation.cancelled.v1` / `reservation.rescheduled.v1`
+Outbox payload, derived from the subject-authority evidence already computed in the
+same transaction (`business` only for the operator override). It drives patient
+notices (Communications README, 0015). No lock, capacity identity, serialization root
+or shared-capacity privacy semantics change; the payload carries no Party identity.

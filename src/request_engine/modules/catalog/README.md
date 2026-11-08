@@ -58,7 +58,13 @@ authority owner:
 - the operational location/hours/exception surfaces plus
   `PUT /v1/operations/organization/holidays`, which materializes each declared
   date as one full-day `unavailable` hours exception per active Location in
-  its timezone;
+  its timezone; every newly created/updated active `unavailable` exception (single
+  or holiday) also appends the PII-free fact `catalog.location_closed.v1`
+  (`location_id`, `exception_id`, `start_at`, `end_at`; never the reason) so the
+  worker can notify patients whose appointments it covers (Catalog never touches
+  Reservations; see the Communications README, 0015);
+- `communications.follow_up_after_days` (nullable, 1..3660) in the booking policy:
+  the per-service follow-up recall rule read by Communications at attendance time;
 - `read_catalog_supply` (via `contracts/onboarding.py`) backs the
   `locations`/`no_bookable_offering` facts of `GET /v1/onboarding/readiness`.
   It counts active Locations and, for each active Offering, only its latest
