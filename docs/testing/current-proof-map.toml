@@ -847,6 +847,16 @@ path = "tests/e2e/test_staff_representation_delegation_http.py"
 evidence = ["contract", "adversarial", "invariant"]
 
 [[proofs]]
+guarantee = "INV-AGENT-REPRESENTATION-001"
+path = "tests/e2e/test_agent_configuration_representation_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-AGENT-RISK-001"
+path = "tests/e2e/test_agent_configuration_representation_http.py"
+evidence = ["adversarial", "contract"]
+
+[[proofs]]
 guarantee = "INV-STAFF-INVITATION-LINK-001"
 path = "tests/db/test_staff_invitation_links.py"
 evidence = ["invariant", "adversarial", "contract"]

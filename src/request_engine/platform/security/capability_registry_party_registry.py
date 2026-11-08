@@ -14,11 +14,15 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
             "Establish the initial principal's delegated operational authority "
             "over the tenant business Party."
         ),
+        # It issues Representations: authority over authority. Never agent-executable.
+        risk_class=OperationRiskClass.AUTHORITY_CHANGE,
     ),
     command_capability(
         "organization.manage_profile",
         CapabilityExposure.OPERATOR,
         "Manage the tenant Organization's operational profile and public contact information.",
+        # Revisable profile/contact configuration; still requires operations.manage_profile.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.register",

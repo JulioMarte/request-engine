@@ -25,6 +25,8 @@ _OPERATION_ID_OVERRIDES = {
     "staff.invitation_proposal.reject": "staff_invitation_proposal_reject",
     "agent.list": "agent_list",
     "agent.get": "agent_get",
+    "agent.representations.list": "agent_representations_list",
+    "agent.representations.manage": "agent_manage_representations",
     "staff.list": "staff_list",
     "staff.get": "staff_get",
     "staff.overview": "staff_overview_get",

@@ -5,6 +5,7 @@ from request_engine.platform.security.capability_types import (
     command_capability,
     query_capability,
 )
+from request_engine.platform.security.operation_risk import OperationRiskClass
 
 BOOKING_OPERATIONAL_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     query_capability(
@@ -20,5 +21,8 @@ BOOKING_OPERATIONAL_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
             "and bounded operational schedule adjustments."
         ),
         revision=RevisionPolicy.REQUIRED,
+        # REVERSIBLE_WRITE: supply configuration and schedule exceptions are revisioned
+        # and can be reverted; existing Reservations are never cancelled by these writes.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
 )

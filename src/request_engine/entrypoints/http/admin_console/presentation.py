@@ -233,6 +233,8 @@ TENANT_CONFIGURATION_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "agent_get",
             "agent_provision",
             "agent_manage_authority",
+            "agent_manage_representations",
+            "agent_representations_list",
             "agent_policy_read",
             "agent_policy_replace",
             "agent_suspend",

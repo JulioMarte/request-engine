@@ -54,6 +54,8 @@ _GATED_DML_WRITERS: dict[tuple[str, str], str] = {
     ("request_engine", "replace_integration_authority_state"): _GATE_SHARE,
     ("request_engine", "replace_staff_authority"): _GATE_SHARE,
     ("request_engine", "replace_staff_representations"): _GATE_SHARE,
+    # 0014: agent operational Representation delegation (same lock order as staff).
+    ("request_engine", "replace_agent_representations"): _GATE_SHARE,
     ("request_engine", "set_integration_status_state"): _GATE_SHARE,
     ("request_engine", "transition_agent_profile"): _GATE_SHARE,
     ("request_engine", "transition_identity_binding"): _GATE_SHARE,
@@ -125,6 +127,7 @@ _WRITER_CALLS: tuple[tuple[str, int], ...] = (
     ("request_engine.replace_integration_authority_state", 4),
     ("request_engine.replace_staff_authority", 4),
     ("request_engine.replace_staff_representations", 5),
+    ("request_engine.replace_agent_representations", 5),
     ("request_engine.set_integration_status", 4),
     ("request_engine.set_integration_status_state", 4),
     ("request_engine.transition_agent_profile", 4),

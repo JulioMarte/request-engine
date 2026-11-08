@@ -177,8 +177,34 @@ grantor. The PostgreSQL backstop is `request_engine.replace_staff_representation
 manager gate, target Principal FOR UPDATE (exact authority revision), Party FOR
 SHARE, actor ceiling FOR SHARE, then writes. Representation writes bump the target
 Principal's authority revision, so revocation denies the delegate's next
-configuration request (INV-STAFF-REPRESENTATION-001). Agents are excluded by the
-AUTHORITY_CHANGE ban and the HUMAN manager gate.
+configuration request (INV-STAFF-REPRESENTATION-001). Agents can never perform
+this delegation (AUTHORITY_CHANGE ban and HUMAN manager gate) and are never its
+target.
+
+## Agent operational Representation (configuration by the business agent)
+
+A business AGENT may configure the business (hours, exceptions, holidays,
+offerings, prices, profile/contacts, provider blocks) only with the same two
+conditions as staff: the configuration capability (`catalog.manage`,
+`booking.manage_supply`, `organization.manage_profile`, all classified
+`reversible_write`) allowed by its policy, and an exact active
+`operations.manage_*` Representation of the business Party. That Representation
+is granted only by a current HUMAN `agent.manage_authority` manager through
+`PUT /v1/agents/{agent_principal_id}/representations/{authority_party_id}`
+(`agent_manage_representations`; body `expected_authority_revision`,
+`desired_scopes`, `provenance_reference`; `Idempotency-Key`), read with
+`GET /v1/agents/{agent_principal_id}/representations` (`agent_representations_list`,
+`agent.read`). It is a replace (`[]` revokes all). The agent vocabulary is closed:
+`operations.manage_profile`, `operations.manage_supply`, `operations.manage_terms`
+(never `manage_discovery`). Rows are delegated and never delegable, inside the
+grantor's own delegable ceiling, with grantor and provenance recorded. The
+PostgreSQL backstop is `request_engine.replace_agent_representations` (migration
+`0014_agent_representations`), with the staff function's lock order and an AGENT
+same-tenant target check; terminal agent revocation (`agent_suspend` to `revoked`)
+revokes the agent's Representations, while suspension makes them ineffective
+because the agent Principal is inactive. Agents still cannot perform any
+AUTHORITY_CHANGE operation, including this grant and `organization.bootstrap`
+(INV-AGENT-REPRESENTATION-001, INV-AGENT-RISK-001).
 
 ## Identity-aware onboarding facts (E2)
 

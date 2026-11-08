@@ -12,6 +12,9 @@ from request_engine.modules.tenancy.adapters.db.agent_governance_reader import (
 from request_engine.modules.tenancy.adapters.db.agent_policy_commands import (
     PostgresAgentPolicyCommands,
 )
+from request_engine.modules.tenancy.adapters.db.agent_representations import (
+    PostgresAgentRepresentations,
+)
 from request_engine.modules.tenancy.adapters.db.bootstrap_operational_authority_commands import (
     PostgresBootstrapOperationalAuthorityCommands,
 )
@@ -101,6 +104,9 @@ from request_engine.modules.tenancy.api.agent_policy_errors import (
     add_agent_policy_error_handlers,
 )
 from request_engine.modules.tenancy.api.agent_policy_routes import add_agent_policy_routes
+from request_engine.modules.tenancy.api.agent_representation_routes import (
+    add_agent_representation_routes,
+)
 from request_engine.modules.tenancy.api.bootstrap_authority_routes import (
     bootstrap_authority_error_handler,
     create_bootstrap_authority_router,
@@ -368,6 +374,11 @@ def install_http(
     add_agent_governance_routes(
         agents_router,
         commands=PostgresAgentGovernanceCommands(session_factory),
+        authenticated_actor=authenticated_actor,
+    )
+    add_agent_representation_routes(
+        agents_router,
+        commands=PostgresAgentRepresentations(session_factory),
         authenticated_actor=authenticated_actor,
     )
     add_agent_policy_routes(

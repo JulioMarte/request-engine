@@ -85,6 +85,8 @@ _LABELS = {
     "agent_get": "Ver un asistente",
     "agent_provision": "Agregar un asistente",
     "agent_manage_authority": "Cambiar lo que puede hacer un asistente",
+    "agent_manage_representations": "Dejar que un asistente configure el negocio",
+    "agent_representations_list": "Ver qué puede configurar un asistente",
     "agent_policy_read": "Ver los límites de seguridad de un asistente",
     "agent_policy_replace": "Cambiar los límites de seguridad de un asistente",
     "agent_suspend": "Pausar o reanudar un asistente",

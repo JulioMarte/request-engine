@@ -74,6 +74,14 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "p_authority_party_id uuid, p_expected_authority_revision bigint, "
         "p_desired_scopes text[], p_provenance_reference text)"
     ),
+    # 0014: HUMAN agent-manager gate before replay, and exact business-Party
+    # Representation delegation to a same-tenant AGENT (never delegable).
+    "request_cmd.lock_agent_representation_manager(p_agent_principal_id uuid)",
+    (
+        "request_engine.replace_agent_representations(p_agent_principal_id uuid, "
+        "p_authority_party_id uuid, p_expected_authority_revision bigint, "
+        "p_desired_scopes text[], p_provenance_reference text)"
+    ),
     # 0009: current manager gate and subject-proof-bound staff materialization.
     "request_cmd.assert_staff_invitation_manager()",
     "request_cmd.lock_staff_invitation_admin(p_id uuid)",
