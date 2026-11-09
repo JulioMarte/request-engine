@@ -317,6 +317,11 @@ def _ensure_tls(directory: Path) -> None:
             ),
             critical=True,
         )
+        # Python 3.13+ verifies with VERIFY_X509_STRICT, which rejects a chain without
+        # key identifiers ("Missing Authority Key Identifier").
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False
+        )
         .sign(ca_key, hashes.SHA256())
     )
     leaf_key = ec.generate_private_key(ec.SECP256R1())
@@ -324,6 +329,12 @@ def _ensure_tls(directory: Path) -> None:
         builder("dev-gateway", "Request Engine DEV-ONLY local CA", leaf_key)
         .add_extension(x509.SubjectAlternativeName([x509.DNSName("dev-gateway")]), critical=False)
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False
+        )
         .sign(ca_key, hashes.SHA256())
     )
     pem = serialization.Encoding.PEM
