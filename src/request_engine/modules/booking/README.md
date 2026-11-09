@@ -132,6 +132,15 @@ A no-show is **not** a cancellation. It does not release capacity retroactively 
 
 Lifecycle automation reads only the Reservation's policy snapshot. It does not reinterpret the current mutable Offering policy after booking.
 
+The lifecycle reconcile schedules one `evaluate_no_show` ScheduledAction per (Reservation,
+start) generation, dedupe key `booking:no-show:{reservation}:{start}:v1`, due at start +
+`no_show_after_minutes`. When that moment has already passed at the first scheduling, the
+action is due at the database clock instant of that scheduling. A retried or replayed
+`reservation.created.v1` / `reservation.rescheduled.v1` never clamps again: once the key has a
+row (pending, leased, completed, dead or cancelled) its recorded instant stands, so the fact
+completes and the action is neither moved, duplicated nor revived (INV-WORKER-001,
+INV-OUTBOX-001; `tests/e2e/test_patient_notice_hardening.py`).
+
 Cancellation and reschedule (including operational-recovery reschedule) refuse a
 Reservation whose visit was already served (a `completed` QueueEntry of the
 Reservation) with `409 reservation_already_served` (INV-SERVED-VISIT-001): the

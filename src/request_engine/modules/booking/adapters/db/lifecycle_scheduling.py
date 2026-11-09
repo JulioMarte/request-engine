@@ -42,13 +42,12 @@ class PostgresReservationLifecycleScheduling:
                 snapshot.reservation_id,
                 keep_dedupe_key=dedupe_key,
             )
-            execute_at = snapshot.start_at + timedelta(minutes=snapshot.no_show_after_minutes)
-            db_now = cast(
-                datetime,
-                (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+            execute_at = await _no_show_execute_at(
+                session,
+                snapshot.organization_id,
+                dedupe_key,
+                snapshot.start_at + timedelta(minutes=snapshot.no_show_after_minutes),
             )
-            if execute_at <= db_now:
-                execute_at = db_now
             await schedule_action(
                 session,
                 organization_id=snapshot.organization_id,
@@ -78,6 +77,51 @@ class PostgresReservationLifecycleScheduling:
                 reservation_id,
                 keep_dedupe_key=None,
             )
+
+
+async def _no_show_execute_at(
+    session: AsyncSession,
+    organization_id: UUID,
+    dedupe_key: str,
+    moment: datetime,
+) -> datetime:
+    """The no-show instant for one (Reservation, start) generation.
+
+    ``moment`` is start + no_show_after_minutes from the Reservation's frozen policy
+    snapshot. When it has already passed, the action is due now (clamped to the DB
+    clock), but only the FIRST scheduling clamps: once the generation's dedupe key has
+    a row (pending, leased, completed, dead or cancelled), a retried or replayed
+    lifecycle fact reuses that row's recorded instant instead of clamping again, so
+    the replay is the same scheduled work and never moves, duplicates or revives it.
+    A recorded instant earlier than ``moment`` is not a clamp of this generation and
+    still conflicts in ``schedule_action``.
+    """
+
+    db_now = cast(
+        datetime,
+        (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+    )
+    if moment > db_now:
+        return moment
+    recorded = cast(
+        datetime | None,
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT execute_at
+                    FROM request_engine.scheduled_actions
+                    WHERE organization_id = :organization_id
+                      AND dedupe_key = :dedupe_key
+                    """
+                ),
+                {"organization_id": organization_id, "dedupe_key": dedupe_key},
+            )
+        ).scalar_one_or_none(),
+    )
+    if recorded is not None and recorded >= moment:
+        return recorded
+    return db_now
 
 
 async def _cancel_pending(

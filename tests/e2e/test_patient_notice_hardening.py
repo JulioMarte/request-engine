@@ -1,6 +1,6 @@
 """Patient-notice hardening on PostgreSQL 18 (follow-up to 0015).
 
-Protected guarantees: INV-PATIENT-NOTICE-001, INV-OUTBOX-001.
+Protected guarantees: INV-PATIENT-NOTICE-001, INV-OUTBOX-001, INV-WORKER-001.
 
 Plausible defects that must turn this red:
 
@@ -17,7 +17,11 @@ Plausible defects that must turn this red:
   per appointment;
 * a retried/replayed older reservation.created.v1 or reservation.rescheduled.v1 fact
   cancelling a pending day_closed or rescheduled notice that is still the latest truth,
-  or withdrawing the recall of a later visit (only a real return visit may).
+  or withdrawing the recall of a later visit (only a real return visit may);
+* a retried/replayed reservation.created.v1 processed after start + no_show_after_minutes
+  failing the Outbox fact (ScheduledActionDedupeConflict) or moving, duplicating or
+  reviving the Reservation's no-show ScheduledAction (pending, leased or completed), or
+  such a replay of a no-show appointment withdrawing the recall its no-show restored.
 
 Execution boundary: business commands through the real ASGI app and owner command
 adapters on the least-privilege application login; every Outbox fact goes through the
@@ -29,6 +33,7 @@ for corrupted legacy data the command layer would refuse) and channel policy row
 reads authoritative rows as the oracle.
 """
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -59,6 +64,7 @@ from request_engine.modules.booking.adapters.db.notice_reader import (
     PostgresFollowUpRecallGuard,
     PostgresReservationNoticeReader,
 )
+from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
 from request_engine.modules.booking.application.commands.check_in_reservation import (
     CheckInReservationCommand,
     check_in_reservation,
@@ -90,6 +96,10 @@ from request_engine.modules.queue.adapters.db.released_slot_recovery import (
 )
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.outbox.worker import OutboxLease
+from request_engine.platform.scheduling.postgres import (
+    PostgresScheduledActionWorker,
+    ScheduledActionLease,
+)
 
 from .operational_support import PgConnection
 from .tenant_sandbox import client_with_actors, seed_tenant_sandbox
@@ -149,6 +159,9 @@ class PipelineWorld(World):
 
     def seeded_visit(self, subject: UUID, hours_ago: int, policy: dict[str, object]) -> UUID:
         start = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=hours_ago)
+        return self.seeded_visit_at(subject, start, policy)
+
+    def seeded_visit_at(self, subject: UUID, start: datetime, policy: dict[str, object]) -> UUID:
         end = start + timedelta(minutes=30)
         with self.conn.transaction():
             reservation_id = self.id(
@@ -264,6 +277,59 @@ class PipelineWorld(World):
                 allow_subject_override=True,
             ),
         )
+
+    def append_created_fact(self, reservation_id: UUID) -> None:
+        """The reservation.created.v1 fact with the payload Booking appends
+        (contextual_reservation_commands); seeded because a past slot cannot be booked."""
+        row = self.conn.execute(
+            "SELECT subject_party_id, lower(during), upper(during) "
+            "FROM request_engine.reservations WHERE id = %s",
+            (reservation_id,),
+        ).fetchone()
+        assert row is not None
+        fact = {
+            "reservation_id": str(reservation_id),
+            "offering_version_id": str(self.sandbox.offering_version_id),
+            "subject_party_id": str(row[0]),
+            "location_id": str(self.sandbox.location_id),
+            "start_at": row[1].isoformat(),
+            "end_at": row[2].isoformat(),
+        }
+        self.conn.execute(
+            "INSERT INTO request_engine.outbox_messages (organization_id, event_type, "
+            "aggregate_kind, aggregate_id, payload) VALUES (%s, 'reservation.created.v1', "
+            "'Reservation', %s, %s::jsonb)",
+            (self.sandbox.organization_id, reservation_id, json.dumps(fact)),
+        )
+
+    def no_show_actions(self, reservation_id: UUID) -> list[tuple[Any, ...]]:
+        """Every Booking no-show ScheduledAction of the Reservation, whole durable state."""
+        return [
+            tuple(row)
+            for row in self.conn.execute(
+                "SELECT id, dedupe_key, execute_at, next_attempt_at, status, attempt_count, "
+                "claim_token, lease_until, completed_at, payload, updated_at "
+                "FROM request_engine.scheduled_actions WHERE organization_id = %s "
+                "AND owner_module = 'booking' AND action_type = 'evaluate_no_show' "
+                "AND subject_id = %s ORDER BY created_at, id",
+                (self.sandbox.organization_id, reservation_id),
+            ).fetchall()
+        ]
+
+    async def claim_action(
+        self, scheduler: PostgresScheduledActionWorker, action_id: UUID
+    ) -> ScheduledActionLease:
+        """Claim through the production cross-tenant claim surface and keep only this
+        test's action; due work left behind by earlier tests is handed straight back."""
+        leases = await scheduler.claim(limit=500)
+        for other in leases:
+            if other.id != action_id:
+                await scheduler.retry_after(
+                    other, delay=timedelta(0), error_class="e2e_claimed_elsewhere"
+                )
+        mine = [lease for lease in leases if lease.id == action_id]
+        assert len(mine) == 1
+        return mine[0]
 
     def checked_in_at(self, reservation_id: UUID) -> datetime:
         row = self.conn.execute(
@@ -784,3 +850,120 @@ async def test_replayed_booking_fact_of_an_earlier_visit_keeps_the_later_visit_r
         await book_appointment(client, slots[0], world.juan, "agent", JUAN)
     await world.drain(e2e_session_factory)
     assert [t["status"] for t in world.recalls(visit)] == ["cancelled"]
+
+
+NO_SHOW_POLICY: dict[str, object] = {
+    "slot_step_minutes": 30,
+    "attendance": {"no_show_after_minutes": 15},
+}
+
+
+async def wait_for_database_clock(conn: PgConnection, instant: datetime) -> None:
+    """Let PostgreSQL's clock (the authority for no-show time) pass ``instant``."""
+    while True:
+        row = conn.execute("SELECT clock_timestamp() > %s", (instant,)).fetchone()
+        assert row is not None
+        if row[0]:
+            return
+        await asyncio.sleep(0.2)
+
+
+@pytest.mark.asyncio
+async def test_replayed_booking_fact_after_the_no_show_moment_keeps_the_no_show_action(
+    e2e_admin_conn: PgConnection,
+    e2e_session_factory: SessionFactory,
+    e2e_worker_session_factory: SessionFactory,
+) -> None:
+    """The booking fact is processed before start + no_show_after_minutes; a retry or
+    replay after that moment must complete and leave the one no-show ScheduledAction
+    exactly as it is: pending, leased by a worker, or already executed."""
+
+    world = PipelineWorld(e2e_admin_conn, "noshowreplay")
+    db_now = e2e_admin_conn.execute("SELECT date_trunc('second', clock_timestamp())").fetchone()
+    assert db_now is not None
+    # The no-show moment lands a few seconds after the first processing.
+    start = cast(datetime, db_now[0]) - timedelta(minutes=15) + timedelta(seconds=10)
+    reservation_id = world.seeded_visit_at(world.juan, start, NO_SHOW_POLICY)
+    world.append_created_fact(reservation_id)
+    await world.drain(e2e_session_factory)
+    created_ids = world.outbox_ids("reservation.created.v1")
+    assert len(created_ids) == 1 and created_ids[0] in world.publisher.published
+    scheduled = world.no_show_actions(reservation_id)
+    moment = start + timedelta(minutes=15)
+    assert [(row[2], row[4]) for row in scheduled] == [(moment, "pending")]
+
+    await wait_for_database_clock(e2e_admin_conn, moment)
+    # Before the fix this raised ScheduledActionDedupeConflict: the fact failed for good.
+    await world.redeliver(e2e_session_factory, created_ids)
+    assert world.publisher.published.count(created_ids[0]) == 2
+    assert world.no_show_actions(reservation_id) == scheduled
+
+    # Claimed by the scheduled worker: a replay neither moves nor re-creates it.
+    scheduler = PostgresScheduledActionWorker(e2e_worker_session_factory)
+    lease = await world.claim_action(scheduler, cast(UUID, scheduled[0][0]))
+    leased = world.no_show_actions(reservation_id)
+    assert [row[4] for row in leased] == ["leased"]
+    await world.redeliver(e2e_session_factory, created_ids)
+    assert world.no_show_actions(reservation_id) == leased
+
+    # Executed through the production handler under its claim fence, then replayed.
+    handler = NoShowScheduledHandler(
+        PostgresAttendanceCommands(e2e_session_factory), worker_principal_id=world.agent_id
+    )
+    state = await handler.handle(lease)
+    assert state.outcome_status.value == "no_show"
+    assert await scheduler.complete(lease) is True
+    completed = world.no_show_actions(reservation_id)
+    assert [row[4] for row in completed] == ["completed"]
+    await world.drain(e2e_session_factory)  # the reservation.no_show_recorded.v1 fact
+    await world.redeliver(e2e_session_factory, created_ids)
+    await world.replay_all(e2e_session_factory)
+    assert world.no_show_actions(reservation_id) == completed
+    assert len(world.outbox_ids("reservation.no_show_recorded.v1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_replayed_booking_fact_of_a_no_show_keeps_the_restored_recall(
+    e2e_admin_conn: PgConnection,
+    e2e_session_factory: SessionFactory,
+    e2e_worker_session_factory: SessionFactory,
+) -> None:
+    """The later appointment that suppressed a visit's recall is recorded as a no-show by
+    the scheduled worker and the recall comes back. Replaying that appointment's booking
+    fact (first processed after its no-show moment) completes and does not withdraw the
+    restored recall: a no-show is not a return visit."""
+
+    world = PipelineWorld(e2e_admin_conn, "noshowrecall")
+    world.set_policy(FOLLOW_UP_POLICY, revision=1)
+    visit = world.seeded_visit(world.juan, 3, {"slot_step_minutes": 30})
+    later = world.seeded_visit(world.juan, 1, NO_SHOW_POLICY)
+    world.append_created_fact(later)
+    await world.drain(e2e_session_factory)
+    created_ids = world.outbox_ids("reservation.created.v1")
+    assert len(created_ids) == 1 and created_ids[0] in world.publisher.published
+    scheduled = world.no_show_actions(later)
+    assert [row[4] for row in scheduled] == ["pending"]
+
+    await world.check_in(e2e_session_factory, visit)
+    await world.drain(e2e_session_factory)
+    assert world.recalls(visit) == []  # suppressed: a later appointment exists
+
+    scheduler = PostgresScheduledActionWorker(e2e_worker_session_factory)
+    lease = await world.claim_action(scheduler, cast(UUID, scheduled[0][0]))
+    await NoShowScheduledHandler(
+        PostgresAttendanceCommands(e2e_session_factory), worker_principal_id=world.agent_id
+    ).handle(lease)
+    assert await scheduler.complete(lease) is True
+    await world.drain(e2e_session_factory)
+    restored = [("pending", f"reservation:{visit}:follow-up:restored:{later}:v1")]
+    assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == restored
+    completed = world.no_show_actions(later)
+    assert [row[4] for row in completed] == ["completed"]
+
+    # The no-show appointment's booking fact is delivered to the worker again.
+    await world.redeliver(e2e_session_factory, created_ids)
+    assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == restored
+    assert world.no_show_actions(later) == completed
+    await world.replay_all(e2e_session_factory)
+    assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == restored
+    assert world.no_show_actions(later) == completed
