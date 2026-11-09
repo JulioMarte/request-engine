@@ -174,12 +174,12 @@ def _fixture(
         conn,
         """
         INSERT INTO request_engine.resources (
-            organization_id, location_id, resource_key, display_name,
+            organization_id, resource_key, display_name,
             capacity_model, capacity_units
-        ) VALUES (%s, %s, %s, 'Doctor', 'exclusive', 1)
+        ) VALUES (%s, %s, 'Doctor', 'exclusive', 1)
         RETURNING id
         """,
-        (organization_id, location_id, f"doctor-{suffix}"),
+        (organization_id, f"doctor-{suffix}"),
     )
     conn.execute(
         """
@@ -190,13 +190,30 @@ def _fixture(
         (organization_id, resource_id, capability_id),
     )
     local_start = start_at.astimezone(ZoneInfo("America/Santo_Domingo"))
+    # Current supply model: a Resource serves a Location through a dated
+    # assignment, and weekly availability hangs off that assignment (the Location
+    # timezone, America/Santo_Domingo, interprets the local window).
+    assignment_id = _uuid_row(
+        conn,
+        """
+        INSERT INTO request_engine.resource_location_assignments (
+            organization_id, resource_id, location_id, effective_during
+        ) VALUES (
+            %s, %s, %s,
+            tstzrange('2026-01-01T00:00:00+00'::timestamptz, NULL, '[)')
+        )
+        RETURNING id
+        """,
+        (organization_id, resource_id, location_id),
+    )
     conn.execute(
         """
-        INSERT INTO request_engine.availability_schedules (
-            organization_id, resource_id, weekday, local_start, local_end, timezone
-        ) VALUES (%s, %s, %s, '00:00', '23:59', 'America/Santo_Domingo')
+        INSERT INTO request_engine.resource_location_availability (
+            organization_id, resource_location_assignment_id,
+            weekday, local_start, local_end
+        ) VALUES (%s, %s, %s, '00:00', '23:59')
         """,
-        (organization_id, resource_id, local_start.weekday()),
+        (organization_id, assignment_id, local_start.weekday()),
     )
     end_at = start_at + timedelta(minutes=30)
     with conn.transaction():

@@ -10,6 +10,19 @@ class SlotOfferNotificationPort(Protocol):
     network I/O before the surrounding authoritative transaction commits.
     """
 
+    async def slot_offer_notifications_enabled(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+    ) -> bool:
+        """False when the organization switched slot-offer notices off.
+
+        An offer the candidate is never told about would only hold capacity, so the
+        caller issues no offer instead of failing (worker and patient decline paths).
+        """
+        ...
+
     async def create_slot_offer_notification(
         self,
         transaction: object,

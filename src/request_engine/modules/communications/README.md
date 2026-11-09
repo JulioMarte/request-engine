@@ -110,9 +110,18 @@ A task defers to the organization policy only when its frozen
 `channel_policy` is exactly the patient-transactional default sentinel (the
 shape frozen by slot-offer and operational-recovery intents). A missing row is
 "not configured" (default applies); a row with `enabled = false` rejects the
-creation of NEW intents for that purpose with the typed
-`ChannelPurposeDisabled` error while in-flight tasks — which froze their own
-snapshot — keep delivering. `count_disabled_purposes` (via
+creation of NEW intents for that purpose while in-flight tasks — which froze their
+own snapshot — keep delivering. Explicit commands (`communications.create_task`, the
+third-party consent envelope) reject with the typed `ChannelPurposeDisabled` error
+(`channel_purpose_disabled`). Worker paths never fail on it
+(`INV-CHANNEL-PURPOSE-DISABLED-001`): the Reservation lifecycle reconcile simply creates
+no task for a disabled appointment purpose (a task created before the switch is kept
+unless the Reservation change made it stale) and completes the Outbox fact; a
+ReminderPlan occurrence is skipped with `purpose_disabled` and the plan's next
+occurrence stays scheduled; with `slot_offer_available` disabled the release / offer
+chain issues no SlotOffer, hold or notice (`SlotOfferNotificationPort.
+slot_offer_notifications_enabled`) and leaves the SlotOpportunity open — re-enabling
+does not retroactively offer it. `count_disabled_purposes` (via
 `contracts/onboarding.py`) backs the `channel_purpose_disabled` readiness
 blocker of `GET /v1/onboarding/readiness`.
 
@@ -271,8 +280,13 @@ Facts without the field (recorded earlier) notify nobody.
 **Closed days never cancel.** Catalog (Location hours exception `unavailable`,
 declared holidays) and Booking (Resource schedule exception `unavailable`) append a
 PII-free fact (ids and range, never the free-text reason). The worker asks Booking for
-the confirmed future Reservations the range covers and creates one notice each; the
-Reservation stays confirmed so the assistant can offer new times.
+the confirmed future Reservations the range covers and creates ONE notice per subject
+(a patient with three appointments that day gets one message): the subject's earliest
+covered Reservation is the anchor (`source_id` and the reservation fields of
+render_context) and `affected_count` / `affected_reservation_ids` (ordered by start)
+list them all. The Reservations stay confirmed so the assistant can offer new times.
+Known limit: a later reschedule/cancellation of the anchor supersedes the pending
+grouped notice even if other covered Reservations remain.
 
 **Follow-up recall.** Per service: `communications.follow_up_after_days` of the
 OfferingVersion booking policy (`PUT /v1/catalog/offerings/{offering_version_id}/booking-policy`,
@@ -282,8 +296,40 @@ the visit is attended (not the Reservation's frozen snapshot), so an owner's new
 applies to the next attended visit. Dispatch at `attended_at + N days`
 (`attended_at` = check-in, else served completion). Skipped when the subject already
 holds a later confirmed Reservation of the same Offering; a newly confirmed
-Reservation of that Offering (any initiator) cancels a pending recall. A recall is not
-re-created if that later Reservation is cancelled afterwards.
+Reservation of that Offering (any initiator) cancels a pending recall. "Later
+Reservation" always means confirmed, of the same subject and Offering, starting after
+the visit and NOT recorded as a no-show (one SQL definition shared by the read and the
+dispatch guard).
+
+*Restore.* When that later Reservation is cancelled (`reservation.cancelled.v1`, any
+initiator) or recorded as a no-show (`reservation.no_show_recorded.v1`), the worker
+looks up the subject's latest attended Reservation of the Offering that starts before
+it and, if its current rule still applies and no other later Reservation exists,
+re-creates the recall: same `due_at` (`attended_at + N`, current rule), dispatched at
+`due_at`, or immediately when that has passed. Dedupe choice: the withdrawn task stays
+`cancelled` (terminal, audit trail is never rewritten); the restored recall is a new
+task with key `reservation:{visit}:follow-up:restored:{released_reservation_id}:v1`.
+The released Reservation is the generation discriminator, so each superseding booking
+restores at most once, Outbox replay is a no-op, and the original key's uniqueness is
+untouched. No recall (original or restored) is created while any non-cancelled recall
+of the visit exists; a per-visit transaction advisory lock serializes concurrent
+restores. render_context gains `restored` (`true` on restored tasks, `false` on the
+original).
+
+*Stale-recall guard.* The follow-up read and the task commit are separate transactions,
+so a booking committed in between could leave a recall that withdrawal never saw. The
+first dispatch of a `follow_up_due` task re-checks Booking inside the dispatch
+transaction (`communications.contracts.patient_notices.FollowUpRecallGuard`, implemented by Booking
+and wired by
+`bootstrap/worker.py`) and, when a later Reservation exists, cancels the task and its
+pending dispatch actions instead of sending (skip reason `follow_up_superseded`).
+
+*Malformed policy.* A booking policy that does not parse makes the reader raise the
+contract error `NoticeFactsInvalid("booking_policy_invalid")`; the worker logs
+`follow_up_recall_skipped` (organization, reservation and Outbox event ids, code; no
+PII) and completes the attendance / lifecycle fact, which is still published. A covered
+Reservation whose frozen policy does not parse is skipped from a closure notice
+(`closure_notice_skipped`) without failing the closure fact.
 
 **Channel policy.** Organization row for the purpose wins (`enabled = false` creates
 nothing; `enabled = true` freezes the patient-transactional sentinel so dispatch uses
@@ -295,8 +341,13 @@ ladder apply unchanged (the guard counts these tasks; it does not block creation
 `reservation_changed`; `reservation_cancelled` and `follow_up_due` are not cancelled by
 the same Reservation's lifecycle. Dedupe keys:
 `reservation:{id}:changed:rescheduled:{revision}:v1`,
-`reservation:{id}:changed:day-closed:{closure_id}:{start_at}:v1`,
-`reservation:{id}:cancelled:v1`, `reservation:{id}:follow-up:v1`; replay is a no-op.
+`party:{subject_party_id}:changed:day-closed:{closure_id}:v1` (per subject and closure),
+`reservation:{id}:cancelled:v1`, `reservation:{id}:follow-up:v1`,
+`reservation:{id}:follow-up:restored:{released_reservation_id}:v1`; replay is a no-op.
+
+Lifecycle tasks (`appointment_confirmation`, `appointment_reminder`,
+`attendance_confirmation_request`) carry `reservation_id`, `start_at`, `end_at`,
+`location_id`, `timezone` (0016) and, for reminders, `minutes_before`.
 
 render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
 `timezone` (IANA: Location, else organization default, else UTC), `service_name`,
@@ -304,10 +355,51 @@ render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
 `revision`, `start_at`, `end_at` for the three reservation notices; `reason`
 (`rescheduled_by_business` with `previous_start_at`, `previous_end_at`,
 `previous_location_id`; `day_closed` with `closure_kind`, `closure_id`,
-`closure_start_at`, `closure_end_at`; `cancelled_by_business`); and for
-`follow_up_due` `last_visit_at`, `follow_up_after_days`, `due_at`.
+`closure_start_at`, `closure_end_at`, `affected_count`, `affected_reservation_ids`;
+`cancelled_by_business`); and for `follow_up_due` `last_visit_at`,
+`follow_up_after_days`, `due_at`, `restored`.
 
-## Webhook transport in development
+## Quiet hours for patient notices (0016)
+
+The engine owns *when* a patient is written to. Setting: one row per organization in
+`request_engine.organization_quiet_hours`, configured with
+`PUT /v1/communications/quiet-hours` (operationId
+`communications_configure_quiet_hours`, capability `communications.configure` +
+`operations.manage_profile` Party authority, `Idempotency-Key`, optimistic
+`expected_revision`; body `authority_party_id`, `enabled`, `local_start`, `local_end`,
+optional `timezone`) and read with `GET /v1/communications/quiet-hours?authority_party_id=`
+(`communications_quiet_hours_get`, `communications.read_configuration`). Without a row
+the default applies: **enabled, 21:00-07:00** (revision 0, `configured=false`).
+`enabled=false` switches quiet hours off for the organization. Start and end must
+differ; a window may cross midnight.
+
+**Which clock.** The task's `render_context.timezone`: patient notices carry the
+Location's IANA zone (else the organization default, else UTC) and since 0016 the
+Reservation lifecycle tasks (`appointment_confirmation`, `appointment_reminder`,
+`attendance_confirmation_request`) carry the same `timezone` key. Tasks without one
+(slot offers, operational recovery, third-party consent) use the setting's optional
+`timezone`; with neither, quiet hours are not applied (the engine never guesses a
+patient's clock). DST: local instants resolve with `fold=0` (a window end inside a
+spring-forward gap resolves just after the gap).
+
+**Rule** (`domain/quiet_hours.py`, applied by `prepare_dispatch` right before a send is
+prepared — first attempt, delivery retry or escalation child alike — for the
+organization channel-policy purposes only):
+
+| purpose | inside the window |
+|---|---|
+| `follow_up_due`, `reservation_changed`, `reservation_cancelled` | always moved to the window end |
+| every other patient purpose (confirmation, reminder, attendance request, slot offer, recovery, consent) | moved only when the window end is strictly before both `expires_at` and the appointment start (`render_context.start_at`); otherwise sent at the original time |
+
+A move schedules one new `dispatch_task` at the window end (dedupe key
+`communications:dispatch:{task}:quiet-hours:{window_end}:v1`, so a repeated prepare adds
+nothing) and the current attempt ends with skip reason `quiet_hours_deferred`; no
+delivery row is written. The decision is recorded on the task in
+`communication_tasks.quiet_hours_decision`: `deferred_to_window_end` or
+`kept_for_deadline` (sent inside the window because waiting would pass the appointment
+or expiry). Reconciliation lookups of an in-flight delivery are never deferred.
+
+
 
 `REQUEST_ENGINE_WEBHOOK_BASE_URL` must be https. For a local stack only,
 `REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK=true` additionally admits

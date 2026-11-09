@@ -26,6 +26,9 @@ class ReservationLifecycleSnapshot:
     revision: int
     no_show_after_minutes: int | None
     notification_plan: ReservationNotificationPlan
+    # IANA zone of the Reservation's Location, else the organization default, else UTC
+    # (communications uses it for patient quiet hours).
+    timezone: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

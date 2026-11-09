@@ -79,6 +79,9 @@ _READ_ACTIONS = {
             (("purpose", "purpose"), ("expected_revision", "revision")),
         ),
     ),
+    "communications_quiet_hours_get": (
+        ("communications_configure_quiet_hours", (("expected_revision", "revision"),)),
+    ),
     "catalog_offering_version_configuration_read": (
         (
             "catalog_manage_offering_version_booking_policy",
@@ -360,6 +363,7 @@ def _valid_preconditions(
                 if target
                 in {
                     "communications_configure_channel_policy",
+                    "communications_configure_quiet_hours",
                     "catalog_manage_offering_version_booking_policy",
                 }
                 else 1

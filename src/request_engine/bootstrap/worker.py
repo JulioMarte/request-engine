@@ -18,6 +18,7 @@ from request_engine.entrypoints.worker.provider_event_router import (
     ProviderEventKey,
     ProviderEventRouter,
 )
+from request_engine.modules.booking.adapters.db.notice_reader import PostgresFollowUpRecallGuard
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
 from request_engine.modules.communications.adapters.db.reminder_occurrences import (
     PostgresReminderOccurrenceCommands,
@@ -96,6 +97,7 @@ def build_worker_process(
         domain_session_factory,
         scheduled_store,
         communication_providers,
+        follow_up_guard=PostgresFollowUpRecallGuard(),
     )
     recovery_assessment = build_recovery_assessment_handler(domain_session_factory)
     scheduled_router = build_scheduled_action_router(

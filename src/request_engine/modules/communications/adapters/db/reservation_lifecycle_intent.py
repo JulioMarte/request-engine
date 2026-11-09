@@ -12,6 +12,9 @@ from request_engine.modules.communications.adapters.db.task_store import (
     insert_or_reuse_communication_task,
     validate_recipient_and_contact_point,
 )
+from request_engine.modules.communications.application.errors import CommunicationDedupeConflict
+from request_engine.modules.communications.contracts.tasks import CommunicationTask
+from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -111,6 +114,8 @@ def _desired_communications(
         "start_at": snapshot.start_at.isoformat(),
         "end_at": snapshot.end_at.isoformat(),
         "location_id": str(snapshot.location_id) if snapshot.location_id else None,
+        # Local clock for organization quiet hours (Location, else organization default).
+        "timezone": snapshot.timezone,
     }
     result: list[_DesiredCommunication] = []
     if plan.confirmation:
@@ -171,7 +176,44 @@ async def _materialize(
     channel_policy: dict[str, object],
     dispatch_at: datetime,
 ) -> None:
-    task, created = await insert_or_reuse_communication_task(
+    try:
+        task, created = await _insert_or_reuse(
+            session, snapshot=snapshot, desired=desired, channel_policy=channel_policy
+        )
+    except CommunicationDedupeConflict:
+        # A task for this deterministic key already exists with an earlier render shape
+        # (e.g. recorded before ``timezone`` joined the context): it is the same intent.
+        return
+    except ChannelPurposeDisabled:
+        # The organization switched this purpose off: create nothing new. The desired
+        # dedupe key stays in the keep-set, so a task created before the switch keeps
+        # its frozen snapshot and still delivers (module README, channel policy).
+        return
+    if not created:
+        return
+    await schedule_action(
+        session,
+        organization_id=snapshot.organization_id,
+        owner_module="communications",
+        action_type="dispatch_task",
+        action_version=1,
+        subject_kind="CommunicationTask",
+        subject_id=task.id,
+        dedupe_key=f"communications:dispatch:{task.id}:v1",
+        execute_at=dispatch_at,
+        payload={"communication_task_id": str(task.id)},
+        max_attempts=8,
+    )
+
+
+async def _insert_or_reuse(
+    session: AsyncSession,
+    *,
+    snapshot: ReservationLifecycleSnapshot,
+    desired: _DesiredCommunication,
+    channel_policy: dict[str, object],
+) -> tuple[CommunicationTask, bool]:
+    return await insert_or_reuse_communication_task(
         session,
         CommunicationTaskIntent(
             organization_id=snapshot.organization_id,
@@ -188,21 +230,6 @@ async def _materialize(
             not_before=desired.not_before,
             expires_at=desired.expires_at,
         ),
-    )
-    if not created:
-        return
-    await schedule_action(
-        session,
-        organization_id=snapshot.organization_id,
-        owner_module="communications",
-        action_type="dispatch_task",
-        action_version=1,
-        subject_kind="CommunicationTask",
-        subject_id=task.id,
-        dedupe_key=f"communications:dispatch:{task.id}:v1",
-        execute_at=dispatch_at,
-        payload={"communication_task_id": str(task.id)},
-        max_attempts=8,
     )
 
 

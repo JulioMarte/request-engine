@@ -545,6 +545,12 @@ class PostgresSlotOfferCommands:
     ) -> SlotOffer | None:
         if cast(str, opportunity["status"]) != "open":
             return None
+        if not await self._notification.slot_offer_notifications_enabled(
+            session, organization_id=organization_id
+        ):
+            # Slot-offer notices are switched off: no hold, no offer; the opportunity
+            # stays open. Never fail the release worker or a patient's decline.
+            return None
         db_now = cast(
             datetime,
             (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),

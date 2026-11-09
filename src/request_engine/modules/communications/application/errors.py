@@ -84,3 +84,12 @@ class OrganizationChannelPolicyRevisionConflict(CommunicationsError):
         self.purpose = purpose
         self.expected = expected
         self.actual = actual
+
+
+class QuietHoursRevisionConflict(CommunicationsError):
+    def __init__(self, expected: int, actual: int) -> None:
+        super().__init__(
+            f"organization quiet hours revision conflict: expected {expected}, current {actual}"
+        )
+        self.expected = expected
+        self.actual = actual

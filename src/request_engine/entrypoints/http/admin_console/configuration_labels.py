@@ -136,6 +136,8 @@ _LABELS = {
     # Communication channels
     "communications_channel_policy_get": "Ver cómo se envían los mensajes",
     "communications_configure_channel_policy": "Elegir cómo se envían los mensajes",
+    "communications_quiet_hours_get": "Ver el horario de silencio de los mensajes",
+    "communications_configure_quiet_hours": "Elegir el horario de silencio de los mensajes",
 }
 
 

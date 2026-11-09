@@ -23,6 +23,9 @@ from request_engine.modules.communications.adapters.db.escalation_triggers impor
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     resolve_task_delivery_policy,
 )
+from request_engine.modules.communications.adapters.db.quiet_hours_dispatch import (
+    defer_for_quiet_hours,
+)
 from request_engine.modules.communications.adapters.db.reconcile_scheduling import (
     RECONCILE_ACTION_TYPE as RECONCILE_ACTION_TYPE,
 )
@@ -31,6 +34,9 @@ from request_engine.modules.communications.adapters.db.reconcile_scheduling impo
 )
 from request_engine.modules.communications.adapters.db.reconcile_scheduling import (
     ensure_reconciliation,
+)
+from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
+    cancel_pending_tasks,
 )
 from request_engine.modules.communications.application.errors import (
     CommunicationDeliveryNotFound,
@@ -41,6 +47,9 @@ from request_engine.modules.communications.contracts.delivery import (
     ProviderDeliveryStatus,
     ProviderLookupRequest,
     ProviderSendRequest,
+)
+from request_engine.modules.communications.contracts.patient_notices import (
+    FollowUpRecallGuard,
 )
 from request_engine.modules.communications.domain.delivery_policy import parse_delivery_policy
 from request_engine.platform.outbox.postgres import append_outbox
@@ -144,6 +153,7 @@ async def prepare_dispatch(
     organization_id: UUID,
     communication_task_id: UUID,
     configured_provider_keys: Collection[str] = (),
+    follow_up_guard: FollowUpRecallGuard | None = None,
 ) -> PreparedDeliveryWork:
     """Resolve the next dispatch work item for a live communication task.
 
@@ -174,6 +184,24 @@ async def prepare_dispatch(
         return _skip_work(communication_task_id, "task_expired")
 
     latest = await _latest_delivery(session, organization_id, communication_task_id)
+    if (
+        latest is None
+        and follow_up_guard is not None
+        and task_status == "pending"
+        and task["purpose"] == "follow_up_due"
+        and task["source_kind"] == "Reservation"
+        and task["source_id"] is not None
+        and await follow_up_guard.return_visit_pending(
+            session,
+            organization_id=organization_id,
+            visit_reservation_id=cast(UUID, task["source_id"]),
+        )
+    ):
+        # A return visit was booked after the recall was planned (including a booking
+        # that committed between the follow-up read and its commit): never send a stale
+        # recall; cancel it instead.
+        await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+        return _skip_work(communication_task_id, "follow_up_superseded")
     if latest is not None:
         latest_status = cast(str, latest["status"])
         if latest_status in {"attempting", "accepted", "ambiguous"}:
@@ -197,6 +225,11 @@ async def prepare_dispatch(
             return _skip_delivery(
                 communication_task_id, cast(UUID, latest["id"]), "retry_already_scheduled"
             )
+
+    if await defer_for_quiet_hours(
+        session, organization_id=organization_id, task=task, db_now=db_now
+    ):
+        return _skip_work(communication_task_id, "quiet_hours_deferred")
 
     policy = await resolve_task_delivery_policy(session, organization_id=organization_id, task=task)
     resolved = await resolve_route_or_escalate_unreachable(

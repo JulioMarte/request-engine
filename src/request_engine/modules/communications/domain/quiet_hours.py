@@ -1,0 +1,109 @@
+"""Quiet hours for patient-facing notices: pure, deterministic dispatch-time rules.
+
+An organization's quiet window is a local wall-clock interval (default 21:00-07:00,
+crossing midnight) interpreted in the task's IANA timezone. A dispatch that would send
+inside the window is moved to the window's end, subject to the purpose rule:
+
+* ``ALWAYS_SHIFT_PURPOSES`` (follow-up recall, business change / cancellation notices)
+  are always moved;
+* every other patient purpose is moved only when the window end is still strictly
+  before both the task's ``expires_at`` and the appointment start; otherwise it is sent
+  at its original time (a late reminder is worse than one at night) and the decision is
+  recorded as ``kept_for_deadline``.
+
+DST: local wall-clock instants are resolved with ``fold=0``; a window end that falls
+in a spring-forward gap therefore resolves to the instant just after the gap.
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
+from enum import StrEnum
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from request_engine.modules.communications.domain.delivery_policy import (
+    ORGANIZATION_CHANNEL_PURPOSES,
+)
+
+DEFAULT_QUIET_START = time(21, 0)
+DEFAULT_QUIET_END = time(7, 0)
+
+ALWAYS_SHIFT_PURPOSES = frozenset({"follow_up_due", "reservation_changed", "reservation_cancelled"})
+# Patient-facing purposes = the closed organization channel-policy vocabulary.
+PATIENT_PURPOSES = ORGANIZATION_CHANNEL_PURPOSES
+
+
+class QuietHoursDecision(StrEnum):
+    DEFERRED = "deferred_to_window_end"
+    KEPT_FOR_DEADLINE = "kept_for_deadline"
+
+
+@dataclass(frozen=True, slots=True)
+class QuietWindow:
+    start: time
+    end: time
+
+    def __post_init__(self) -> None:
+        if self.start == self.end:
+            raise ValueError("quiet window start and end must differ")
+        if self.start.tzinfo is not None or self.end.tzinfo is not None:
+            raise ValueError("quiet window times are local wall-clock times")
+
+
+@dataclass(frozen=True, slots=True)
+class QuietHoursOutcome:
+    decision: QuietHoursDecision
+    dispatch_at: datetime
+
+
+def valid_timezone(name: str) -> bool:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
+def window_end_if_inside(now: datetime, window: QuietWindow, timezone: str) -> datetime | None:
+    """The instant the window ends when ``now`` is inside it, else None."""
+
+    if now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    zone = ZoneInfo(timezone)
+    local = now.astimezone(zone)
+    clock = local.time().replace(tzinfo=None)
+    crosses_midnight = window.start > window.end
+    if crosses_midnight:
+        inside = clock >= window.start or clock < window.end
+    else:
+        inside = window.start <= clock < window.end
+    if not inside:
+        return None
+    end_date = local.date()
+    if clock >= window.end:
+        end_date = end_date + timedelta(days=1)
+    end_local = datetime.combine(end_date, window.end, tzinfo=zone)
+    return end_local.astimezone(UTC)
+
+
+def decide_quiet_hours(
+    *,
+    purpose: str,
+    now: datetime,
+    window: QuietWindow,
+    timezone: str,
+    expires_at: datetime | None,
+    appointment_start: datetime | None,
+) -> QuietHoursOutcome | None:
+    """None when quiet hours do not apply (not a patient purpose, or outside the window)."""
+
+    if purpose not in PATIENT_PURPOSES:
+        return None
+    window_end = window_end_if_inside(now, window, timezone)
+    if window_end is None:
+        return None
+    if purpose in ALWAYS_SHIFT_PURPOSES:
+        return QuietHoursOutcome(QuietHoursDecision.DEFERRED, window_end)
+    deadlines = [value for value in (expires_at, appointment_start) if value is not None]
+    if all(window_end < deadline for deadline in deadlines):
+        return QuietHoursOutcome(QuietHoursDecision.DEFERRED, window_end)
+    return QuietHoursOutcome(QuietHoursDecision.KEPT_FOR_DEADLINE, now)

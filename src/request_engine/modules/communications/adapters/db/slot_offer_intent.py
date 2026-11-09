@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     ensure_purpose_enabled,
+    read_purpose_row,
 )
 from request_engine.modules.communications.domain.delivery_policy import (
     patient_transactional_channel_policy,
@@ -16,6 +17,19 @@ from request_engine.modules.communications.domain.delivery_policy import (
 
 class PostgresSlotOfferNotificationIntent:
     """Communications-owned persistence adapter for queue notification intent."""
+
+    async def slot_offer_notifications_enabled(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+    ) -> bool:
+        row = await read_purpose_row(
+            _session(transaction),
+            organization_id=organization_id,
+            purpose="slot_offer_available",
+        )
+        return row is None or row["enabled"] is True
 
     async def create_slot_offer_notification(
         self,

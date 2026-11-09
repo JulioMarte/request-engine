@@ -129,6 +129,7 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "service_session.completed.v1",
         "catalog.location_closed.v1",
         "booking.resource_unavailable.v1",
+        "reservation.no_show_recorded.v1",
     }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}

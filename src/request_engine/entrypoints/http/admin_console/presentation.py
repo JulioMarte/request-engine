@@ -301,7 +301,12 @@ TENANT_CONFIGURATION_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "Canales de mensajes",
-        ("communications_channel_policy_get", "communications_configure_channel_policy"),
+        (
+            "communications_channel_policy_get",
+            "communications_configure_channel_policy",
+            "communications_quiet_hours_get",
+            "communications_configure_quiet_hours",
+        ),
     ),
 )
 

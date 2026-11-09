@@ -287,7 +287,7 @@ def _h(token: str, contact: str | None, key: bool = False) -> dict[str, str]:
     return headers
 
 
-async def _slots(client: AsyncClient, sandbox: TenantSandbox) -> list[dict[str, Any]]:
+async def appointment_slots(client: AsyncClient, sandbox: TenantSandbox) -> list[dict[str, Any]]:
     response = await client.get(
         "/v1/appointments/slots",
         params={
@@ -302,7 +302,7 @@ async def _slots(client: AsyncClient, sandbox: TenantSandbox) -> list[dict[str, 
     return cast(list[dict[str, Any]], response.json())
 
 
-async def _book(
+async def book_appointment(
     client: AsyncClient, option: dict[str, Any], party: UUID, token: str, contact: str | None
 ) -> dict[str, Any]:
     response = await client.post(
@@ -314,7 +314,7 @@ async def _book(
     return cast(dict[str, Any], response.json())
 
 
-async def _reschedule(
+async def reschedule_appointment(
     client: AsyncClient,
     reservation: dict[str, Any],
     option: dict[str, Any],
@@ -330,7 +330,7 @@ async def _reschedule(
     return cast(dict[str, Any], response.json())
 
 
-async def _cancel(
+async def cancel_appointment(
     client: AsyncClient, reservation: dict[str, Any], token: str, contact: str | None
 ) -> dict[str, Any]:
     response = await client.post(
@@ -357,18 +357,18 @@ async def test_business_changes_notify_patient_but_own_changes_do_not(
 ) -> None:
     world = World(e2e_admin_conn, seed_tenant_sandbox(e2e_admin_conn, "notices"))
     async with client_with_actors(e2e_session_factory, world.actors) as client:
-        slots = await _slots(client, world.sandbox)
+        slots = await appointment_slots(client, world.sandbox)
         assert len(slots) >= 5
-        juan = await _book(client, slots[0], world.juan, "agent", JUAN)
+        juan = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
 
         # Juan moves his own appointment by chat: holder contact -> no notice.
-        juan = await _reschedule(client, juan, slots[1], "agent", JUAN)
+        juan = await reschedule_appointment(client, juan, slots[1], "agent", JUAN)
         await world.drain(e2e_session_factory)
         assert world.tasks(juan["id"], "reservation_changed") == []
 
         # Staff moves it (override, no patient contact): one notice with what a text needs.
         before = juan
-        juan = await _reschedule(client, juan, slots[2], "staff", None)
+        juan = await reschedule_appointment(client, juan, slots[2], "staff", None)
         await world.drain(e2e_session_factory)
         changed = world.tasks(juan["id"], "reservation_changed")
         assert len(changed) == 1
@@ -399,7 +399,7 @@ async def test_business_changes_notify_patient_but_own_changes_do_not(
         assert len(world.tasks(juan["id"], "reservation_changed")) == 1
 
         # Staff cancels: cancellation notice; the pending change notice is withdrawn.
-        await _cancel(client, juan, "staff", None)
+        await cancel_appointment(client, juan, "staff", None)
         await world.drain(e2e_session_factory)
         cancelled = world.tasks(juan["id"], "reservation_cancelled")
         assert [(t["status"], t["template_key"]) for t in cancelled] == [
@@ -419,8 +419,8 @@ async def test_business_changes_notify_patient_but_own_changes_do_not(
         assert dispatch == (1,)
 
         # Ana cancels her own appointment by chat: no cancellation notice.
-        ana = await _book(client, slots[3], world.ana, "agent", ANA)
-        await _cancel(client, ana, "agent", ANA)
+        ana = await book_appointment(client, slots[3], world.ana, "agent", ANA)
+        await cancel_appointment(client, ana, "agent", ANA)
         await world.drain(e2e_session_factory)
         assert world.tasks(ana["id"], "reservation_cancelled") == []
 
@@ -432,8 +432,8 @@ async def test_business_changes_notify_patient_but_own_changes_do_not(
             '\'{"channels": ["whatsapp"]}\'::jsonb, 1)',
             (world.sandbox.organization_id,),
         )
-        ana = await _book(client, slots[3], world.ana, "staff", None)
-        await _cancel(client, ana, "staff", None)
+        ana = await book_appointment(client, slots[3], world.ana, "staff", None)
+        await cancel_appointment(client, ana, "staff", None)
         await world.drain(e2e_session_factory)
         assert world.tasks(ana["id"], "reservation_cancelled") == []
         assert _status(e2e_admin_conn, ana["id"]) == "cancelled"
@@ -446,9 +446,9 @@ async def test_closed_day_and_provider_block_notify_without_cancelling(
     world = World(e2e_admin_conn, seed_tenant_sandbox(e2e_admin_conn, "closure"))
     sandbox = world.sandbox
     async with client_with_actors(e2e_session_factory, world.actors) as client:
-        slots = await _slots(client, sandbox)
-        early = await _book(client, slots[0], world.juan, "agent", JUAN)
-        late = await _book(client, slots[4], world.ana, "agent", ANA)
+        slots = await appointment_slots(client, sandbox)
+        early = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+        late = await book_appointment(client, slots[4], world.ana, "agent", ANA)
     await world.drain(e2e_session_factory)
 
     # Provider block over the first hour only: Juan's appointment, not Ana's.
@@ -579,9 +579,9 @@ async def test_follow_up_recall_and_overview(
     assert len(world.tasks(juan_visit, "follow_up_due")) == 1
 
     async with client_with_actors(e2e_session_factory, world.actors) as client:
-        slots = await _slots(client, sandbox)
+        slots = await appointment_slots(client, sandbox)
         # Ana already has her return visit booked, then is seen today: no recall.
-        await _book(client, slots[1], world.ana, "agent", ANA)
+        await book_appointment(client, slots[1], world.ana, "agent", ANA)
         await world.drain(e2e_session_factory)
         ana_visit = world.past_visit(world.ana, hours_ago=2)
         await check_in(ana_visit)
@@ -589,7 +589,7 @@ async def test_follow_up_recall_and_overview(
         assert world.tasks(ana_visit, "follow_up_due") == []
 
         # Overview: Juan sees his upcoming appointment and his last visit, nothing of Ana.
-        juan_next = await _book(client, slots[0], world.juan, "agent", JUAN)
+        juan_next = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
         window = {
             "window_start": (DAY - timedelta(days=1)).isoformat(),
             "window_end": (DAY + timedelta(days=30)).isoformat(),

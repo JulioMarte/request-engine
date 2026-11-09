@@ -45,6 +45,7 @@ from request_engine.modules.communications.contracts.patient_notices import (
 from request_engine.modules.communications.domain.delivery_policy import (
     patient_transactional_channel_policy,
 )
+from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -115,31 +116,84 @@ class PostgresPatientNoticeIntent:
             expires_at=snapshot.start_at,
         )
 
-    async def notify_closure(self, notice: ReservationNotice, *, closure: ClosureNotice) -> None:
-        snapshot = notice.snapshot
-        if snapshot.status != "confirmed":
-            return
-        await self._create(
-            notice,
-            purpose="reservation_changed",
-            template_key="reservation_changed.day_closed",
-            dedupe_key=(
-                f"reservation:{snapshot.reservation_id}:changed:day-closed:"
-                f"{closure.closure_id}:{snapshot.start_at.isoformat()}:v1"
-            ),
-            render_context={
-                **notice_render_context(notice),
-                "reason": "day_closed",
-                "closure_kind": closure.kind,
-                "closure_id": str(closure.closure_id),
-                "closure_start_at": closure.start_at.isoformat(),
-                "closure_end_at": closure.end_at.isoformat(),
-            },
-            not_before=None,
-            expires_at=snapshot.start_at,
-        )
+    async def notify_closure(
+        self, affected: tuple[ReservationNotice, ...], *, closure: ClosureNotice
+    ) -> None:
+        """One ``day_closed`` notice per subject, not one per covered Reservation.
+
+        The earliest covered confirmed Reservation of the subject is the anchor
+        (``source_id`` and the reservation fields of render_context);
+        ``affected_count`` / ``affected_reservation_ids`` list every covered
+        Reservation of that subject. The dedupe key is per subject and closure, so a
+        replay whose anchor changed (the first one was cancelled meanwhile) still
+        creates nothing new.
+        """
+
+        by_subject: dict[UUID, list[ReservationNotice]] = {}
+        for notice in affected:
+            if notice.snapshot.status == "confirmed":
+                by_subject.setdefault(notice.snapshot.subject_party_id, []).append(notice)
+        for subject_party_id, notices in by_subject.items():
+            notices.sort(
+                key=lambda item: (item.snapshot.start_at, str(item.snapshot.reservation_id))
+            )
+            anchor = notices[0]
+            await self._create(
+                anchor,
+                purpose="reservation_changed",
+                template_key="reservation_changed.day_closed",
+                dedupe_key=(f"party:{subject_party_id}:changed:day-closed:{closure.closure_id}:v1"),
+                render_context={
+                    **notice_render_context(anchor),
+                    "reason": "day_closed",
+                    "closure_kind": closure.kind,
+                    "closure_id": str(closure.closure_id),
+                    "closure_start_at": closure.start_at.isoformat(),
+                    "closure_end_at": closure.end_at.isoformat(),
+                    "affected_count": len(notices),
+                    "affected_reservation_ids": [
+                        str(item.snapshot.reservation_id) for item in notices
+                    ],
+                },
+                not_before=None,
+                expires_at=anchor.snapshot.start_at,
+            )
 
     async def schedule_follow_up(self, source: FollowUpSource) -> None:
+        await self._follow_up(
+            source,
+            # One recall per attended visit, whichever attendance fact arrives first.
+            dedupe_key=f"reservation:{source.notice.snapshot.reservation_id}:follow-up:v1",
+            restored_by=None,
+        )
+
+    async def restore_follow_up(
+        self, source: FollowUpSource, *, released_reservation_id: UUID
+    ) -> None:
+        """Bring back a visit's recall after the Reservation that superseded it was
+        released (cancelled or no-show).
+
+        A withdrawn task stays ``cancelled`` (terminal, audit trail); the restored recall
+        is a NEW task under ``reservation:{visit}:follow-up:restored:{released}:v1``.
+        The released Reservation is the generation discriminator: each superseding
+        Reservation can restore the recall at most once, an Outbox replay is a no-op,
+        and the original key's uniqueness is never violated. Nothing is restored while
+        any non-cancelled recall of the visit exists (pending, delivering, completed or
+        failed): a recall already sent or in flight is never duplicated.
+        """
+
+        await self._follow_up(
+            source,
+            dedupe_key=(
+                f"reservation:{source.notice.snapshot.reservation_id}:follow-up:restored:"
+                f"{released_reservation_id}:v1"
+            ),
+            restored_by=released_reservation_id,
+        )
+
+    async def _follow_up(
+        self, source: FollowUpSource, *, dedupe_key: str, restored_by: UUID | None
+    ) -> None:
         days = source.follow_up_after_days
         if source.attended_at is None or days is None or source.has_later_reservation:
             return
@@ -151,17 +205,20 @@ class PostgresPatientNoticeIntent:
             source.notice,
             purpose="follow_up_due",
             template_key="follow_up_due",
-            # One recall per attended visit, whichever attendance fact arrives first.
-            dedupe_key=f"reservation:{source.notice.snapshot.reservation_id}:follow-up:v1",
+            dedupe_key=dedupe_key,
             render_context={
                 **context,
                 "last_visit_at": source.attended_at.isoformat(),
                 "follow_up_after_days": days,
                 "due_at": due_at.isoformat(),
+                "restored": restored_by is not None,
             },
+            # A restored recall whose due date already passed dispatches now.
             not_before=due_at,
             expires_at=None,
             past_start_allowed=True,
+            # Original and restored generations never coexist live for one visit.
+            only_without_live_recall=True,
         )
 
     async def withdraw_superseded_follow_ups(self, notice: ReservationNotice) -> None:
@@ -208,6 +265,7 @@ class PostgresPatientNoticeIntent:
         not_before: datetime | None,
         expires_at: datetime | None,
         past_start_allowed: bool = False,
+        only_without_live_recall: bool = False,
     ) -> None:
         snapshot = notice.snapshot
         async with tenant_transaction(self._session_factory, snapshot.organization_id) as session:
@@ -218,6 +276,10 @@ class PostgresPatientNoticeIntent:
             if not past_start_allowed and snapshot.start_at <= db_now:
                 return
             if await _dedupe_key_exists(session, snapshot.organization_id, dedupe_key):
+                return
+            if only_without_live_recall and await _live_recall_exists(
+                session, snapshot.organization_id, snapshot.reservation_id
+            ):
                 return
             channel_policy = await _notice_channel_policy(
                 session,
@@ -252,9 +314,10 @@ class PostgresPatientNoticeIntent:
                         expires_at=expires_at,
                     ),
                 )
-            except (RecipientNotFound, CommunicationDedupeConflict):
+            except (RecipientNotFound, CommunicationDedupeConflict, ChannelPurposeDisabled):
                 # An inactive patient is not contacted; a concurrent replay with a newer
-                # snapshot already recorded this notice generation.
+                # snapshot already recorded this notice generation; the purpose was
+                # switched off after the policy read above (create nothing).
                 return
             if not created:
                 return
@@ -283,6 +346,36 @@ async def _dedupe_key_exists(session: AsyncSession, organization_id: UUID, dedup
                     "WHERE organization_id = :organization_id AND dedupe_key = :dedupe_key)"
                 ),
                 {"organization_id": organization_id, "dedupe_key": dedupe_key},
+            )
+        ).scalar_one(),
+    )
+
+
+async def _live_recall_exists(
+    session: AsyncSession, organization_id: UUID, visit_reservation_id: UUID
+) -> bool:
+    """Serialize restores of one visit and report any non-cancelled recall of it.
+
+    Two released Reservations of the same visit can be processed concurrently; the
+    transaction-scoped advisory lock makes the second restore see the first one's
+    committed task, so at most one live recall exists per visit.
+    """
+
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:identity, 0))"),
+        {"identity": f"communications:follow-up:{organization_id}:{visit_reservation_id}"},
+    )
+    return cast(
+        bool,
+        (
+            await session.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM request_engine.communication_tasks "
+                    "WHERE organization_id = :organization_id AND purpose = 'follow_up_due' "
+                    "AND source_kind = 'Reservation' AND source_id = :visit_reservation_id "
+                    "AND status <> 'cancelled')"
+                ),
+                {"organization_id": organization_id, "visit_reservation_id": visit_reservation_id},
             )
         ).scalar_one(),
     )

@@ -61,8 +61,12 @@ def _capture_delivery_handler(
         session_factory: object,
         scheduler: object,
         providers: Mapping[str, object],
+        *,
+        follow_up_guard: object,
     ) -> _DeliveryHandlerDouble:
         del session_factory, scheduler
+        # The production delivery handler always carries the Booking stale-recall guard.
+        assert type(follow_up_guard).__name__ == "PostgresFollowUpRecallGuard"
         captured.append(providers)
         return _DeliveryHandlerDouble()
 

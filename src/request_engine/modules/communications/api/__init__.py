@@ -9,6 +9,9 @@ from request_engine.modules.communications.adapters.db.communication_summary_rea
 from request_engine.modules.communications.adapters.db.organization_channel_policy_commands import (
     PostgresOrganizationChannelPolicyCommands,
 )
+from request_engine.modules.communications.adapters.db.quiet_hours_store import (
+    PostgresQuietHoursStore,
+)
 from request_engine.modules.communications.adapters.db.reminder_commands import (
     PostgresReminderCommands,
 )
@@ -25,6 +28,9 @@ from request_engine.modules.communications.api.channel_policy_router import (
     create_channel_policy_router,
 )
 from request_engine.modules.communications.api.errors import communications_error_handler
+from request_engine.modules.communications.api.quiet_hours_router import (
+    create_quiet_hours_router,
+)
 from request_engine.modules.communications.api.router import create_router
 from request_engine.modules.communications.api.summary_router import create_summary_router
 from request_engine.modules.communications.contracts.staff_invitations import (
@@ -67,6 +73,12 @@ def install_http(
         create_summary_router(
             reader=PostgresCommunicationSummaryReader(session_factory),
             actor_resolver=actor_resolver,
+        )
+    )
+    quiet_hours = PostgresQuietHoursStore(session_factory)
+    app.include_router(
+        create_quiet_hours_router(
+            handler=quiet_hours, reader=quiet_hours, actor_resolver=actor_resolver
         )
     )
     app.include_router(

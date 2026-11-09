@@ -3,10 +3,14 @@
 * ``reservation.checked_in.v1`` / ``service_session.completed.v1`` -> schedule the
   per-service follow-up recall (``follow_up_due``) when the service has
   ``follow_up_after_days``;
+* ``reservation.no_show_recorded.v1`` -> restore the recall of the subject's previous
+  attended visit that this Reservation had superseded (``reservation.cancelled.v1``
+  does the same from the lifecycle handler);
 * ``catalog.location_closed.v1`` / ``booking.resource_unavailable.v1`` -> one
-  ``reservation_changed`` (``reason = day_closed``) notice per confirmed future
-  Reservation the closed range now covers. The Reservations are NOT cancelled: the
-  patient is told and the assistant offers new times.
+  ``reservation_changed`` (``reason = day_closed``) notice per subject for the confirmed
+  future Reservations the closed range now covers (earliest one is the anchor). The
+  Reservations are NOT cancelled: the patient is told and the assistant offers new
+  times.
 
 Each handler reads current Booking facts after the source transaction committed and
 creates notices under deterministic dedupe keys, so an Outbox retry is a no-op.
@@ -16,7 +20,12 @@ from datetime import datetime
 from uuid import UUID
 
 from request_engine.entrypoints.worker.outbox_runtime import OutboxEvent, OutboxInternalHandler
-from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
+from request_engine.entrypoints.worker.reservation_lifecycle import (
+    PatientNoticeComposition,
+    log_follow_up_skipped,
+    restore_follow_up_after_release,
+)
+from request_engine.modules.booking.contracts.patient_notices import NoticeFactsInvalid
 from request_engine.modules.communications.contracts.patient_notices import (
     ClosureKind,
     ClosureNotice,
@@ -24,6 +33,7 @@ from request_engine.modules.communications.contracts.patient_notices import (
 from request_engine.platform.worker.runtime import PermanentWorkError
 
 FOLLOW_UP_EVENT_TYPES = frozenset({"reservation.checked_in.v1", "service_session.completed.v1"})
+NO_SHOW_EVENT_TYPE = "reservation.no_show_recorded.v1"
 CLOSURE_EVENT_TYPES: dict[str, ClosureKind] = {
     "catalog.location_closed.v1": "location_closed",
     "booking.resource_unavailable.v1": "resource_unavailable",
@@ -32,6 +42,7 @@ CLOSURE_EVENT_TYPES: dict[str, ClosureKind] = {
 
 class PatientNoticeOutboxHandler:
     def __init__(self, composition: PatientNoticeComposition) -> None:
+        self._composition = composition
         self._reader = composition.reader
         self._notices = composition.notices
 
@@ -47,9 +58,22 @@ class PatientNoticeOutboxHandler:
             )
         if reservation_id is None:
             return  # a walk-in visit has no Reservation and no booked service rule
-        source = await self._reader.get_follow_up_source(event.organization_id, reservation_id)
+        try:
+            source = await self._reader.get_follow_up_source(event.organization_id, reservation_id)
+        except NoticeFactsInvalid as exc:
+            # The recall is a side effect: a malformed booking policy skips it (logged)
+            # and the attendance fact itself still completes and is published.
+            log_follow_up_skipped(event.organization_id, reservation_id, event.id, exc.code)
+            return
         if source is not None:
             await self._notices.schedule_follow_up(source)
+
+    async def handle_no_show(self, event: OutboxEvent) -> None:
+        if event.aggregate_kind != "Reservation" or event.aggregate_id is None:
+            raise PermanentWorkError("patient_notice_event_shape_invalid")
+        await restore_follow_up_after_release(
+            self._composition, event.organization_id, event.aggregate_id, event.id
+        )
 
     async def handle_closure(self, event: OutboxEvent) -> None:
         kind = CLOSURE_EVENT_TYPES.get(event.event_type)
@@ -74,14 +98,14 @@ class PatientNoticeOutboxHandler:
             start_at=closure.start_at,
             end_at=closure.end_at,
         )
-        for notice in affected:
-            await self._notices.notify_closure(notice, closure=closure)
+        await self._notices.notify_closure(affected, closure=closure)
 
     def handlers(self) -> dict[str, OutboxInternalHandler]:
         handlers: dict[str, OutboxInternalHandler] = dict.fromkeys(
             FOLLOW_UP_EVENT_TYPES, self.handle_attendance
         )
         handlers.update(dict.fromkeys(CLOSURE_EVENT_TYPES, self.handle_closure))
+        handlers[NO_SHOW_EVENT_TYPE] = self.handle_no_show
         return handlers
 
 

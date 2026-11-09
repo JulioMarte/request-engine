@@ -22,6 +22,9 @@ from request_engine.modules.communications.contracts.delivery import (
     ProviderDeliveryResult,
     ProviderDeliveryStatus,
 )
+from request_engine.modules.communications.contracts.patient_notices import (
+    FollowUpRecallGuard,
+)
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.postgres import (
     PostgresScheduledActionWorker,
@@ -52,8 +55,12 @@ class CommunicationDeliveryScheduledHandler:
         providers: Mapping[str, CommunicationDeliveryProvider],
         *,
         finalization_lease_extension: timedelta = timedelta(seconds=60),
+        follow_up_guard: FollowUpRecallGuard | None = None,
     ) -> None:
         self._session_factory = session_factory
+        # Booking-owned dispatch-time re-check for follow_up_due recalls; the production
+        # worker always wires it (bootstrap/worker.py).
+        self._follow_up_guard = follow_up_guard
         self._scheduler = scheduler
         self._providers = providers
         if not timedelta(0) < finalization_lease_extension <= timedelta(minutes=15):
@@ -205,6 +212,7 @@ class CommunicationDeliveryScheduledHandler:
                     organization_id=lease.organization_id,
                     communication_task_id=lease.subject_id,
                     configured_provider_keys=tuple(self._providers),
+                    follow_up_guard=self._follow_up_guard,
                 )
 
         if (

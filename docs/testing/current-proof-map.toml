@@ -1013,6 +1013,31 @@ path = "tests/e2e/test_patient_notices_http.py"
 evidence = ["invariant", "contract"]
 
 [[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-PURPOSE-DISABLED-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-PURPOSE-DISABLED-001"
+path = "tests/integration/v3_first_vertical/test_communications_reminders.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUIET-HOURS-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUIET-HOURS-001"
+path = "tests/modules/communications/test_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-HOLDER-RESERVATIONS-001"
 path = "tests/e2e/test_patient_notices_http.py"
 evidence = ["contract"]

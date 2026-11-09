@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -7,7 +8,10 @@ from request_engine.modules.booking.contracts.lifecycle import (
     ReservationLifecycleReader,
     ReservationLifecycleSchedulingPort,
 )
-from request_engine.modules.booking.contracts.patient_notices import ReservationNoticeReader
+from request_engine.modules.booking.contracts.patient_notices import (
+    NoticeFactsInvalid,
+    ReservationNoticeReader,
+)
 from request_engine.modules.communications.contracts.patient_notices import (
     PatientNoticePort,
     PreviousSlot,
@@ -21,6 +25,8 @@ from request_engine.modules.delivery.contracts.access import (
     ReservationAccessSource,
 )
 from request_engine.modules.queue.contracts.released_slot_recovery import ReleasedSlotRecoveryPort
+
+logger = logging.getLogger(__name__)
 
 ReservationEventType = Literal[
     "reservation.created.v1",
@@ -47,6 +53,46 @@ class ReservationLifecycleEvent:
 class PatientNoticeComposition:
     reader: ReservationNoticeReader
     notices: PatientNoticePort
+
+
+async def restore_follow_up_after_release(
+    composition: PatientNoticeComposition,
+    organization_id: UUID,
+    released_reservation_id: UUID,
+    event_id: UUID,
+) -> None:
+    """A cancelled or no-show Reservation may have superseded an earlier visit's recall.
+
+    Recall bookkeeping is a side effect of the lifecycle fact: malformed booking policy
+    fails closed for the recall only (logged with ids and a closed code) and never fails
+    the Outbox message.
+    """
+
+    try:
+        source = await composition.reader.get_follow_up_restore_source(
+            organization_id, released_reservation_id
+        )
+    except NoticeFactsInvalid as exc:
+        log_follow_up_skipped(organization_id, released_reservation_id, event_id, exc.code)
+        return
+    if source is not None:
+        await composition.notices.restore_follow_up(
+            source, released_reservation_id=released_reservation_id
+        )
+
+
+def log_follow_up_skipped(
+    organization_id: UUID, reservation_id: UUID, event_id: UUID, code: str
+) -> None:
+    logger.warning(
+        "follow_up_recall_skipped",
+        extra={
+            "organization_id": str(organization_id),
+            "reservation_id": str(reservation_id),
+            "outbox_event_id": str(event_id),
+            "code": code,
+        },
+    )
 
 
 async def handle_reservation_lifecycle_event(
@@ -86,6 +132,10 @@ async def handle_reservation_lifecycle_event(
             )
             if notice is not None:
                 await patient_notices.notices.notify_business_cancellation(notice)
+        if patient_notices is not None:
+            await restore_follow_up_after_release(
+                patient_notices, event.organization_id, event.reservation_id, event.event_id
+            )
     else:
         await scheduling.reconcile_reservation_schedule(snapshot, source_event_id=event.event_id)
         await notifications.reconcile_reservation_notifications(

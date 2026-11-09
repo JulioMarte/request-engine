@@ -39,6 +39,9 @@ def test_bootstrap_exposes_split_worker_and_domain_factories() -> None:
     assert "no_show_factory(domain_session_factory)" in source
     assert "slot_offer_expiry_factory(domain_session_factory)" in source
     assert "worker_session_factory is domain_session_factory" in source
+    # A follow_up_due recall made stale by a racing booking is cancelled at dispatch
+    # only when the production delivery handler carries the Booking guard.
+    assert "follow_up_guard=PostgresFollowUpRecallGuard()" in source
 
 
 def test_worker_console_script_points_to_deployment_entrypoint() -> None:

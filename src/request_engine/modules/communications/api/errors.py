@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from request_engine.modules.communications.application.errors import (
     DeliveryConfigurationError,
     OrganizationChannelPolicyRevisionConflict,
+    QuietHoursRevisionConflict,
     RecipientNotFound,
     ReminderPlanNotActive,
     ReminderPlanNotFound,
@@ -90,6 +91,17 @@ def resolve_communications_error(exc: CommunicationsError) -> tuple[int, ErrorBo
             details={
                 "aggregate_kind": "OrganizationChannelPolicy",
                 "purpose": exc.purpose,
+                "expected_revision": exc.expected,
+                "current_revision": exc.actual,
+            },
+        )
+    if isinstance(exc, QuietHoursRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="revision_conflict",
+            message="the organization quiet hours changed since they were read",
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={
+                "aggregate_kind": "OrganizationQuietHours",
                 "expected_revision": exc.expected,
                 "current_revision": exc.actual,
             },

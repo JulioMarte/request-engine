@@ -27,4 +27,6 @@ REVISION_GUARD_TABLES = {
     # consent envelope lifecycle.
     "party_representations",
     "third_party_consent_requests",
+    # 0016: organization quiet hours for patient notices (optimistic revision).
+    "organization_quiet_hours",
 }

@@ -5,12 +5,14 @@ after the authoritative Booking transaction committed and reconcile by determini
 dedupe keys, so a later change simply produces a later notice generation.
 """
 
+import logging
 from datetime import datetime
 from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.booking.adapters.db.effective_booking_policy import (
     EFFECTIVE_BOOKING_POLICY_SELECT,
@@ -21,11 +23,15 @@ from request_engine.modules.booking.adapters.db.lifecycle_reader import (
 )
 from request_engine.modules.booking.contracts.patient_notices import (
     FollowUpSource,
+    NoticeFactsInvalid,
     ReservationNotice,
     ReservationNoticeContext,
 )
+from request_engine.modules.booking.domain.errors import BookingConfigurationError
 from request_engine.modules.booking.domain.lifecycle_policy import reservation_lifecycle_policy
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+
+logger = logging.getLogger(__name__)
 
 # Resources the Reservation holds, or - once cancelled - the claims released last.
 _RESOURCE_NAMES = """
@@ -71,6 +77,90 @@ LEFT JOIN request_engine.locations l
   ON l.organization_id = r.organization_id AND l.id = r.location_id
 """
 )
+
+
+# A return visit of the same Offering is pending or already happened for the subject of
+# Reservation alias ``{r}``: a later confirmed Reservation that was not a no-show. Shared
+# by the follow-up read and the dispatch-time guard so both apply one definition.
+_RETURN_VISIT_PENDING = """
+EXISTS (
+    SELECT 1
+    FROM request_engine.reservations later
+    JOIN request_engine.offering_versions later_ov
+      ON later_ov.organization_id = later.organization_id
+     AND later_ov.id = later.offering_version_id
+    JOIN request_engine.offering_versions visit_ov
+      ON visit_ov.organization_id = {r}.organization_id
+     AND visit_ov.id = {r}.offering_version_id
+    LEFT JOIN request_engine.reservation_attendance later_att
+      ON later_att.organization_id = later.organization_id
+     AND later_att.reservation_id = later.id
+    WHERE later.organization_id = {r}.organization_id
+      AND later.subject_party_id = {r}.subject_party_id
+      AND later_ov.offering_id = visit_ov.offering_id
+      AND later.id <> {r}.id
+      AND later.status = 'confirmed'
+      AND lower(later.during) > lower({r}.during)
+      AND later_att.status IS DISTINCT FROM 'no_show'
+)
+"""
+
+_FOLLOW_UP_SELECT = (
+    _NOTICE_SELECT.replace(
+        "FROM request_engine.reservations r",
+        f""",
+        ra.checked_in_at,
+        (
+            SELECT max(qe.completed_at)
+            FROM request_engine.queue_entries qe
+            WHERE qe.organization_id = r.organization_id
+              AND qe.reservation_id = r.id
+              AND qe.status = 'completed'
+        ) AS served_at,
+        {EFFECTIVE_BOOKING_POLICY_SELECT},
+        {_RETURN_VISIT_PENDING.format(r="r")} AS has_later_reservation
+        FROM request_engine.reservations r""",
+        1,
+    )
+    + """
+LEFT JOIN request_engine.reservation_attendance ra
+  ON ra.organization_id = r.organization_id
+ AND ra.reservation_id = r.id
+"""
+)
+
+# The latest attended (checked-in or served) Reservation of the released Reservation's
+# subject and Offering that starts before it.
+_LATEST_ATTENDED_BEFORE_RELEASED = """
+r.id = (
+    SELECT v.id
+    FROM request_engine.reservations v
+    JOIN request_engine.offering_versions vov
+      ON vov.organization_id = v.organization_id AND vov.id = v.offering_version_id
+    JOIN request_engine.reservations rel
+      ON rel.organization_id = v.organization_id AND rel.id = :released_reservation_id
+    JOIN request_engine.offering_versions relov
+      ON relov.organization_id = rel.organization_id AND relov.id = rel.offering_version_id
+    LEFT JOIN request_engine.reservation_attendance va
+      ON va.organization_id = v.organization_id AND va.reservation_id = v.id
+    WHERE v.organization_id = :organization_id
+      AND v.subject_party_id = rel.subject_party_id
+      AND vov.offering_id = relov.offering_id
+      AND v.id <> rel.id
+      AND lower(v.during) < lower(rel.during)
+      AND (
+          va.checked_in_at IS NOT NULL
+          OR EXISTS (
+              SELECT 1 FROM request_engine.queue_entries vqe
+              WHERE vqe.organization_id = v.organization_id
+                AND vqe.reservation_id = v.id
+                AND vqe.status = 'completed'
+          )
+      )
+    ORDER BY lower(v.during) DESC, v.id DESC
+    LIMIT 1
+)
+"""
 
 
 def _notice(organization_id: UUID, row: RowMapping) -> ReservationNotice:
@@ -162,53 +252,54 @@ class PostgresReservationNoticeReader:
                 .mappings()
                 .all()
             )
-        return tuple(_notice(organization_id, row) for row in rows)
+        notices: list[ReservationNotice] = []
+        for row in rows:
+            try:
+                notices.append(_notice(organization_id, row))
+            except BookingConfigurationError:
+                # Fail closed for this one notice only: the closure fact still completes
+                # and every other covered Reservation is still told.
+                logger.warning(
+                    "closure_notice_skipped",
+                    extra={
+                        "organization_id": str(organization_id),
+                        "reservation_id": str(row["id"]),
+                        "code": "booking_policy_invalid",
+                    },
+                )
+        return tuple(notices)
 
     async def get_follow_up_source(
         self, organization_id: UUID, reservation_id: UUID
+    ) -> FollowUpSource | None:
+        return await self._follow_up_source(
+            organization_id,
+            "r.id = :reservation_id",
+            {"reservation_id": reservation_id},
+        )
+
+    async def get_follow_up_restore_source(
+        self, organization_id: UUID, released_reservation_id: UUID
+    ) -> FollowUpSource | None:
+        return await self._follow_up_source(
+            organization_id,
+            _LATEST_ATTENDED_BEFORE_RELEASED,
+            {"released_reservation_id": released_reservation_id},
+        )
+
+    async def _follow_up_source(
+        self, organization_id: UUID, predicate: str, params: dict[str, object]
     ) -> FollowUpSource | None:
         async with tenant_transaction(self._session_factory, organization_id) as session:
             row = (
                 (
                     await session.execute(
                         text(
-                            _NOTICE_SELECT.replace(
-                                "FROM request_engine.reservations r",
-                                f""",
-                                ra.checked_in_at,
-                                (
-                                    SELECT max(qe.completed_at)
-                                    FROM request_engine.queue_entries qe
-                                    WHERE qe.organization_id = r.organization_id
-                                      AND qe.reservation_id = r.id
-                                      AND qe.status = 'completed'
-                                ) AS served_at,
-                                {EFFECTIVE_BOOKING_POLICY_SELECT},
-                                EXISTS (
-                                    SELECT 1
-                                    FROM request_engine.reservations later
-                                    JOIN request_engine.offering_versions later_ov
-                                      ON later_ov.organization_id = later.organization_id
-                                     AND later_ov.id = later.offering_version_id
-                                    WHERE later.organization_id = r.organization_id
-                                      AND later.subject_party_id = r.subject_party_id
-                                      AND later_ov.offering_id = ov.offering_id
-                                      AND later.id <> r.id
-                                      AND later.status = 'confirmed'
-                                      AND lower(later.during) > lower(r.during)
-                                ) AS has_later_reservation
-                                FROM request_engine.reservations r""",
-                                1,
-                            )
-                            + """
-                            LEFT JOIN request_engine.reservation_attendance ra
-                              ON ra.organization_id = r.organization_id
-                             AND ra.reservation_id = r.id
-                            WHERE r.organization_id = :organization_id
-                              AND r.id = :reservation_id
-                            """
+                            _FOLLOW_UP_SELECT
+                            + " WHERE r.organization_id = :organization_id AND "
+                            + predicate
                         ),
-                        {"organization_id": organization_id, "reservation_id": reservation_id},
+                        {"organization_id": organization_id, **params},
                     )
                 )
                 .mappings()
@@ -216,12 +307,16 @@ class PostgresReservationNoticeReader:
             )
         if row is None:
             return None
-        policy = reservation_lifecycle_policy(cast(dict[str, object], row["booking_policy"]))
+        try:
+            policy = reservation_lifecycle_policy(cast(dict[str, object], row["booking_policy"]))
+            notice = _notice(organization_id, row)
+        except BookingConfigurationError as exc:
+            raise NoticeFactsInvalid("booking_policy_invalid") from exc
         attended_at = cast(datetime | None, row["checked_in_at"]) or cast(
             datetime | None, row["served_at"]
         )
         return FollowUpSource(
-            notice=_notice(organization_id, row),
+            notice=notice,
             attended_at=attended_at,
             follow_up_after_days=policy.communications.follow_up_after_days,
             has_later_reservation=cast(bool, row["has_later_reservation"]),
@@ -243,3 +338,27 @@ class PostgresReservationNoticeReader:
                     )
                 ).scalar_one_or_none(),
             )
+
+
+class PostgresFollowUpRecallGuard:
+    """Implements Communications' ``FollowUpRecallGuard`` port (structurally) in the
+    dispatching Communications transaction; wired by ``bootstrap/worker.py``."""
+
+    async def return_visit_pending(
+        self, transaction: object, *, organization_id: UUID, visit_reservation_id: UUID
+    ) -> bool:
+        if not isinstance(transaction, AsyncSession):
+            raise TypeError("follow-up recall guard transaction must be an AsyncSession")
+        return bool(
+            (
+                await transaction.execute(
+                    text(
+                        "SELECT "
+                        + _RETURN_VISIT_PENDING.format(r="r")
+                        + " FROM request_engine.reservations r "
+                        "WHERE r.organization_id = :organization_id AND r.id = :reservation_id"
+                    ),
+                    {"organization_id": organization_id, "reservation_id": visit_reservation_id},
+                )
+            ).scalar_one_or_none()
+        )

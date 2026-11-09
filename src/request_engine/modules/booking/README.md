@@ -294,4 +294,10 @@ of kind `unavailable` appends `booking.resource_unavailable.v1` and never cancel
 Reservations it covers. `contracts/patient_notices.py` +
 `adapters/db/notice_reader.py` expose the read-only facts Communications needs (service,
 timezone, resources, affected Reservations, follow-up source with the CURRENT effective
-`communications.follow_up_after_days`). See the Communications README.
+`communications.follow_up_after_days`, the restore source of a released Reservation).
+"Later Reservation" excludes no-shows. A malformed booking policy surfaces as the
+contract error `NoticeFactsInvalid("booking_policy_invalid")` instead of a Booking
+internal error. `PostgresFollowUpRecallGuard` implements Communications'
+`FollowUpRecallGuard` port (dispatch-time re-check, run in the caller's transaction).
+The lifecycle snapshot carries `timezone` (Location, else organization default, else
+UTC) for patient quiet hours. See the Communications README.

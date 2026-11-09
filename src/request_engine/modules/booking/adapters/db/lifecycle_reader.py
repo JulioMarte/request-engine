@@ -16,7 +16,14 @@ from request_engine.platform.db.session import SessionFactory, tenant_transactio
 LIFECYCLE_SNAPSHOT_COLUMNS = """
 r.id, r.offering_version_id, r.subject_party_id, r.location_id,
 lower(r.during) AS start_at, upper(r.during) AS end_at,
-r.status, r.revision, r.booking_policy_snapshot
+r.status, r.revision, r.booking_policy_snapshot,
+COALESCE(
+    (SELECT sl.timezone FROM request_engine.locations sl
+     WHERE sl.organization_id = r.organization_id AND sl.id = r.location_id),
+    (SELECT so.default_timezone FROM request_engine.organizations so
+     WHERE so.id = r.organization_id),
+    'UTC'
+) AS snapshot_timezone
 """
 
 
@@ -35,6 +42,7 @@ def lifecycle_snapshot_from_row(
         status=cast(str, row["status"]),
         revision=cast(int, row["revision"]),
         no_show_after_minutes=policy.attendance.no_show_after_minutes,
+        timezone=cast(str | None, row.get("snapshot_timezone")),
         notification_plan=ReservationNotificationPlan(
             confirmation=policy.communications.confirmation,
             reminders_before_minutes=policy.communications.reminders_before_minutes,

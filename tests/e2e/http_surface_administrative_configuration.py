@@ -124,6 +124,13 @@ _READS = (
         True,
     ),
     ("requests_list_inbox", "/v1/requests", "requests.read_inbox", False, False),
+    (
+        "communications_quiet_hours_get",
+        "/v1/communications/quiet-hours",
+        "communications.read_configuration",
+        True,
+        False,
+    ),
 )
 
 
@@ -152,6 +159,25 @@ def _read(name: str, path: str, capability: str, party: bool, detail: bool) -> P
 
 
 ADMINISTRATIVE_CONFIGURATION_HTTP_OPERATIONS = tuple(_read(*row) for row in _READS) + (
+    PublicHttpOperation(
+        "communications_configure_quiet_hours",
+        "PUT",
+        "/v1/communications/quiet-hours",
+        "communications.configure",
+        True,
+        True,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(
+            "/v1/communications/quiet-hours",
+            body={
+                "authority_party_id": PROBE_UUID,
+                "enabled": True,
+                "local_start": "21:00",
+                "local_end": "07:00",
+                "expected_revision": 0,
+            },
+        ),
+    ),
     PublicHttpOperation(
         "agent_credential_rotate",
         "POST",

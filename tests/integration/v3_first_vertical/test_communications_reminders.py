@@ -530,3 +530,102 @@ async def test_stale_reminder_occurrence_is_skipped_without_catchup_send(
         (fixture.organization_id, plan_id),
     ).fetchone()
     assert task_count == (0,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.postgres
+async def test_disabled_purpose_skips_occurrence_but_keeps_the_plan_running(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+    worker_session_factory: SessionFactory,
+) -> None:
+    """An organization-disabled purpose must not fail the occurrence action (which used
+    to roll back the next occurrence and silently end the plan)."""
+
+    fixture = _create_fixture(admin_conn)
+    admin_conn.execute(
+        "INSERT INTO request_engine.organization_channel_policies (organization_id, purpose, "
+        "enabled, channel_policy, revision) VALUES (%s, 'appointment_reminder', false, "
+        '\'{"channels": ["whatsapp"]}\'::jsonb, 1)',
+        (fixture.organization_id,),
+    )
+    plan_id = _uuid_row(
+        admin_conn,
+        """
+        INSERT INTO request_engine.reminder_plans (
+            organization_id, subject_party_id, purpose, timezone, schedule_spec,
+            channel_policy, template_key, template_version
+        ) VALUES (%s, %s, 'appointment_reminder', 'UTC', %s::jsonb, %s::jsonb, %s, 1)
+        RETURNING id
+        """,
+        (
+            fixture.organization_id,
+            fixture.party_id,
+            json.dumps(
+                {
+                    "type": REMINDER_SCHEDULE_TYPE,
+                    "version": REMINDER_SCHEDULE_VERSION,
+                    "times": ["00:00:00"],
+                    "max_lateness_minutes": 60,
+                }
+            ),
+            json.dumps({"channels": ["whatsapp"]}),
+            "appointment-reminder",
+        ),
+    )
+    occurrence_at = _database_now(admin_conn).astimezone(UTC).replace(microsecond=0) - timedelta(
+        minutes=5
+    )
+    action_id = _uuid_row(
+        admin_conn,
+        """
+        INSERT INTO request_engine.scheduled_actions (
+            organization_id, owner_module, action_type, action_version, subject_kind,
+            subject_id, payload, dedupe_key, execute_at, next_attempt_at
+        ) VALUES (%s, 'communications', %s, 1, 'ReminderPlan', %s, %s::jsonb, %s, %s, %s)
+        RETURNING id
+        """,
+        (
+            fixture.organization_id,
+            REMINDER_ACTION_TYPE,
+            plan_id,
+            json.dumps(
+                {
+                    "reminder_plan_id": str(plan_id),
+                    "plan_revision": 1,
+                    "occurrence_at": occurrence_at.isoformat(),
+                }
+            ),
+            f"test-disabled-reminder:{plan_id}:r1:{occurrence_at.isoformat()}",
+            occurrence_at,
+            occurrence_at,
+        ),
+    )
+
+    worker = PostgresScheduledActionWorker(worker_session_factory)
+    lease = next(item for item in await worker.claim(limit=500) if item.id == action_id)
+    result = await PostgresReminderOccurrenceCommands(session_factory).materialize(lease)
+
+    assert result.communication_task_id is None
+    assert result.skipped_reason == "purpose_disabled"
+    assert result.next_occurrence_at is not None
+    counts = admin_conn.execute(
+        """
+        SELECT
+            (SELECT count(*) FROM request_engine.communication_tasks
+             WHERE organization_id = %s AND source_kind = 'ReminderPlan' AND source_id = %s),
+            (SELECT count(*) FROM request_engine.scheduled_actions
+             WHERE organization_id = %s AND action_type = %s AND subject_kind = 'ReminderPlan'
+               AND subject_id = %s AND execute_at > %s)
+        """,
+        (
+            fixture.organization_id,
+            plan_id,
+            fixture.organization_id,
+            REMINDER_ACTION_TYPE,
+            plan_id,
+            occurrence_at,
+        ),
+    ).fetchone()
+    assert counts == (0, 1)

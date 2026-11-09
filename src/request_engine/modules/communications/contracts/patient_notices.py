@@ -50,11 +50,35 @@ class PatientNoticePort(Protocol):
     async def notify_business_cancellation(self, notice: ReservationNotice) -> None: ...
 
     async def notify_closure(
-        self, notice: ReservationNotice, *, closure: ClosureNotice
-    ) -> None: ...
+        self, affected: tuple[ReservationNotice, ...], *, closure: ClosureNotice
+    ) -> None:
+        """One notice per subject for every Reservation the closure covers."""
+        ...
 
     async def schedule_follow_up(self, source: FollowUpSource) -> None: ...
 
+    async def restore_follow_up(
+        self, source: FollowUpSource, *, released_reservation_id: UUID
+    ) -> None:
+        """Re-create a visit's recall after its superseding Reservation was released."""
+        ...
+
     async def withdraw_superseded_follow_ups(self, notice: ReservationNotice) -> None:
         """A newly confirmed Reservation of the same service cancels pending recalls."""
+        ...
+
+
+class FollowUpRecallGuard(Protocol):
+    """Dispatch-time re-check of a ``follow_up_due`` recall (Communications-owned port).
+
+    Runs inside the dispatching Communications transaction; Booking implements it
+    (``PostgresFollowUpRecallGuard``) and bootstrap wires it, so delivery code never
+    imports Booking.
+    """
+
+    async def return_visit_pending(
+        self, transaction: object, *, organization_id: UUID, visit_reservation_id: UUID
+    ) -> bool:
+        """True when the visit's subject holds a later confirmed, non-no-show
+        Reservation of the same Offering (the recall is stale and must not be sent)."""
         ...

@@ -13,6 +13,19 @@ from uuid import UUID
 from request_engine.modules.booking.contracts.lifecycle import ReservationLifecycleSnapshot
 
 
+class NoticeFactsInvalid(Exception):
+    """Booking facts a notice needs cannot be interpreted (closed ``code``, no PII).
+
+    Raised instead of a Booking-internal error so a notice side effect can fail closed
+    for itself without failing the Outbox fact that triggered it. Codes:
+    ``booking_policy_invalid`` (the effective or frozen booking policy is malformed).
+    """
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 @dataclass(frozen=True, slots=True)
 class ReservationNoticeContext:
     """What a notice text needs besides the Reservation snapshot itself."""
@@ -46,7 +59,8 @@ class FollowUpSource:
     # None means follow-up recall is off for the service.
     follow_up_after_days: int | None
     # The subject already holds another confirmed Reservation of the same Offering
-    # starting after this one (a return visit is already booked).
+    # starting after this one that was not recorded as a no-show (a return visit is
+    # already booked, or already happened).
     has_later_reservation: bool
 
 
@@ -69,7 +83,20 @@ class ReservationNoticeReader(Protocol):
 
     async def get_follow_up_source(
         self, organization_id: UUID, reservation_id: UUID
-    ) -> FollowUpSource | None: ...
+    ) -> FollowUpSource | None:
+        """Raises ``NoticeFactsInvalid`` when the booking policy is malformed."""
+        ...
+
+    async def get_follow_up_restore_source(
+        self, organization_id: UUID, released_reservation_id: UUID
+    ) -> FollowUpSource | None:
+        """The visit whose recall a cancelled / no-show Reservation had superseded.
+
+        The latest attended Reservation of the same subject and Offering that starts
+        before the released one, with its current follow-up rule; None when there is
+        none. Raises ``NoticeFactsInvalid`` when the booking policy is malformed.
+        """
+        ...
 
     async def reservation_for_queue_entry(
         self, organization_id: UUID, queue_entry_id: UUID
