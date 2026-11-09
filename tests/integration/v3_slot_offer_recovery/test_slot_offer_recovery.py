@@ -158,12 +158,12 @@ def _fixture(conn: PgConnection) -> SlotRecoveryFixture:
         conn,
         """
         INSERT INTO request_engine.resources (
-            organization_id, location_id, resource_key, display_name,
+            organization_id, resource_key, display_name,
             capacity_model, capacity_units
-        ) VALUES (%s, %s, %s, 'Doctor', 'exclusive', 1)
+        ) VALUES (%s, %s, 'Doctor', 'exclusive', 1)
         RETURNING id
         """,
-        (organization_id, location_id, f"doctor-{suffix}"),
+        (organization_id, f"doctor-{suffix}"),
     )
     conn.execute(
         """
@@ -173,13 +173,31 @@ def _fixture(conn: PgConnection) -> SlotRecoveryFixture:
         """,
         (organization_id, resource_id, capability_id),
     )
+    # Current supply model (695c3767 removed resources.location_id and
+    # availability_schedules): the Resource serves the Location through a dated
+    # assignment and the Monday 09:00-12:00 window hangs off that assignment,
+    # interpreted in the Location timezone (America/Santo_Domingo).
+    assignment_id = _uuid_row(
+        conn,
+        """
+        INSERT INTO request_engine.resource_location_assignments (
+            organization_id, resource_id, location_id, effective_during
+        ) VALUES (
+            %s, %s, %s,
+            tstzrange('2026-01-01T00:00:00+00'::timestamptz, NULL, '[)')
+        )
+        RETURNING id
+        """,
+        (organization_id, resource_id, location_id),
+    )
     conn.execute(
         """
-        INSERT INTO request_engine.availability_schedules (
-            organization_id, resource_id, weekday, local_start, local_end, timezone
-        ) VALUES (%s, %s, 0, '09:00', '12:00', 'America/Santo_Domingo')
+        INSERT INTO request_engine.resource_location_availability (
+            organization_id, resource_location_assignment_id,
+            weekday, local_start, local_end
+        ) VALUES (%s, %s, 0, '09:00', '12:00')
         """,
-        (organization_id, resource_id),
+        (organization_id, assignment_id),
     )
     start_at = datetime(2099, 8, 17, 13, 0, tzinfo=UTC)
     return SlotRecoveryFixture(
@@ -558,8 +576,17 @@ def test_database_rejects_offer_hold_graph_mismatch(admin_conn: PgConnection) ->
             ),
         )
 
+    # Since a5d6221e (migration 030, cross-tenant SlotOffer integrity hardening)
+    # the BEFORE INSERT guard_slot_offer_live_hold() rejects the graph before the
+    # deferred assert_slot_offer_consistency() runs, with one combined message.
+    # Only the Hold subject differs from the WaitlistEntry here (offering
+    # version, location and interval all match), so this message still pins
+    # the subject mismatch as the rejection cause.
     with (
-        pytest.raises(CheckViolation, match="Hold subject does not match"),
+        pytest.raises(
+            CheckViolation,
+            match="SlotOffer Hold, WaitlistEntry and SlotOpportunity provenance mismatch",
+        ),
         admin_conn.transaction(),
     ):
         admin_conn.execute(

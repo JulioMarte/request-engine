@@ -1,6 +1,7 @@
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
@@ -147,12 +148,12 @@ def _fixture(conn: PgConnection) -> AuthorityFixture:
         conn,
         """
         INSERT INTO request_engine.resources (
-            organization_id, location_id, resource_key, display_name,
+            organization_id, resource_key, display_name,
             capacity_model, capacity_units
-        ) VALUES (%s, %s, %s, 'Dr. Authority', 'exclusive', 1)
+        ) VALUES (%s, %s, 'Dr. Authority', 'exclusive', 1)
         RETURNING id
         """,
-        (organization_id, location_id, f"doctor-{suffix}"),
+        (organization_id, f"doctor-{suffix}"),
     )
     conn.execute(
         """
@@ -162,13 +163,51 @@ def _fixture(conn: PgConnection) -> AuthorityFixture:
         """,
         (organization_id, resource_id, capability_id),
     )
+    # Current supply model (695c3767 removed resources.location_id and
+    # availability_schedules): the Resource serves the Location through a dated
+    # assignment and the Monday 09:00-12:00 window hangs off that assignment,
+    # interpreted in the Location timezone (America/Santo_Domingo).
+    assignment_id = _uuid_row(
+        conn,
+        """
+        INSERT INTO request_engine.resource_location_assignments (
+            organization_id, resource_id, location_id, effective_during
+        ) VALUES (
+            %s, %s, %s,
+            tstzrange('2026-01-01T00:00:00+00'::timestamptz, NULL, '[)')
+        )
+        RETURNING id
+        """,
+        (organization_id, resource_id, location_id),
+    )
     conn.execute(
         """
-        INSERT INTO request_engine.availability_schedules (
-            organization_id, resource_id, weekday, local_start, local_end, timezone
-        ) VALUES (%s, %s, 0, '09:00', '12:00', 'America/Santo_Domingo')
+        INSERT INTO request_engine.resource_location_availability (
+            organization_id, resource_location_assignment_id,
+            weekday, local_start, local_end
+        ) VALUES (%s, %s, 0, '09:00', '12:00')
         """,
-        (organization_id, resource_id),
+        (organization_id, assignment_id),
+    )
+    # The Location must also be open: contextual slot planning intersects the
+    # assignment window with the Location's operational hours.
+    conn.execute(
+        """
+        INSERT INTO request_engine.location_operational_hours (
+            organization_id, location_id, weekday, local_start, local_end
+        ) VALUES (%s, %s, 0, '08:00', '17:00')
+        """,
+        (organization_id, location_id),
+    )
+    # Contextual supply only offers a slot with commercial terms (amount,
+    # currency); a bookable OfferingVersion carries its base terms.
+    conn.execute(
+        """
+        INSERT INTO request_engine.offering_version_booking_terms (
+            organization_id, offering_version_id, amount, currency
+        ) VALUES (%s, %s, 3500, 'DOP')
+        """,
+        (organization_id, offering_version_id),
     )
     return AuthorityFixture(
         organization_id=organization_id,
@@ -254,7 +293,21 @@ async def test_booking_requires_current_subject_authority_and_records_provenance
         )
         assert slots_response.status_code == 200
         slot = slots_response.json()[0]
-        assert set(slot) == {"option_id", "start_at", "end_at", "location_id"}
+        # cc2839bc added the contextual planned duration and fixed price to the
+        # public slot view; Resource identities and revisions stay sealed inside
+        # the signed option.
+        assert set(slot) == {
+            "option_id",
+            "start_at",
+            "end_at",
+            "location_id",
+            "planned_duration_minutes",
+            "amount",
+            "currency",
+        }
+        assert slot["planned_duration_minutes"] == 30
+        assert Decimal(slot["amount"]) == Decimal("3500")
+        assert slot["currency"] == "DOP"
         booking_body = {
             "option_id": slot["option_id"],
             "subject_party_id": str(fixture.subject_party_id),

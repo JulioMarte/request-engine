@@ -91,14 +91,21 @@ async def test_release_returns_entry_to_original_fifo_position_without_calling_i
     ).fetchone()
     assert audit == (1,)
 
+    # Since 3bcbab6f triage hold/release are signalled on the change feed, so
+    # the entry carries exactly those two signals; it was never called
+    # (no queue.entry_called or any other customer-facing event).
     outbox = admin_conn.execute(
         """
-        SELECT count(*) FROM request_engine.outbox_messages
+        SELECT event_type FROM request_engine.outbox_messages
          WHERE organization_id = %s AND aggregate_id = %s
+         ORDER BY created_at, id
         """,
         (organization_id, entries[0]),
-    ).fetchone()
-    assert outbox == (0,)
+    ).fetchall()
+    assert outbox == [
+        ("queue.entry_recall_held.v1",),
+        ("queue.entry_recall_released.v1",),
+    ]
 
     admitted = admin_conn.execute(
         """

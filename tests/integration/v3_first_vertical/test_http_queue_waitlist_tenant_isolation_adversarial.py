@@ -114,22 +114,24 @@ def _fixture(conn: PgConnection, label: str) -> QueueWaitlistFixture:
         """,
         (organization_id, f"walkin-{label}-{suffix}", f"Walk-in {label}"),
     )
+    # 695c3767 removed resources.location_id; a Resource is no longer bound to
+    # a Location by a column. This proof only uses the Resource as a foreign
+    # preferred_resource_id, so no Location assignment/availability is needed
+    # (the resource-creation command creates none without windows, 333cb131).
     resource_id = _uuid_row(
         conn,
         """
         INSERT INTO request_engine.resources (
             organization_id,
-            location_id,
             resource_key,
             display_name,
             capacity_model,
             capacity_units
-        ) VALUES (%s, %s, %s, %s, 'exclusive', 1)
+        ) VALUES (%s, %s, %s, 'exclusive', 1)
         RETURNING id
         """,
         (
             organization_id,
-            location_id,
             f"resource-{label}-{suffix}",
             f"Resource {label}",
         ),

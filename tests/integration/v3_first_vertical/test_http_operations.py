@@ -1,6 +1,7 @@
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
@@ -299,8 +300,12 @@ async def test_http_catalog_discovery_and_tenant_capabilities(
     assert business.json()["display_name"] == "Doctor Example"
     assert business.json()["locations"][0]["public_data"] == {"address": "Puerto Plata"}
     assert offerings.status_code == 200
-    assert len(offerings.json()) == 1
-    assert offerings.json()[0]["latest_version"]["id"] == str(fixture.offering_version_id)
+    # 60513b61 made catalog search a cursor page (OfferingPageView: items +
+    # next_cursor) instead of a bare list.
+    offering_page = offerings.json()
+    assert len(offering_page["items"]) == 1
+    assert offering_page["next_cursor"] is None
+    assert offering_page["items"][0]["latest_version"]["id"] == str(fixture.offering_version_id)
     assert details.status_code == 200
     assert details.json()["offering_key"] == fixture.offering_key
 
@@ -336,7 +341,21 @@ async def test_http_discover_slot_book_read_and_cancel_idempotently(
         slots = slots_response.json()
         assert len(slots) == 6
         first = slots[0]
-        assert set(first) == {"option_id", "start_at", "end_at", "location_id"}
+        # cc2839bc added the contextual planned duration and fixed price to the
+        # public slot view; Resource identities and revisions stay sealed inside
+        # the signed option.
+        assert set(first) == {
+            "option_id",
+            "start_at",
+            "end_at",
+            "location_id",
+            "planned_duration_minutes",
+            "amount",
+            "currency",
+        }
+        assert first["planned_duration_minutes"] == 30
+        assert Decimal(first["amount"]) == Decimal("3500")
+        assert first["currency"] == "DOP"
         booking_key = f"http-book-{uuid4().hex}"
         booking_body = {
             "option_id": first["option_id"],
