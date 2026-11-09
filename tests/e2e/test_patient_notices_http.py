@@ -54,6 +54,7 @@ from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     PostgresReservationLifecycleScheduling,
 )
 from request_engine.modules.booking.adapters.db.notice_reader import (
+    PostgresFollowUpRecallGuard,
     PostgresReservationNoticeReader,
 )
 from request_engine.modules.booking.adapters.db.resource_schedule_exception_commands import (
@@ -229,7 +230,9 @@ class World:
         """Run every new Outbox fact of the tenant through the real worker handlers."""
         composition = PatientNoticeComposition(
             reader=PostgresReservationNoticeReader(sessions),
-            notices=PostgresPatientNoticeIntent(sessions),
+            notices=PostgresPatientNoticeIntent(
+                sessions, follow_up_guard=PostgresFollowUpRecallGuard()
+            ),
         )
         lifecycle = ReservationLifecycleOutboxHandler(
             worker_principal_id=self.agent_id,

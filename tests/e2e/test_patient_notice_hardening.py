@@ -14,7 +14,10 @@ Plausible defects that must turn this red:
   replay, or a stale recall being sent although a return visit was booked after the
   recall was planned;
 * a patient with several appointments covered by one closed day receiving one notice
-  per appointment.
+  per appointment;
+* a retried/replayed older reservation.created.v1 or reservation.rescheduled.v1 fact
+  cancelling a pending day_closed or rescheduled notice that is still the latest truth,
+  or withdrawing the recall of a later visit (only a real return visit may).
 
 Execution boundary: business commands through the real ASGI app and owner command
 adapters on the least-privilege application login; every Outbox fact goes through the
@@ -180,7 +183,9 @@ class PipelineWorld(World):
     async def drain(self, sessions: SessionFactory) -> int:
         composition = PatientNoticeComposition(
             reader=PostgresReservationNoticeReader(sessions),
-            notices=PostgresPatientNoticeIntent(sessions),
+            notices=PostgresPatientNoticeIntent(
+                sessions, follow_up_guard=PostgresFollowUpRecallGuard()
+            ),
         )
         processor = OutboxPipelineProcessor(
             publisher=self.publisher,
@@ -229,6 +234,12 @@ class PipelineWorld(World):
 
     def recalls(self, visit: UUID) -> list[dict[str, Any]]:
         return self.tasks(visit, "follow_up_due")
+
+    async def redeliver(self, sessions: SessionFactory, event_ids: list[UUID]) -> None:
+        """Hand already-processed Outbox facts to the worker again (retry/replay)."""
+        assert event_ids and set(event_ids) <= self.processed
+        self.processed.difference_update(event_ids)
+        assert await self.drain(sessions) == len(event_ids)
 
     def outbox_ids(self, event_type: str) -> list[UUID]:
         return [
@@ -603,3 +614,173 @@ async def test_closed_day_sends_one_notice_per_patient_with_affected_count(
         (sandbox.organization_id,),
     ).fetchone()
     assert total == (2,)
+
+
+async def close_location_day(world: PipelineWorld, sessions: SessionFactory) -> None:
+    sandbox = world.sandbox
+    revision = world.conn.execute(
+        "SELECT operational_revision FROM request_engine.locations WHERE id = %s",
+        (sandbox.location_id,),
+    ).fetchone()
+    assert revision is not None
+    await PostgresOperationalProfileCommands(sessions).set_location_hours_exception(
+        SetLocationHoursExceptionCommand(
+            organization_id=sandbox.organization_id,
+            principal_id=world.agent_id,
+            authority_party_id=sandbox.party_id,
+            location_id=sandbox.location_id,
+            start_at=DAY - timedelta(hours=13),
+            end_at=DAY + timedelta(hours=11),
+            exception_kind="unavailable",
+            expected_operational_revision=cast(int, revision[0]),
+            idempotency_key=f"closed-{uuid4().hex}",
+            reason="Feriado",
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_replayed_booking_fact_never_withdraws_a_pending_day_closed_notice(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """A retry/replay of the older reservation.created.v1 fact re-runs the lifecycle
+    reconcile; the closed-day notice is still the latest truth and must stay pending."""
+
+    world = PipelineWorld(e2e_admin_conn, "dayreplay")
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, world.sandbox)
+        juan = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+    await world.drain(e2e_session_factory)
+    created_ids = world.outbox_ids("reservation.created.v1")
+    assert len(created_ids) == 1
+
+    await close_location_day(world, e2e_session_factory)
+    await world.drain(e2e_session_factory)
+    notices = world.tasks(juan["id"], "reservation_changed")
+    assert [(t["status"], t["template_key"]) for t in notices] == [
+        ("pending", "reservation_changed.day_closed")
+    ]
+
+    # The older booking fact is delivered to the worker again.
+    await world.redeliver(e2e_session_factory, created_ids)
+    notices = world.tasks(juan["id"], "reservation_changed")
+    assert [(t["status"], t["template_key"]) for t in notices] == [
+        ("pending", "reservation_changed.day_closed")
+    ]
+    pending_dispatch = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.scheduled_actions sa "
+        "JOIN request_engine.communication_tasks t ON t.id = sa.subject_id "
+        "WHERE t.organization_id = %s AND t.source_id = %s "
+        "AND t.purpose = 'reservation_changed' AND sa.action_type = 'dispatch_task' "
+        "AND sa.status = 'pending'",
+        (world.sandbox.organization_id, UUID(juan["id"])),
+    ).fetchone()
+    assert pending_dispatch == (1,)
+
+    # Replaying every fact (booking and closure) still keeps exactly that one notice live.
+    await world.replay_all(e2e_session_factory)
+    assert [t["status"] for t in world.tasks(juan["id"], "reservation_changed")] == ["pending"]
+
+
+@pytest.mark.asyncio
+async def test_replayed_lifecycle_facts_keep_the_latest_business_reschedule_notice(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Replaying the booking or the reschedule fact keeps the pending rescheduled notice;
+    only a genuinely later move of the appointment supersedes it."""
+
+    world = PipelineWorld(e2e_admin_conn, "movereplay")
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, world.sandbox)
+        juan = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+        await world.drain(e2e_session_factory)
+        juan = await reschedule_appointment(client, juan, slots[2], "staff", None)
+        await world.drain(e2e_session_factory)
+        first_notice = [
+            (t["status"], t["template_key"]) for t in world.tasks(juan["id"], "reservation_changed")
+        ]
+        assert first_notice == [("pending", "reservation_changed.rescheduled")]
+
+        await world.redeliver(e2e_session_factory, world.outbox_ids("reservation.created.v1"))
+        assert [t["status"] for t in world.tasks(juan["id"], "reservation_changed")] == ["pending"]
+        await world.redeliver(e2e_session_factory, world.outbox_ids("reservation.rescheduled.v1"))
+        assert [t["status"] for t in world.tasks(juan["id"], "reservation_changed")] == ["pending"]
+
+        # A later business move supersedes the first notice and issues a new one.
+        juan = await reschedule_appointment(client, juan, slots[1], "staff", None)
+        await world.drain(e2e_session_factory)
+        changed = world.tasks(juan["id"], "reservation_changed")
+        assert [t["status"] for t in changed] == ["cancelled", "pending"]
+        assert datetime.fromisoformat(changed[1]["render_context"]["start_at"]) == (
+            datetime.fromisoformat(juan["start_at"])
+        )
+
+        # Replaying every fact afterwards keeps that latest notice and nothing else.
+        await world.replay_all(e2e_session_factory)
+        assert [t["status"] for t in world.tasks(juan["id"], "reservation_changed")] == [
+            "cancelled",
+            "pending",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_replayed_booking_fact_of_an_earlier_visit_keeps_the_later_visit_recall(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Redelivering the booking fact of an EARLIER appointment of the same service must
+    not withdraw the recall of a later attended visit: the earlier appointment is not a
+    return visit (Booking's shared definition: later, confirmed, not a no-show)."""
+
+    world = PipelineWorld(e2e_admin_conn, "recallreplay")
+    world.set_policy(FOLLOW_UP_POLICY, revision=1)
+    earlier = world.seeded_visit(world.juan, 3, {"slot_step_minutes": 30})
+    visit = world.seeded_visit(world.juan, 1, {"slot_step_minutes": 30})
+    # The booking fact of the earlier appointment, with the payload Booking appends
+    # (contextual_reservation_commands); seeded because a past slot cannot be booked.
+    earlier_row = e2e_admin_conn.execute(
+        "SELECT lower(during), upper(during) FROM request_engine.reservations WHERE id = %s",
+        (earlier,),
+    ).fetchone()
+    assert earlier_row is not None
+    created_fact = {
+        "reservation_id": str(earlier),
+        "offering_version_id": str(world.sandbox.offering_version_id),
+        "subject_party_id": str(world.juan),
+        "location_id": str(world.sandbox.location_id),
+        "start_at": earlier_row[0].isoformat(),
+        "end_at": earlier_row[1].isoformat(),
+    }
+    e2e_admin_conn.execute(
+        "INSERT INTO request_engine.outbox_messages (organization_id, event_type, "
+        "aggregate_kind, aggregate_id, payload) VALUES (%s, 'reservation.created.v1', "
+        "'Reservation', %s, %s::jsonb)",
+        (world.sandbox.organization_id, earlier, json.dumps(created_fact)),
+    )
+    await world.drain(e2e_session_factory)
+    created_ids = world.outbox_ids("reservation.created.v1")
+    assert created_ids and set(created_ids) <= set(world.publisher.published)
+
+    await world.check_in(e2e_session_factory, visit)
+    await world.drain(e2e_session_factory)
+    assert [t["status"] for t in world.recalls(visit)] == ["pending"]
+
+    # The earlier appointment's booking fact is delivered to the worker again.
+    await world.redeliver(e2e_session_factory, created_ids)
+    assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == [
+        ("pending", f"reservation:{visit}:follow-up:v1")
+    ]
+    pending_dispatch = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.scheduled_actions sa "
+        "JOIN request_engine.communication_tasks t ON t.id = sa.subject_id "
+        "WHERE t.organization_id = %s AND t.source_id = %s AND t.purpose = 'follow_up_due' "
+        "AND sa.action_type = 'dispatch_task' AND sa.status = 'pending'",
+        (world.sandbox.organization_id, visit),
+    ).fetchone()
+    assert pending_dispatch == (1,)
+
+    # A genuinely later appointment of the same service still withdraws it.
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, world.sandbox)
+        await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+    await world.drain(e2e_session_factory)
+    assert [t["status"] for t in world.recalls(visit)] == ["cancelled"]

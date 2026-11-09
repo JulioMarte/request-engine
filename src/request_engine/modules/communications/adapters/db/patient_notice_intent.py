@@ -44,6 +44,7 @@ from request_engine.modules.communications.application.errors import (
 )
 from request_engine.modules.communications.contracts.patient_notices import (
     ClosureNotice,
+    FollowUpRecallGuard,
     PreviousSlot,
 )
 from request_engine.modules.communications.domain.delivery_policy import (
@@ -80,8 +81,13 @@ def notice_render_context(notice: ReservationNotice) -> dict[str, object]:
 
 
 class PostgresPatientNoticeIntent:
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self, session_factory: SessionFactory, *, follow_up_guard: FollowUpRecallGuard
+    ) -> None:
         self._session_factory = session_factory
+        # Booking's single "return visit pending" definition (later, confirmed, not a
+        # no-show), shared with the dispatch-time re-check.
+        self._follow_up_guard = follow_up_guard
 
     async def notify_business_reschedule(
         self,
@@ -246,6 +252,15 @@ class PostgresPatientNoticeIntent:
         )
 
     async def withdraw_superseded_follow_ups(self, notice: ReservationNotice) -> None:
+        """Cancel the subject's pending recalls of this Offering that now have a pending
+        return visit.
+
+        The candidate recalls are locked, then each is withdrawn only when Booking's
+        shared definition says its visit has a later confirmed non-no-show Reservation.
+        A retried or replayed lifecycle fact of an earlier, no-show or otherwise
+        non-returning Reservation therefore never withdraws a recall that is still due.
+        """
+
         snapshot = notice.snapshot
         if snapshot.status != "confirmed":
             return
@@ -254,7 +269,7 @@ class PostgresPatientNoticeIntent:
                 await session.execute(
                     text(
                         """
-                        SELECT id
+                        SELECT id, source_id
                         FROM request_engine.communication_tasks
                         WHERE organization_id = :organization_id
                           AND purpose = 'follow_up_due'
@@ -274,9 +289,18 @@ class PostgresPatientNoticeIntent:
                     },
                 )
             ).all()
-            await cancel_pending_tasks(
-                session, snapshot.organization_id, tuple(cast(UUID, row[0]) for row in rows)
-            )
+            stale: list[UUID] = []
+            for task_id, visit_reservation_id in rows:
+                if (
+                    visit_reservation_id is not None
+                    and await self._follow_up_guard.return_visit_pending(
+                        session,
+                        organization_id=snapshot.organization_id,
+                        visit_reservation_id=cast(UUID, visit_reservation_id),
+                    )
+                ):
+                    stale.append(cast(UUID, task_id))
+            await cancel_pending_tasks(session, snapshot.organization_id, tuple(stale))
 
     async def _create(
         self,

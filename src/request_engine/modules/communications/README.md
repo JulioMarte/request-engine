@@ -297,7 +297,10 @@ the visit is attended (not the Reservation's frozen snapshot), so an owner's new
 applies to the next attended visit. Dispatch at `attended_at + N days`
 (`attended_at` = check-in, else served completion). Skipped when the subject already
 holds a later confirmed Reservation of the same Offering; a newly confirmed
-Reservation of that Offering (any initiator) cancels a pending recall. "Later
+Reservation of that Offering (any initiator) cancels a pending recall, but only after
+the same Booking guard used at dispatch (`FollowUpRecallGuard`) confirms that the
+recall's visit now has a later Reservation, so a retried/replayed lifecycle fact of an
+earlier or no-show Reservation never withdraws a recall that is still due. "Later
 Reservation" always means confirmed, of the same subject and Offering, starting after
 the visit and NOT recorded as a no-show (one SQL definition shared by the read and the
 dispatch guard).
@@ -340,7 +343,14 @@ ladder apply unchanged (the guard counts these tasks; it does not block creation
 
 **Supersession.** A later reschedule or cancellation cancels a still-pending
 `reservation_changed`; `reservation_cancelled` and `follow_up_due` are not cancelled by
-the same Reservation's lifecycle. Dedupe keys:
+the same Reservation's lifecycle. The lifecycle reconcile runs against the CURRENT
+Reservation, whatever fact triggered it, so the rule is state-based: a pending
+`reservation_changed` (rescheduled or day_closed) is cancelled only when the
+Reservation is no longer confirmed or no longer at the slot the notice describes
+(render_context `start_at`, `end_at`, `location_id`). A retry or replay of an older
+`reservation.created.v1` / `reservation.rescheduled.v1` therefore keeps a closed-day or
+reschedule notice that is still the latest truth; it only replaces what a real change
+replaced (reminders and confirmations for an old start time, a notice for an old slot). Dedupe keys:
 `reservation:{id}:changed:rescheduled:{revision}:v1`,
 `party:{subject_party_id}:changed:day-closed:{closure_id}:v1` (per subject and closure),
 `reservation:{id}:cancelled:v1`, `reservation:{id}:follow-up:v1`,

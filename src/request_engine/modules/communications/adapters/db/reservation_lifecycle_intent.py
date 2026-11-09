@@ -22,9 +22,15 @@ from request_engine.modules.communications.domain.send_spreading import (
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
-# Pending intents a later lifecycle fact makes stale. A pending business-change notice
-# is superseded by the next reschedule or cancellation; a cancellation notice and a
-# follow-up recall are never cancelled by the same Reservation's lifecycle.
+# Pending intents a later lifecycle fact can make stale. Appointment intents
+# (confirmation, reminder, attendance request) are keyed by start time and kept only when
+# the current snapshot still desires their exact dedupe key. A pending business-change
+# notice (``reservation_changed``: rescheduled or day_closed) is superseded only when the
+# Reservation was really changed after it was written: cancelled, or moved off the slot
+# the notice describes (render_context start_at / end_at / location_id). A retried or
+# replayed older lifecycle fact re-runs this reconcile against the CURRENT snapshot and
+# therefore never withdraws a notice that is still the latest truth. A cancellation notice
+# and a follow-up recall are never cancelled by the same Reservation's lifecycle.
 SUPERSEDABLE_RESERVATION_PURPOSES = (
     "appointment_confirmation",
     "appointment_reminder",
@@ -36,6 +42,15 @@ SUPERSEDABLE_RESERVATION_PURPOSES = (
 # Slot-boundary sends spread EARLIER (anti-ban, ``domain/send_spreading``): a reminder
 # may arrive a few minutes early, never late.
 EARLY_SPREAD_PURPOSES = frozenset({"appointment_reminder", "attendance_confirmation_request"})
+
+
+@dataclass(frozen=True, slots=True)
+class _CurrentSlot:
+    """The confirmed Reservation's slot now; a change notice describing it is current."""
+
+    start_at: datetime
+    end_at: datetime
+    location_id: UUID | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +88,15 @@ class PostgresReservationLifecycleNotificationIntent:
                 snapshot.organization_id,
                 snapshot.reservation_id,
                 keep_dedupe_keys=tuple(item.dedupe_key for item in desired),
+                current_slot=(
+                    _CurrentSlot(
+                        start_at=snapshot.start_at,
+                        end_at=snapshot.end_at,
+                        location_id=snapshot.location_id,
+                    )
+                    if snapshot.status == "confirmed"
+                    else None
+                ),
             )
             if snapshot.status != "confirmed" or not desired:
                 return
@@ -105,6 +129,7 @@ class PostgresReservationLifecycleNotificationIntent:
                 organization_id,
                 reservation_id,
                 keep_dedupe_keys=(),
+                current_slot=None,
             )
 
 
@@ -260,7 +285,15 @@ async def _cancel_stale_pending_for_reservation(
     reservation_id: UUID,
     *,
     keep_dedupe_keys: tuple[str, ...],
+    current_slot: _CurrentSlot | None,
 ) -> None:
+    """Cancel pending Reservation intents the current state makes stale.
+
+    ``current_slot`` is None when the Reservation is no longer confirmed: every pending
+    supersedable intent goes. Otherwise a ``reservation_changed`` notice whose slot is
+    still the Reservation's slot is kept whatever fact triggered this reconcile.
+    """
+
     task_rows = (
         await session.execute(
             text(
@@ -276,6 +309,16 @@ async def _cancel_stale_pending_for_reservation(
                       cardinality(CAST(:keep_dedupe_keys AS text[])) = 0
                       OR dedupe_key <> ALL(CAST(:keep_dedupe_keys AS text[]))
                   )
+                  AND (
+                      purpose <> 'reservation_changed'
+                      OR CAST(:current_start_at AS timestamptz) IS NULL
+                      OR CAST(render_context->>'start_at' AS timestamptz)
+                         IS DISTINCT FROM CAST(:current_start_at AS timestamptz)
+                      OR CAST(render_context->>'end_at' AS timestamptz)
+                         IS DISTINCT FROM CAST(:current_end_at AS timestamptz)
+                      OR render_context->>'location_id'
+                         IS DISTINCT FROM CAST(:current_location_id AS text)
+                  )
                 ORDER BY id
                 FOR UPDATE
                 """
@@ -285,6 +328,13 @@ async def _cancel_stale_pending_for_reservation(
                 "reservation_id": reservation_id,
                 "keep_dedupe_keys": list(keep_dedupe_keys),
                 "purposes": list(SUPERSEDABLE_RESERVATION_PURPOSES),
+                "current_start_at": current_slot.start_at if current_slot else None,
+                "current_end_at": current_slot.end_at if current_slot else None,
+                "current_location_id": (
+                    str(current_slot.location_id)
+                    if current_slot is not None and current_slot.location_id is not None
+                    else None
+                ),
             },
         )
     ).all()

@@ -75,7 +75,8 @@ class PatientNoticePort(Protocol):
         ...
 
     async def withdraw_superseded_follow_ups(self, notice: ReservationNotice) -> None:
-        """A newly confirmed Reservation of the same service cancels pending recalls."""
+        """A confirmed Reservation of the same service cancels the pending recalls whose
+        visit now has a later Reservation (``FollowUpRecallGuard`` definition)."""
         ...
 
 

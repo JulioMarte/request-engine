@@ -42,6 +42,7 @@ from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     PostgresReservationLifecycleScheduling,
 )
 from request_engine.modules.booking.adapters.db.notice_reader import (
+    PostgresFollowUpRecallGuard,
     PostgresReservationNoticeReader,
 )
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
@@ -136,7 +137,9 @@ def _outbox_publisher() -> OutboxPublisher:
 def _patient_notices(session_factory: SessionFactory) -> PatientNoticeComposition:
     return PatientNoticeComposition(
         reader=PostgresReservationNoticeReader(session_factory),
-        notices=PostgresPatientNoticeIntent(session_factory),
+        notices=PostgresPatientNoticeIntent(
+            session_factory, follow_up_guard=PostgresFollowUpRecallGuard()
+        ),
     )
 
 
