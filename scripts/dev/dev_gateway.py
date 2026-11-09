@@ -8,7 +8,13 @@ It accepts what a deployment normally points at real infrastructure:
 
 Everything is kept in memory and can be inspected on the HTTP port through
 ``GET /status``, ``/events`` and ``/deliveries``. Nothing is ever delivered to a
-person. It refuses to start unless explicitly acknowledged as development-only,
+person, unless ``RE_DEV_GATEWAY_WEBHOOK_FORWARD_URL`` is set: then each webhook
+handoff (and its status lookup) is also forwarded, unchanged, to that local
+receiver with ``Authorization: Bearer $RE_DEV_GATEWAY_WEBHOOK_FORWARD_TOKEN``,
+and its answer is returned to the worker. That is how a developer lets the local
+engine reach request-engine-app's channels service (``/engine/v1/deliveries``)
+to test patient notices on a real phone. It refuses to start unless explicitly
+acknowledged as development-only,
 and it is only referenced by ``compose.dev.yaml``; production keeps failing
 closed without a configured publisher and an operator-supplied webhook.
 """
@@ -19,12 +25,16 @@ import json
 import os
 import ssl
 import threading
+import urllib.error
+import urllib.request
 import uuid
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 
 _ACK_ENV = "RE_DEV_GATEWAY_DEVELOPMENT_ONLY"
+_FORWARD_URL = os.environ.get("RE_DEV_GATEWAY_WEBHOOK_FORWARD_URL", "").rstrip("/")
+_FORWARD_TOKEN = os.environ.get("RE_DEV_GATEWAY_WEBHOOK_FORWARD_TOKEN", "")
 _LIMIT = 500
 _lock = threading.Lock()
 _events: deque[dict[str, object]] = deque(maxlen=_LIMIT)
@@ -42,6 +52,31 @@ def _record_delivery(handoff: dict[str, object]) -> str:
             _deliveries.pop(next(iter(_deliveries)))
         _deliveries[key] = {"provider_message_id": message_id, "handoff": handoff}
         return message_id
+
+
+def _forward(method: str, path: str, payload: dict[str, object] | None) -> tuple[int, object]:
+    """Relay one webhook call to the configured local receiver (status and body unchanged)."""
+    request = urllib.request.Request(
+        f"{_FORWARD_URL}{path}",
+        method=method,
+        data=None if payload is None else json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {_FORWARD_TOKEN}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request) as response:
+            return response.status, json.loads(response.read() or b"null")
+    except urllib.error.HTTPError as error:
+        try:
+            return error.code, json.loads(error.read() or b"null")
+        except ValueError:
+            return error.code, {"error": "forward_target_error"}
+    except (urllib.error.URLError, OSError):
+        # The worker treats a 5xx as retryable, never as delivered.
+        return 503, {"error": "forward_target_unreachable"}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -70,6 +105,9 @@ class _Handler(BaseHTTPRequestHandler):
             with _lock:
                 _events.append(payload)
             self._json(202, {"accepted": True})
+        elif self.secure and self.path == "/webhook" and _FORWARD_URL:
+            _record_delivery(payload)
+            self._json(*_forward("POST", "", payload))
         elif self.secure and self.path == "/webhook":
             self._json(202, {"provider_message_id": _record_delivery(payload)})
         else:
@@ -77,6 +115,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         prefix = "/webhook/status/"
+        if self.secure and self.path.startswith(prefix) and _FORWARD_URL:
+            self._json(*_forward("GET", f"/status/{self.path[len(prefix) :]}", None))
+            return
         if self.secure and self.path.startswith(prefix):
             with _lock:
                 known = _deliveries.get(self.path[len(prefix) :])
@@ -117,6 +158,8 @@ def main() -> None:
     secure.socket = context.wrap_socket(secure.socket, server_side=True)
     threading.Thread(target=secure.serve_forever, daemon=True).start()
     print("dev-gateway: DEVELOPMENT ONLY; outbox http :8090, webhook https :8443", flush=True)
+    if _FORWARD_URL:
+        print(f"dev-gateway: webhook handoffs forwarded to {_FORWARD_URL}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 8090), _Handler).serve_forever()
 
 
