@@ -1018,6 +1018,16 @@ path = "tests/e2e/test_patient_notice_hardening.py"
 evidence = ["invariant", "contract"]
 
 [[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/e2e/test_patient_reason_notices.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/modules/catalog/test_patient_reason_input.py"
+evidence = ["contract"]
+
+[[proofs]]
 guarantee = "INV-CHANNEL-PURPOSE-DISABLED-001"
 path = "tests/e2e/test_patient_notice_hardening.py"
 evidence = ["invariant", "contract"]

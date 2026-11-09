@@ -110,6 +110,7 @@ class PostgresResourceScheduleExceptionCommands:
                     authority=authority,
                     previous_revision=current_revision,
                     new_revision=final_revision,
+                    patient_reason=command.patient_reason,
                 )
                 if command.active and command.exception_kind == "unavailable":
                     # A provider block may cover booked appointments; they are not
@@ -120,12 +121,12 @@ class PostgresResourceScheduleExceptionCommands:
                         event_type="booking.resource_unavailable.v1",
                         aggregate_kind="ResourceScheduleException",
                         aggregate_id=exception_id,
-                        payload={
-                            "resource_id": str(command.resource_id),
-                            "exception_id": str(exception_id),
-                            "start_at": start_at.isoformat(),
-                            "end_at": end_at.isoformat(),
-                        },
+                        payload=codec.closure_payload(
+                            command,
+                            exception_id=exception_id,
+                            start_at=start_at,
+                            end_at=end_at,
+                        ),
                     )
                 await complete_idempotency(
                     session, idempotency_id, {"exception": codec.to_json(state)}

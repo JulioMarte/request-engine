@@ -74,7 +74,11 @@ class PostgresPatientNoticeIntent:
         self._session_factory = session_factory
 
     async def notify_business_reschedule(
-        self, notice: ReservationNotice, *, previous: PreviousSlot
+        self,
+        notice: ReservationNotice,
+        *,
+        previous: PreviousSlot,
+        patient_reason: str | None = None,
     ) -> None:
         snapshot = notice.snapshot
         if snapshot.status != "confirmed":
@@ -89,6 +93,7 @@ class PostgresPatientNoticeIntent:
             render_context={
                 **notice_render_context(notice),
                 "reason": "rescheduled_by_business",
+                "patient_reason": patient_reason,
                 "previous_start_at": previous.start_at.isoformat(),
                 "previous_end_at": previous.end_at.isoformat(),
                 "previous_location_id": (
@@ -99,7 +104,9 @@ class PostgresPatientNoticeIntent:
             expires_at=snapshot.start_at,
         )
 
-    async def notify_business_cancellation(self, notice: ReservationNotice) -> None:
+    async def notify_business_cancellation(
+        self, notice: ReservationNotice, *, patient_reason: str | None = None
+    ) -> None:
         snapshot = notice.snapshot
         if snapshot.status != "cancelled":
             return
@@ -111,6 +118,7 @@ class PostgresPatientNoticeIntent:
             render_context={
                 **notice_render_context(notice),
                 "reason": "cancelled_by_business",
+                "patient_reason": patient_reason,
             },
             not_before=None,
             expires_at=snapshot.start_at,
@@ -146,6 +154,7 @@ class PostgresPatientNoticeIntent:
                 render_context={
                     **notice_render_context(anchor),
                     "reason": "day_closed",
+                    "patient_reason": closure.patient_reason,
                     "closure_kind": closure.kind,
                     "closure_id": str(closure.closure_id),
                     "closure_start_at": closure.start_at.isoformat(),

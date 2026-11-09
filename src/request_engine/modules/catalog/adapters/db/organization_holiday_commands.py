@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.catalog.adapters.db.location_closure_events import (
     append_location_closed,
+    stored_patient_reason,
 )
 from request_engine.modules.catalog.application.commands.declare_organization_holidays import (
     DeclaredOrganizationHolidaysState,
@@ -16,6 +17,7 @@ from request_engine.modules.catalog.application.commands.declare_organization_ho
     OrganizationHolidayInput,
 )
 from request_engine.modules.catalog.application.errors import CatalogConfigurationConflict
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
@@ -45,9 +47,7 @@ class PostgresOrganizationHolidayCommands:
             _CAPABILITY,
             {
                 "authority_party_id": command.authority_party_id,
-                "holidays": [
-                    {"date": item.date.isoformat(), "reason": item.reason} for item in holidays
-                ],
+                "holidays": [_holiday_fingerprint(item) for item in holidays],
             },
         )
         try:
@@ -108,6 +108,7 @@ class PostgresOrganizationHolidayCommands:
                             location_id=location_id,
                             holiday_date=holiday.date,
                             reason=holiday.reason,
+                            patient_reason=holiday.patient_reason,
                             timezone=timezone,
                         )
                         if outcome:
@@ -156,6 +157,7 @@ async def _declare_location_holiday(
     location_id: UUID,
     holiday_date: date,
     reason: str | None,
+    patient_reason: PatientReasonCode | None,
     timezone: ZoneInfo,
 ) -> bool:
     """Materialize one full-day closure; return False when already declared."""
@@ -226,8 +228,17 @@ async def _declare_location_holiday(
         exception_id=cast(UUID, exception_id),
         start_at=day_start,
         end_at=day_end,
+        patient_reason=patient_reason,
     )
     return True
+
+
+def _holiday_fingerprint(item: OrganizationHolidayInput) -> dict[str, object]:
+    fingerprint: dict[str, object] = {"date": item.date.isoformat(), "reason": item.reason}
+    # Only when given, so receipts recorded before the field keep matching.
+    if item.patient_reason is not None:
+        fingerprint["patient_reason"] = item.patient_reason
+    return fingerprint
 
 
 def _is_same_range(during: object, day_start: datetime, day_end: datetime) -> bool:
@@ -239,7 +250,12 @@ def _is_same_range(during: object, day_start: datetime, day_end: datetime) -> bo
 def _state_to_json(state: DeclaredOrganizationHolidaysState) -> dict[str, object]:
     return {
         "holidays": [
-            {"date": item.date.isoformat(), "reason": item.reason} for item in state.holidays
+            {
+                "date": item.date.isoformat(),
+                "reason": item.reason,
+                "patient_reason": item.patient_reason,
+            }
+            for item in state.holidays
         ],
         "locations_covered": state.locations_covered,
         "exceptions_created": state.exceptions_created,
@@ -254,6 +270,7 @@ def _state_from_json(value: dict[str, object]) -> DeclaredOrganizationHolidaysSt
             OrganizationHolidayInput(
                 date=date.fromisoformat(cast(str, item["date"])),
                 reason=cast(str | None, item.get("reason")),
+                patient_reason=stored_patient_reason(item.get("patient_reason")),
             )
             for item in raw_holidays
         ),

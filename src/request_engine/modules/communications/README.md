@@ -279,7 +279,8 @@ Facts without the field (recorded earlier) notify nobody.
 
 **Closed days never cancel.** Catalog (Location hours exception `unavailable`,
 declared holidays) and Booking (Resource schedule exception `unavailable`) append a
-PII-free fact (ids and range, never the free-text reason). The worker asks Booking for
+PII-free fact (ids, range and the optional `patient_reason` code; never the free-text
+reason). The worker asks Booking for
 the confirmed future Reservations the range covers and creates ONE notice per subject
 (a patient with three appointments that day gets one message): the subject's earliest
 covered Reservation is the anchor (`source_id` and the reservation fields of
@@ -356,8 +357,24 @@ render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
 (`rescheduled_by_business` with `previous_start_at`, `previous_end_at`,
 `previous_location_id`; `day_closed` with `closure_kind`, `closure_id`,
 `closure_start_at`, `closure_end_at`, `affected_count`, `affected_reservation_ids`;
-`cancelled_by_business`); and for `follow_up_due` `last_visit_at`,
-`follow_up_after_days`, `due_at`, `restored`.
+`cancelled_by_business`); `patient_reason` on the three reservation notices
+(`reservation_changed.rescheduled`, `reservation_changed.day_closed`,
+`reservation_cancelled`; always present, `null` when the operator gave none); and for
+`follow_up_due` `last_visit_at`, `follow_up_after_days`, `due_at`, `restored`.
+
+**Patient reason (closed code, never text).** A business reschedule / cancellation
+(`appointments_reschedule`, `appointments_cancel` without `X-RE-Inbound-Contact`, i.e.
+`initiated_by = business`) and the closure commands
+(`catalog_location_hours_exception_upsert`, `PUT /v1/operations/organization/holidays`
+per holiday, `booking_resource_exception_set`; active `unavailable` only) accept an
+optional `patient_reason` from the closed vocabulary of
+`catalog/contracts/patient_reasons.py`: `doctor_unavailable`, `emergency`, `illness`,
+`holiday`, `facility_issue`, `schedule_change`. It is persisted in the PII-free Outbox
+fact the notice is built from (and in the command audit row and idempotency receipt);
+the worker validates it again and Communications copies it to `render_context.patient_reason`.
+The free-text `reason` those commands also accept is internal: it stays in audit /
+Booking facts and never enters a render context. A patient-side change carrying a
+`patient_reason` is rejected with 422 `patient_reason_not_applicable` before any write.
 
 ## Quiet hours for patient notices (0016)
 

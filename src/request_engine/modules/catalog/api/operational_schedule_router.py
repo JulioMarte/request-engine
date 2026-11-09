@@ -32,6 +32,7 @@ from request_engine.modules.catalog.application.commands.set_location_operationa
     SetLocationOperationalHoursHandler,
     set_location_operational_hours,
 )
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.http.exact_decimal import admit_exact_decimal
@@ -86,8 +87,15 @@ class HoursExceptionBody(BaseModel):
     end_at: datetime
     exception_kind: Literal["available", "unavailable"]
     exception_id: UUID | None = None
-    reason: str | None = None
+    reason: str | None = Field(
+        default=None, description="Internal note for staff; never shown to the patient."
+    )
     active: bool = True
+    patient_reason: PatientReasonCode | None = Field(
+        default=None,
+        description="Code the affected patients may be told (closed list); only for an "
+        "active unavailable exception.",
+    )
 
 
 class BaseTermsBody(BaseModel):
@@ -117,7 +125,12 @@ class BaseTermsBody(BaseModel):
 
 class OrganizationHolidayBody(BaseModel):
     date: date
-    reason: str | None = None
+    reason: str | None = Field(
+        default=None, description="Internal note for staff; never shown to the patient."
+    )
+    patient_reason: PatientReasonCode | None = Field(
+        default=None, description="Code the affected patients may be told (closed list)."
+    )
 
 
 class OrganizationHolidaysBody(BaseModel):
@@ -214,7 +227,9 @@ def create_operational_schedule_router(
                 principal_id=current.principal_id,
                 authority_party_id=body.authority_party_id,
                 holidays=tuple(
-                    OrganizationHolidayInput(date=item.date, reason=item.reason)
+                    OrganizationHolidayInput(
+                        date=item.date, reason=item.reason, patient_reason=item.patient_reason
+                    )
                     for item in body.holidays
                 ),
                 idempotency_key=key,

@@ -162,3 +162,15 @@ class AppointmentNoteSupersedesUnknown(BookingError):
 class AppointmentNoteAuthorUnavailable(BookingError):
     def __init__(self) -> None:
         super().__init__("the acting Principal cannot author notes in this organization")
+
+
+class PatientReasonNotApplicable(BookingError):
+    """A patient-facing reason was given for a change the patient side made itself.
+
+    Only a business (operator override) cancellation or reschedule notifies the
+    patient, so only it may carry ``patient_reason``.
+    """
+
+    def __init__(self, reservation_id: UUID) -> None:
+        super().__init__("patient_reason applies only to a business cancellation or reschedule")
+        self.reservation_id = reservation_id

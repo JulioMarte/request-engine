@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.catalog.adapters.db.location_closure_events import (
     append_location_closed,
+    stored_patient_reason,
 )
 from request_engine.modules.catalog.application.commands.configure_offering_version_booking_terms import (  # noqa: E501
     ConfigureOfferingVersionBookingTermsCommand,
@@ -384,6 +385,12 @@ class PostgresOperationalProfileCommands:
                 "reason": command.reason,
                 "active": command.active,
                 "expected_operational_revision": command.expected_operational_revision,
+                # Only when given, so receipts recorded before the field keep matching.
+                **(
+                    {"patient_reason": command.patient_reason}
+                    if command.patient_reason is not None
+                    else {}
+                ),
             },
         )
         try:
@@ -505,6 +512,7 @@ class PostgresOperationalProfileCommands:
                     reason=command.reason,
                     active=command.active,
                     operational_revision=final_revision,
+                    patient_reason=command.patient_reason,
                 )
                 await append_audit(
                     session,
@@ -519,6 +527,7 @@ class PostgresOperationalProfileCommands:
                         "location_id": str(command.location_id),
                         "exception_kind": command.exception_kind,
                         "active": command.active,
+                        "patient_reason": command.patient_reason,
                         "previous_operational_revision": current_revision,
                         "new_operational_revision": final_revision,
                     },
@@ -531,6 +540,7 @@ class PostgresOperationalProfileCommands:
                         exception_id=exception_id,
                         start_at=start_at,
                         end_at=end_at,
+                        patient_reason=command.patient_reason,
                     )
                 await complete_idempotency(
                     session,
@@ -853,6 +863,7 @@ def _hours_exception_to_json(state: LocationHoursExceptionState) -> dict[str, ob
         "reason": state.reason,
         "active": state.active,
         "operational_revision": state.operational_revision,
+        "patient_reason": state.patient_reason,
     }
 
 
@@ -869,6 +880,8 @@ def _hours_exception_from_json(value: dict[str, object]) -> LocationHoursExcepti
         reason=cast(str | None, value.get("reason")),
         active=cast(bool, value["active"]),
         operational_revision=cast(int, value["operational_revision"]),
+        # Receipts recorded before patient reasons existed carry none.
+        patient_reason=stored_patient_reason(value.get("patient_reason")),
     )
 
 

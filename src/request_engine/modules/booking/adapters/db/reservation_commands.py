@@ -74,6 +74,12 @@ class PostgresReservationCommands:
                 "reservation_id": command.reservation_id,
                 "expected_revision": command.expected_revision,
                 "reason": command.reason,
+                # Only when given, so receipts recorded before the field keep matching.
+                **(
+                    {"patient_reason": command.patient_reason}
+                    if command.patient_reason is not None
+                    else {}
+                ),
             },
         )
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
@@ -121,6 +127,9 @@ class PostgresReservationCommands:
                 allow_operator_override=command.allow_subject_override,
                 inbound_contact=command.inbound_contact,
                 reservation_id=command.reservation_id,
+            )
+            authority.require_patient_reason_applicable(
+                command.patient_reason, command.reservation_id
             )
             ensure_reservation_revision(locked, command.reservation_id, command.expected_revision)
             status = cast(str, locked["status"])
@@ -198,6 +207,7 @@ class PostgresReservationCommands:
                 idempotency_id=idempotency_id,
                 details={
                     "reason": command.reason,
+                    "patient_reason": command.patient_reason,
                     "subject_party_id": str(subject_party_id),
                     "subject_authority": authority.audit_details(),
                     "expected_revision": command.expected_revision,
@@ -213,6 +223,13 @@ class PostgresReservationCommands:
                     "reservation_id": str(command.reservation_id),
                     "reason": command.reason,
                     "initiated_by": authority.initiated_by(),
+                    # Closed code for the patient notice; the free-text reason above is
+                    # internal and the worker never passes it on.
+                    **(
+                        {"patient_reason": command.patient_reason}
+                        if command.patient_reason is not None
+                        else {}
+                    ),
                 },
             )
             reservation = await read_reservation(

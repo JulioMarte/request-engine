@@ -4,12 +4,18 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.catalog.application.errors import CatalogInvalidInput
+from request_engine.modules.catalog.contracts.patient_reasons import (
+    PatientReasonCode,
+    is_patient_reason,
+)
 
 
 @dataclass(frozen=True, slots=True)
 class OrganizationHolidayInput:
     date: date
     reason: str | None = None
+    # Code the patient may be told (closed vocabulary); never the free-text reason.
+    patient_reason: PatientReasonCode | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,4 +56,6 @@ async def declare_organization_holidays(
         seen.add(holiday.date)
         if holiday.reason is not None and not holiday.reason.strip():
             raise CatalogInvalidInput("holiday reason cannot be blank")
+        if holiday.patient_reason is not None and not is_patient_reason(holiday.patient_reason):
+            raise CatalogInvalidInput("holiday patient_reason is not a known code")
     return await handler.declare_organization_holidays(command)

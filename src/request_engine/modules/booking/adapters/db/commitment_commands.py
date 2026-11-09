@@ -113,6 +113,9 @@ class PostgresBookingCommitmentCommands:
                 inbound_contact=command.inbound_contact,
                 reservation_id=command.reservation_id,
             )
+            authority.require_patient_reason_applicable(
+                command.patient_reason, command.reservation_id
+            )
             ensure_reservation_revision(
                 reservation_row, command.reservation_id, command.expected_revision
             )
@@ -338,6 +341,7 @@ class PostgresBookingCommitmentCommands:
                     "new_end_at": end_at.isoformat(),
                     "configuration_fingerprint": authoritative_fingerprint,
                     "contextual": True,
+                    "patient_reason": command.patient_reason,
                 },
             )
             await append_outbox(
@@ -355,6 +359,11 @@ class PostgresBookingCommitmentCommands:
                     "start_at": start_at.isoformat(),
                     "end_at": end_at.isoformat(),
                     "initiated_by": authority.initiated_by(),
+                    **(
+                        {"patient_reason": command.patient_reason}
+                        if command.patient_reason is not None
+                        else {}
+                    ),
                 },
             )
             reservation = await read_reservation(
@@ -391,6 +400,12 @@ def _reschedule_fingerprint(command: RescheduleReservationCommand) -> str:
             "currency": command.expected_currency,
             "location_revision": command.expected_location_operational_revision,
             "configuration_fingerprint": command.expected_configuration_fingerprint,
+            # Only when given, so receipts recorded before the field keep matching.
+            **(
+                {"patient_reason": command.patient_reason}
+                if command.patient_reason is not None
+                else {}
+            ),
         },
     )
 

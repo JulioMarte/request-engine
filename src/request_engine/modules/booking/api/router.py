@@ -216,6 +216,7 @@ def create_router(
                 expected_revision=body.expected_revision,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
                 inbound_contact=attested_contact,
+                patient_reason=body.patient_reason,
             ),
         )
         return ReservationView.from_contract(reservation)
@@ -248,6 +249,7 @@ def create_router(
                 expected_revision=body.expected_revision,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
                 inbound_contact=attested_contact,
+                patient_reason=body.patient_reason,
             ),
         )
         return ReservationView.from_contract(reservation)

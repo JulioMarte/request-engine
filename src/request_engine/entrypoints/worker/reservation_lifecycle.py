@@ -12,6 +12,7 @@ from request_engine.modules.booking.contracts.patient_notices import (
     NoticeFactsInvalid,
     ReservationNoticeReader,
 )
+from request_engine.modules.catalog.contracts.patient_reasons import is_patient_reason
 from request_engine.modules.communications.contracts.patient_notices import (
     PatientNoticePort,
     PreviousSlot,
@@ -25,6 +26,7 @@ from request_engine.modules.delivery.contracts.access import (
     ReservationAccessSource,
 )
 from request_engine.modules.queue.contracts.released_slot_recovery import ReleasedSlotRecoveryPort
+from request_engine.platform.worker.runtime import PermanentWorkError
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +49,24 @@ class ReservationLifecycleEvent:
     # "business" (operator override), "customer" (the patient side) or
     # "operational_recovery"; None for facts recorded before the field existed.
     initiated_by: str | None = None
+    # Closed patient-facing reason code of a business change (None when not given).
+    patient_reason: str | None = None
+
+
+def parse_patient_reason(payload: dict[str, object], *, invalid_code: str) -> str | None:
+    """The optional ``patient_reason`` of a business-change Outbox fact.
+
+    Producers only write codes of ``catalog.contracts.patient_reasons``; anything else
+    is a malformed fact (``PermanentWorkError(invalid_code)``), never free text passed
+    to a patient.
+    """
+
+    raw = payload.get("patient_reason")
+    if raw is None:
+        return None
+    if not is_patient_reason(raw):
+        raise PermanentWorkError(invalid_code)
+    return raw
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +151,9 @@ async def handle_reservation_lifecycle_event(
                 event.organization_id, event.reservation_id
             )
             if notice is not None:
-                await patient_notices.notices.notify_business_cancellation(notice)
+                await patient_notices.notices.notify_business_cancellation(
+                    notice, patient_reason=event.patient_reason
+                )
         if patient_notices is not None:
             await restore_follow_up_after_release(
                 patient_notices, event.organization_id, event.reservation_id, event.event_id
@@ -199,4 +221,5 @@ async def _business_change_notices(
                 end_at=event.released_end_at,
                 location_id=event.released_location_id,
             ),
+            patient_reason=event.patient_reason,
         )

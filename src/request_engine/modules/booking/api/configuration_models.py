@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
+
 
 class AvailabilityWindowView(BaseModel):
     model_config = ConfigDict(extra="forbid", from_attributes=True)
@@ -95,3 +97,4 @@ class ResourceScheduleExceptionView(BaseModel):
     reason: str | None
     active: bool
     resource_availability_revision: int
+    patient_reason: PatientReasonCode | None = None

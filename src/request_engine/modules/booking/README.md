@@ -291,7 +291,19 @@ existing consumers depend on.
 Lifecycle Outbox facts carry `initiated_by` (`business` only for the operator override,
 `customer` for the patient side, `operational_recovery`); a Resource schedule exception
 of kind `unavailable` appends `booking.resource_unavailable.v1` and never cancels the
-Reservations it covers. `contracts/patient_notices.py` +
+Reservations it covers.
+
+**Patient reason.** `appointments_cancel` / `appointments_reschedule` bodies and
+`booking_resource_exception_set` accept an optional `patient_reason` code
+(`catalog/contracts/patient_reasons.py`: `doctor_unavailable`, `emergency`, `illness`,
+`holiday`, `facility_issue`, `schedule_change`). It is recorded in the Outbox fact
+(`reservation.cancelled.v1`, `reservation.rescheduled.v1`,
+`booking.resource_unavailable.v1`), the audit details and the idempotency receipt (it is
+part of the fingerprint only when given). Only a business change may carry it: after the
+subject authority is resolved, a patient-side change with a reason raises
+`PatientReasonNotApplicable` (422 `patient_reason_not_applicable`) before any write; a
+resource exception that is not an active `unavailable` block rejects it as invalid input.
+The free-text `reason` stays internal. `contracts/patient_notices.py` +
 `adapters/db/notice_reader.py` expose the read-only facts Communications needs (service,
 timezone, resources, affected Reservations, follow-up source with the CURRENT effective
 `communications.follow_up_after_days`, the restore source of a released Reservation).

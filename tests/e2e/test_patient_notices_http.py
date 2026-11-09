@@ -278,7 +278,7 @@ class World:
         await self.drain(sessions)
 
 
-def _h(token: str, contact: str | None, key: bool = False) -> dict[str, str]:
+def notice_headers(token: str, contact: str | None, key: bool = False) -> dict[str, str]:
     headers = {"Authorization": f"Bearer {token}"}
     if contact is not None:
         headers["X-RE-Inbound-Contact"] = f"whatsapp:{contact}"
@@ -296,7 +296,7 @@ async def appointment_slots(client: AsyncClient, sandbox: TenantSandbox) -> list
             "window_start": DAY.isoformat(),
             "window_end": (DAY + timedelta(hours=3)).isoformat(),
         },
-        headers=_h("agent", None),
+        headers=notice_headers("agent", None),
     )
     assert response.status_code == 200, response.text
     return cast(list[dict[str, Any]], response.json())
@@ -308,7 +308,7 @@ async def book_appointment(
     response = await client.post(
         "/v1/appointments",
         json={"option_id": option["option_id"], "subject_party_id": str(party)},
-        headers=_h(token, contact, key=True),
+        headers=notice_headers(token, contact, key=True),
     )
     assert response.status_code in (200, 201), response.text
     return cast(dict[str, Any], response.json())
@@ -324,7 +324,7 @@ async def reschedule_appointment(
     response = await client.post(
         f"/v1/appointments/{reservation['id']}/reschedule",
         json={"option_id": option["option_id"], "expected_revision": reservation["revision"]},
-        headers=_h(token, contact, key=True),
+        headers=notice_headers(token, contact, key=True),
     )
     assert response.status_code == 200, response.text
     return cast(dict[str, Any], response.json())
@@ -336,13 +336,13 @@ async def cancel_appointment(
     response = await client.post(
         f"/v1/appointments/{reservation['id']}/cancel",
         json={"expected_revision": reservation["revision"]},
-        headers=_h(token, contact, key=True),
+        headers=notice_headers(token, contact, key=True),
     )
     assert response.status_code == 200, response.text
     return cast(dict[str, Any], response.json())
 
 
-def _status(conn: PgConnection, reservation_id: object) -> str:
+def reservation_status(conn: PgConnection, reservation_id: object) -> str:
     row = conn.execute(
         "SELECT status FROM request_engine.reservations WHERE id = %s",
         (UUID(str(reservation_id)),),
@@ -436,7 +436,7 @@ async def test_business_changes_notify_patient_but_own_changes_do_not(
         await cancel_appointment(client, ana, "staff", None)
         await world.drain(e2e_session_factory)
         assert world.tasks(ana["id"], "reservation_cancelled") == []
-        assert _status(e2e_admin_conn, ana["id"]) == "cancelled"
+        assert reservation_status(e2e_admin_conn, ana["id"]) == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -483,7 +483,7 @@ async def test_closed_day_and_provider_block_notify_without_cancelling(
     assert "Doctora" not in json.dumps(context)  # the free-text reason never leaves
     assert datetime.fromisoformat(context["start_at"]) == datetime.fromisoformat(early["start_at"])
     assert world.tasks(late["id"], "reservation_changed") == []
-    assert _status(e2e_admin_conn, early["id"]) == "confirmed"
+    assert reservation_status(e2e_admin_conn, early["id"]) == "confirmed"
 
     # The whole Location closes that day: Ana is told too; Juan is not told twice.
     location_revision = e2e_admin_conn.execute(
@@ -512,9 +512,10 @@ async def test_closed_day_and_provider_block_notify_without_cancelling(
     await world.replay_all(e2e_session_factory)
     assert len(world.tasks(early["id"], "reservation_changed")) == 2
     assert len(world.tasks(late["id"], "reservation_changed")) == 1
-    assert {_status(e2e_admin_conn, early["id"]), _status(e2e_admin_conn, late["id"])} == {
-        "confirmed"
-    }
+    assert {
+        reservation_status(e2e_admin_conn, early["id"]),
+        reservation_status(e2e_admin_conn, late["id"]),
+    } == {"confirmed"}
 
 
 @pytest.mark.asyncio
@@ -595,7 +596,7 @@ async def test_follow_up_recall_and_overview(
             "window_end": (DAY + timedelta(days=30)).isoformat(),
         }
         overview = await client.get(
-            "/v1/appointments/mine/overview", params=window, headers=_h("agent", JUAN)
+            "/v1/appointments/mine/overview", params=window, headers=notice_headers("agent", JUAN)
         )
         assert overview.status_code == 200, overview.text
         body = overview.json()
@@ -605,7 +606,9 @@ async def test_follow_up_recall_and_overview(
             for v in body["last_visits"]
         ] == [(str(juan_visit), str(sandbox.offering_id), "holder_contact")]
         assert datetime.fromisoformat(body["last_visits"][0]["visited_at"]) == checked_in[0]
-        missing = await client.get("/v1/appointments/mine/overview", headers=_h("agent", None))
+        missing = await client.get(
+            "/v1/appointments/mine/overview", headers=notice_headers("agent", None)
+        )
         assert missing.status_code == 400, missing.text
 
         # Juan books the return visit himself: the pending recall is withdrawn.

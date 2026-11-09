@@ -12,6 +12,7 @@ from request_engine.modules.booking.contracts.appointment_notes import (
 from request_engine.modules.booking.contracts.appointments import AppointmentSlot, Reservation
 from request_engine.modules.booking.contracts.arrival_estimates import ReservationArrivalEstimate
 from request_engine.modules.booking.contracts.attendance import ReservationAttendanceState
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 
 
 class AppointmentSlotView(BaseModel):
@@ -46,13 +47,33 @@ class BookAppointmentBody(BaseModel):
 class CancelReservationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(gt=0)
-    reason: str | None = Field(default=None, max_length=1000)
+    reason: str | None = Field(
+        default=None,
+        max_length=1000,
+        description="Internal note (audit, staff); never shown to the patient.",
+    )
+    patient_reason: PatientReasonCode | None = Field(
+        default=None,
+        description=(
+            "Code the patient may be told in the cancellation notice (closed list). "
+            "Only for a business cancellation (no X-RE-Inbound-Contact); otherwise 422 "
+            "patient_reason_not_applicable."
+        ),
+    )
 
 
 class RescheduleReservationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     option_id: str = Field(min_length=1, max_length=8192)
     expected_revision: int = Field(gt=0)
+    patient_reason: PatientReasonCode | None = Field(
+        default=None,
+        description=(
+            "Code the patient may be told in the change notice (closed list). Only for "
+            "a business reschedule (no X-RE-Inbound-Contact); otherwise 422 "
+            "patient_reason_not_applicable."
+        ),
+    )
 
 
 class AttendanceResponseBody(BaseModel):

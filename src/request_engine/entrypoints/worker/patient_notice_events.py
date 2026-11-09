@@ -23,6 +23,7 @@ from request_engine.entrypoints.worker.outbox_runtime import OutboxEvent, Outbox
 from request_engine.entrypoints.worker.reservation_lifecycle import (
     PatientNoticeComposition,
     log_follow_up_skipped,
+    parse_patient_reason,
     restore_follow_up_after_release,
 )
 from request_engine.modules.booking.contracts.patient_notices import NoticeFactsInvalid
@@ -84,6 +85,9 @@ class PatientNoticeOutboxHandler:
             closure_id=_uuid(event.payload.get("exception_id")),
             start_at=_instant(event.payload.get("start_at")),
             end_at=_instant(event.payload.get("end_at")),
+            patient_reason=parse_patient_reason(
+                event.payload, invalid_code="patient_notice_payload_invalid"
+            ),
         )
         if closure.end_at <= closure.start_at:
             raise PermanentWorkError("patient_notice_payload_invalid")

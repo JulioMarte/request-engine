@@ -5,6 +5,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
+
 
 class LocationOperationalInfoView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -79,6 +81,7 @@ class LocationHoursExceptionView(BaseModel):
     reason: str | None
     active: bool
     operational_revision: int
+    patient_reason: PatientReasonCode | None = None
 
 
 class OfferingVersionBookingTermsView(BaseModel):
@@ -93,6 +96,7 @@ class OrganizationHolidayView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     date: date
     reason: str | None
+    patient_reason: PatientReasonCode | None = None
 
 
 class DeclaredOrganizationHolidaysView(BaseModel):

@@ -147,6 +147,13 @@ def _booking_error(exc: booking_errors.BookingError) -> tuple[int, ErrorBody]:
             resolution=ErrorResolution.REQUEST_AUTHORITY,
             details={},
         )
+    if isinstance(exc, booking_errors.PatientReasonNotApplicable):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code="patient_reason_not_applicable",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"reservation_id": str(exc.reservation_id)},
+        )
     if isinstance(exc, booking_errors.InvalidResourceSelection):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
             code="invalid_resource_selection",

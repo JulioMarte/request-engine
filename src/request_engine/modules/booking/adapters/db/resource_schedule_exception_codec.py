@@ -6,6 +6,10 @@ from request_engine.modules.booking.application.commands.set_resource_schedule_e
     ResourceScheduleExceptionState,
     SetResourceScheduleExceptionCommand,
 )
+from request_engine.modules.catalog.contracts.patient_reasons import (
+    PatientReasonCode,
+    is_patient_reason,
+)
 
 
 def command_payload(
@@ -26,7 +30,29 @@ def command_payload(
         "expected_resource_availability_revision": (
             command.expected_resource_availability_revision
         ),
+        # Only when given, so receipts recorded before the field keep matching.
+        **({"patient_reason": command.patient_reason} if command.patient_reason else {}),
     }
+
+
+def closure_payload(
+    command: SetResourceScheduleExceptionCommand,
+    *,
+    exception_id: UUID,
+    start_at: datetime,
+    end_at: datetime,
+) -> dict[str, object]:
+    """PII-free ``booking.resource_unavailable.v1`` payload (no free-text reason)."""
+
+    payload: dict[str, object] = {
+        "resource_id": str(command.resource_id),
+        "exception_id": str(exception_id),
+        "start_at": start_at.isoformat(),
+        "end_at": end_at.isoformat(),
+    }
+    if command.patient_reason is not None:
+        payload["patient_reason"] = command.patient_reason
+    return payload
 
 
 def make_state(
@@ -46,6 +72,7 @@ def make_state(
         reason=command.reason,
         resource_availability_revision=resource_availability_revision,
         active=command.active,
+        patient_reason=command.patient_reason,
     )
 
 
@@ -59,6 +86,7 @@ def to_json(state: ResourceScheduleExceptionState) -> dict[str, object]:
         "reason": state.reason,
         "resource_availability_revision": state.resource_availability_revision,
         "active": state.active,
+        "patient_reason": state.patient_reason,
     }
 
 
@@ -76,4 +104,13 @@ def from_json(value: dict[str, object]) -> ResourceScheduleExceptionState:
         resource_availability_revision=cast(int, value["resource_availability_revision"]),
         # Receipts written before migration 0004 carried no ``active`` field.
         active=cast(bool, value.get("active", True)),
+        patient_reason=_stored_patient_reason(value.get("patient_reason")),
     )
+
+
+def _stored_patient_reason(value: object) -> PatientReasonCode | None:
+    if value is None:
+        return None
+    if not is_patient_reason(value):
+        raise ValueError("stored patient_reason is invalid")
+    return value

@@ -33,6 +33,9 @@ class ClosureNotice:
     closure_id: UUID
     start_at: datetime
     end_at: datetime
+    # Closed patient-facing reason code (``catalog.contracts.patient_reasons``,
+    # validated by the worker composition); None when the operator gave none.
+    patient_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +47,18 @@ class PreviousSlot:
 
 class PatientNoticePort(Protocol):
     async def notify_business_reschedule(
-        self, notice: ReservationNotice, *, previous: PreviousSlot
-    ) -> None: ...
+        self,
+        notice: ReservationNotice,
+        *,
+        previous: PreviousSlot,
+        patient_reason: str | None = None,
+    ) -> None:
+        """``patient_reason``: closed code validated by the caller, or None."""
+        ...
 
-    async def notify_business_cancellation(self, notice: ReservationNotice) -> None: ...
+    async def notify_business_cancellation(
+        self, notice: ReservationNotice, *, patient_reason: str | None = None
+    ) -> None: ...
 
     async def notify_closure(
         self, affected: tuple[ReservationNotice, ...], *, closure: ClosureNotice

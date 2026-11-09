@@ -10,6 +10,7 @@ from request_engine.entrypoints.worker.reservation_lifecycle import (
     ReservationEventType,
     ReservationLifecycleEvent,
     handle_reservation_lifecycle_event,
+    parse_patient_reason,
 )
 from request_engine.modules.booking.contracts.lifecycle import (
     ReservationLifecycleReader,
@@ -153,6 +154,9 @@ class ReservationLifecycleOutboxHandler:
                 released_end_at=released_end_at,
                 released_location_id=released_location_id,
                 initiated_by=_initiated_by(event.payload),
+                patient_reason=parse_patient_reason(
+                    event.payload, invalid_code="reservation_lifecycle_payload_invalid"
+                ),
             ),
             worker_principal_id=self._worker_principal_id,
             reader=self._reader,

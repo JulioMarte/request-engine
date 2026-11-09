@@ -5,7 +5,10 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from request_engine.modules.booking.application.errors import SubjectAuthorityRequired
+from request_engine.modules.booking.application.errors import (
+    PatientReasonNotApplicable,
+    SubjectAuthorityRequired,
+)
 from request_engine.modules.booking.contracts.arrival_estimates import ArrivalEstimateSource
 from request_engine.modules.tenancy.contracts.authority import AuthorityKind
 from request_engine.platform.security.inbound_contact import InboundContact
@@ -39,6 +42,18 @@ class SubjectAuthorityEvidence:
         """
 
         return "business" if self.mode == "operator" else "customer"
+
+    def require_patient_reason_applicable(
+        self, patient_reason: str | None, reservation_id: UUID
+    ) -> None:
+        """A patient-facing reason only accompanies a change the business made.
+
+        The patient side is never notified of its own change, so a reason there would
+        be silently dropped; reject it instead (422 patient_reason_not_applicable).
+        """
+
+        if patient_reason is not None and self.initiated_by() != "business":
+            raise PatientReasonNotApplicable(reservation_id)
 
     def audit_details(self) -> dict[str, object]:
         details: dict[str, object] = {
