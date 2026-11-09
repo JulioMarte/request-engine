@@ -3,10 +3,13 @@
 Plausible defects: a window that crosses midnight treated as empty; the window end
 computed on the wrong local day; a reminder shifted past the appointment start or
 past its expiry; a follow-up recall sent at night; DST shifting the end by an hour
-in the wrong direction; non-patient purposes affected.
+in the wrong direction; non-patient purposes affected; the anti-ban release spread
+pushing a deferred send past its deadline, outside its 45-minute window, or not being
+applied at all.
 """
 
 from datetime import UTC, datetime, time, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -20,6 +23,8 @@ from request_engine.modules.communications.domain.quiet_hours import (
 SD = "America/Santo_Domingo"  # UTC-4, no DST
 NY = "America/New_York"
 DEFAULT = QuietWindow(time(21, 0), time(7, 0))
+SPREAD = timedelta(minutes=45)
+TASK = UUID("00000000-0000-4000-8000-000000000001")
 
 
 def _sd(day: int, hour: int, minute: int = 0) -> datetime:
@@ -50,6 +55,7 @@ def test_dst_spring_forward_uses_local_wall_clock() -> None:
 def test_always_shift_purposes_move_even_past_their_deadlines() -> None:
     for purpose in ("follow_up_due", "reservation_changed", "reservation_cancelled"):
         outcome = decide_quiet_hours(
+            task_id=TASK,
             purpose=purpose,
             now=_sd(7, 23),
             window=DEFAULT,
@@ -59,6 +65,8 @@ def test_always_shift_purposes_move_even_past_their_deadlines() -> None:
         )
         assert outcome is not None
         assert outcome.decision is QuietHoursDecision.DEFERRED
+        assert outcome.window_end == _sd(8, 7)
+        # The spread instant would pass the deadline: the window end itself is kept.
         assert outcome.dispatch_at == _sd(8, 7)
 
 
@@ -79,6 +87,7 @@ def test_reminder_shifts_only_when_still_before_start_and_expiry(
 ) -> None:
     now = _sd(7, 23)
     outcome = decide_quiet_hours(
+        task_id=TASK,
         purpose="appointment_reminder",
         now=now,
         window=DEFAULT,
@@ -88,12 +97,57 @@ def test_reminder_shifts_only_when_still_before_start_and_expiry(
     )
     assert outcome is not None
     assert outcome.decision is expected
-    assert outcome.dispatch_at == (_sd(8, 7) if expected is QuietHoursDecision.DEFERRED else now)
+    assert outcome.window_end == _sd(8, 7)
+    if expected is QuietHoursDecision.DEFERRED:
+        assert _sd(8, 7) <= outcome.dispatch_at <= _sd(8, 7) + SPREAD
+        for deadline in (appointment_start, expires_at):
+            assert deadline is None or outcome.dispatch_at < deadline
+    else:
+        assert outcome.dispatch_at == now
+
+
+def test_release_is_spread_per_task_and_stable() -> None:
+    def release(task_id: UUID) -> datetime:
+        outcome = decide_quiet_hours(
+            task_id=task_id,
+            purpose="reservation_changed",
+            now=_sd(7, 23),
+            window=DEFAULT,
+            timezone=SD,
+            expires_at=_sd(9, 9),
+            appointment_start=_sd(9, 9),
+        )
+        assert outcome is not None
+        return outcome.dispatch_at
+
+    tasks = [uuid4() for _ in range(40)]
+    instants = [release(task) for task in tasks]
+    assert all(_sd(8, 7) <= at <= _sd(8, 7) + SPREAD for at in instants)
+    assert len(set(instants)) > 30  # not a burst at 07:00:00
+    assert [release(task) for task in tasks] == instants  # replay picks the same instant
+
+
+def test_release_spread_never_reaches_a_near_deadline() -> None:
+    # Appointment at 07:10: the spread may only use what fits strictly before it.
+    for _ in range(40):
+        outcome = decide_quiet_hours(
+            task_id=uuid4(),
+            purpose="appointment_reminder",
+            now=_sd(7, 23),
+            window=DEFAULT,
+            timezone=SD,
+            expires_at=_sd(8, 7, 10),
+            appointment_start=_sd(8, 7, 10),
+        )
+        assert outcome is not None
+        assert outcome.decision is QuietHoursDecision.DEFERRED
+        assert _sd(8, 7) <= outcome.dispatch_at < _sd(8, 7, 10)
 
 
 def test_outside_window_and_non_patient_purposes_are_untouched() -> None:
     for purpose, now in (("appointment_reminder", _sd(8, 10)), ("medication_reminder", _sd(7, 23))):
         outcome = decide_quiet_hours(
+            task_id=TASK,
             purpose=purpose,
             now=now,
             window=DEFAULT,

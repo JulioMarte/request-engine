@@ -15,6 +15,10 @@ from request_engine.modules.communications.adapters.db.task_store import (
 from request_engine.modules.communications.application.errors import CommunicationDedupeConflict
 from request_engine.modules.communications.contracts.tasks import CommunicationTask
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
+from request_engine.modules.communications.domain.send_spreading import (
+    REMINDER_EARLY_SPREAD,
+    spread_earlier,
+)
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -27,6 +31,11 @@ SUPERSEDABLE_RESERVATION_PURPOSES = (
     "attendance_confirmation_request",
     "reservation_changed",
 )
+
+
+# Slot-boundary sends spread EARLIER (anti-ban, ``domain/send_spreading``): a reminder
+# may arrive a few minutes early, never late.
+EARLY_SPREAD_PURPOSES = frozenset({"appointment_reminder", "attendance_confirmation_request"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +91,7 @@ class PostgresReservationLifecycleNotificationIntent:
                     snapshot=snapshot,
                     desired=item,
                     channel_policy=plan.channel_policy,
-                    dispatch_at=item.not_before or db_now,
+                    db_now=db_now,
                 )
 
     async def cancel_reservation_notifications(
@@ -174,7 +183,7 @@ async def _materialize(
     snapshot: ReservationLifecycleSnapshot,
     desired: _DesiredCommunication,
     channel_policy: dict[str, object],
-    dispatch_at: datetime,
+    db_now: datetime,
 ) -> None:
     try:
         task, created = await _insert_or_reuse(
@@ -200,10 +209,22 @@ async def _materialize(
         subject_kind="CommunicationTask",
         subject_id=task.id,
         dedupe_key=f"communications:dispatch:{task.id}:v1",
-        execute_at=dispatch_at,
+        execute_at=_dispatch_at(desired, task.id, db_now),
         payload={"communication_task_id": str(task.id)},
         max_attempts=8,
     )
+
+
+def _dispatch_at(desired: _DesiredCommunication, task_id: UUID, db_now: datetime) -> datetime:
+    """Planned instant, moved EARLIER by the task's anti-ban offset for reminders and
+    attendance requests (never later than planned, never before now); a booking
+    confirmation is sent right away."""
+
+    if desired.not_before is None:
+        return db_now
+    if desired.purpose in EARLY_SPREAD_PURPOSES:
+        return spread_earlier(desired.not_before, task_id, REMINDER_EARLY_SPREAD, not_before=db_now)
+    return desired.not_before
 
 
 async def _insert_or_reuse(

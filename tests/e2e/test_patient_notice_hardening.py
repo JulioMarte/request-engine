@@ -408,7 +408,9 @@ async def test_withdrawn_recall_returns_when_the_return_visit_is_cancelled(
             "  WHERE organization_id = %s AND dedupe_key = %s)",
             (world.sandbox.organization_id, world.sandbox.organization_id, restored["dedupe_key"]),
         ).fetchone()
-        assert dispatch == (due_at,)
+        # Due date plus the recall's anti-ban offset (INV-SEND-SPREAD-001: 0-60 min).
+        assert dispatch is not None
+        assert due_at <= dispatch[0] <= due_at + timedelta(minutes=60)
 
         # Replaying every fact restores nothing twice.
         await world.replay_all(e2e_session_factory)

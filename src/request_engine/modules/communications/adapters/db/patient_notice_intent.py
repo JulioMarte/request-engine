@@ -3,7 +3,11 @@
 Each notice is one tenant transaction: resolve the channel policy, create the
 CommunicationTask under a deterministic dedupe key and schedule its first
 ``dispatch_task``. Replays of the same lifecycle/closure fact find the dedupe key and
-do nothing, so the worker may retry the Outbox message safely.
+do nothing, so the worker may retry the Outbox message safely. The first dispatch is
+spread after the planned instant by a deterministic per-task offset
+(``domain/send_spreading``: business change 0-2 min, closed day 0-20 min, follow-up
+recall 0-60 min after due) so automated notices do not leave one WhatsApp number in a
+burst.
 
 Channel policy precedence for these purposes (they have no task-level policy of their
 own): an organization row for the purpose wins (``enabled = false`` creates nothing;
@@ -46,6 +50,12 @@ from request_engine.modules.communications.domain.delivery_policy import (
     patient_transactional_channel_policy,
 )
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
+from request_engine.modules.communications.domain.send_spreading import (
+    BUSINESS_CHANGE_SPREAD,
+    DAY_CLOSED_SPREAD,
+    FOLLOW_UP_SPREAD,
+    spread_later,
+)
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -102,6 +112,7 @@ class PostgresPatientNoticeIntent:
             },
             not_before=None,
             expires_at=snapshot.start_at,
+            spread=BUSINESS_CHANGE_SPREAD,
         )
 
     async def notify_business_cancellation(
@@ -122,6 +133,7 @@ class PostgresPatientNoticeIntent:
             },
             not_before=None,
             expires_at=snapshot.start_at,
+            spread=BUSINESS_CHANGE_SPREAD,
         )
 
     async def notify_closure(
@@ -166,6 +178,8 @@ class PostgresPatientNoticeIntent:
                 },
                 not_before=None,
                 expires_at=anchor.snapshot.start_at,
+                # One closure notifies many patients at once: spread them.
+                spread=DAY_CLOSED_SPREAD,
             )
 
     async def schedule_follow_up(self, source: FollowUpSource) -> None:
@@ -225,6 +239,7 @@ class PostgresPatientNoticeIntent:
             # A restored recall whose due date already passed dispatches now.
             not_before=due_at,
             expires_at=None,
+            spread=FOLLOW_UP_SPREAD,
             past_start_allowed=True,
             # Original and restored generations never coexist live for one visit.
             only_without_live_recall=True,
@@ -273,6 +288,7 @@ class PostgresPatientNoticeIntent:
         render_context: dict[str, object],
         not_before: datetime | None,
         expires_at: datetime | None,
+        spread: timedelta,
         past_start_allowed: bool = False,
         only_without_live_recall: bool = False,
     ) -> None:
@@ -339,7 +355,14 @@ class PostgresPatientNoticeIntent:
                 subject_kind="CommunicationTask",
                 subject_id=task.id,
                 dedupe_key=f"communications:dispatch:{task.id}:v1",
-                execute_at=max(not_before, db_now) if not_before is not None else db_now,
+                # Anti-ban: a deterministic per-task offset after the planned instant,
+                # never reaching expires_at (the appointment start for these notices).
+                execute_at=spread_later(
+                    max(not_before, db_now) if not_before is not None else db_now,
+                    task.id,
+                    spread,
+                    deadlines=(expires_at,),
+                ),
                 payload={"communication_task_id": str(task.id)},
                 max_attempts=8,
             )

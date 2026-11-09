@@ -11,6 +11,12 @@ inside the window is moved to the window's end, subject to the purpose rule:
   at its original time (a late reminder is worse than one at night) and the decision is
   recorded as ``kept_for_deadline``.
 
+Anti-ban spreading: a deferred send is released at the window end plus a deterministic
+per-task offset in ``[0, QUIET_HOURS_RELEASE_SPREAD]`` (``send_spreading``), so the
+night's notices do not all leave the organization's number at 07:00:00. When the spread
+instant would reach ``expires_at`` or the appointment start, the window end itself is
+used (the rules above are unchanged).
+
 DST: local wall-clock instants are resolved with ``fold=0``; a window end that falls
 in a spring-forward gap therefore resolves to the instant just after the gap.
 """
@@ -18,10 +24,15 @@ in a spring-forward gap therefore resolves to the instant just after the gap.
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from enum import StrEnum
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from request_engine.modules.communications.domain.delivery_policy import (
     ORGANIZATION_CHANNEL_PURPOSES,
+)
+from request_engine.modules.communications.domain.send_spreading import (
+    QUIET_HOURS_RELEASE_SPREAD,
+    spread_later,
 )
 
 DEFAULT_QUIET_START = time(21, 0)
@@ -52,7 +63,10 @@ class QuietWindow:
 @dataclass(frozen=True, slots=True)
 class QuietHoursOutcome:
     decision: QuietHoursDecision
+    # When to send: the spread release instant (deferred) or ``now`` (kept).
     dispatch_at: datetime
+    # End of the quiet window ``now`` falls in.
+    window_end: datetime
 
 
 def valid_timezone(name: str) -> bool:
@@ -87,6 +101,7 @@ def window_end_if_inside(now: datetime, window: QuietWindow, timezone: str) -> d
 
 def decide_quiet_hours(
     *,
+    task_id: UUID,
     purpose: str,
     now: datetime,
     window: QuietWindow,
@@ -101,9 +116,10 @@ def decide_quiet_hours(
     window_end = window_end_if_inside(now, window, timezone)
     if window_end is None:
         return None
-    if purpose in ALWAYS_SHIFT_PURPOSES:
-        return QuietHoursOutcome(QuietHoursDecision.DEFERRED, window_end)
     deadlines = [value for value in (expires_at, appointment_start) if value is not None]
-    if all(window_end < deadline for deadline in deadlines):
-        return QuietHoursOutcome(QuietHoursDecision.DEFERRED, window_end)
-    return QuietHoursOutcome(QuietHoursDecision.KEPT_FOR_DEADLINE, now)
+    if purpose in ALWAYS_SHIFT_PURPOSES or all(window_end < deadline for deadline in deadlines):
+        release_at = spread_later(
+            window_end, task_id, QUIET_HOURS_RELEASE_SPREAD, deadlines=deadlines
+        )
+        return QuietHoursOutcome(QuietHoursDecision.DEFERRED, release_at, window_end)
+    return QuietHoursOutcome(QuietHoursDecision.KEPT_FOR_DEADLINE, now, window_end)

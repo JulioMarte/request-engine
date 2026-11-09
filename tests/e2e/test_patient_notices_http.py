@@ -575,7 +575,11 @@ async def test_follow_up_recall_and_overview(
         "WHERE t.source_id = %s AND t.purpose = 'follow_up_due' AND sa.status = 'pending'",
         (juan_visit,),
     ).fetchone()
-    assert action == (checked_in[0] + timedelta(days=180),)
+    # The recall's due instant stays exact (not_before above); the dispatch leaves
+    # within its anti-ban window after it (INV-SEND-SPREAD-001: 0-60 min).
+    assert action is not None
+    due = checked_in[0] + timedelta(days=180)
+    assert due <= action[0] <= due + timedelta(minutes=60)
     await world.replay_all(e2e_session_factory)
     assert len(world.tasks(juan_visit, "follow_up_due")) == 1
 

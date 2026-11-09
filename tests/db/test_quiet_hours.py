@@ -4,6 +4,8 @@ Plausible defects that must turn this red:
 
 * a follow-up / business-change notice sent inside the quiet window, or deferred to the
   wrong instant (wrong local day, wrong zone), or deferred twice on a repeated prepare;
+* every deferred notice released at the same second (no anti-ban spread), outside its
+  45-minute release window, or at a different instant on a repeated prepare;
 * a reminder whose appointment or expiry comes before the window end being held back
   (it must go now, recorded as kept_for_deadline), or one that can wait NOT deferred;
 * the switched-off setting still deferring; a task without any known local clock
@@ -192,6 +194,9 @@ async def _prepare(sessions: SessionFactory, world: QuietWorld, task_id: UUID) -
         )
 
 
+RELEASE_SPREAD = timedelta(minutes=45)
+
+
 def _decision_and_actions(conn: PgConnection, task_id: UUID) -> tuple[Any, list[datetime], int]:
     decision = conn.execute(
         "SELECT quiet_hours_decision FROM request_engine.communication_tasks WHERE id = %s",
@@ -320,11 +325,45 @@ async def test_reminder_goes_now_when_waiting_would_pass_the_appointment(
     )
     work = await _prepare(command_session_factory, world, can_wait)
     assert work.skip_reason == "quiet_hours_deferred"
-    assert _decision_and_actions(admin_conn, can_wait) == (
-        "deferred_to_window_end",
-        [window_end],
-        0,
-    )
+    decision, actions, deliveries = _decision_and_actions(admin_conn, can_wait)
+    assert (decision, deliveries) == ("deferred_to_window_end", 0)
+    # Released at the window end plus its anti-ban offset (INV-SEND-SPREAD-001).
+    assert len(actions) == 1
+    assert window_end <= actions[0] <= window_end + RELEASE_SPREAD
+
+
+@pytest.mark.asyncio
+async def test_deferred_notices_are_released_spread_not_in_a_burst(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    """INV-SEND-SPREAD-001: a night's deferred notices leave over 45 minutes, each at a
+    stable instant (a repeated prepare adds nothing and moves nothing)."""
+
+    world = _world(admin_conn)
+    window_end = await _window_around_now(admin_conn, command_session_factory, world)
+    far = _db_now(admin_conn) + timedelta(days=2)
+    tasks = [
+        _task(
+            admin_conn,
+            world,
+            purpose="reservation_changed",
+            render_context={"timezone": SD, "start_at": far.isoformat()},
+            expires_at=far,
+        )
+        for _ in range(12)
+    ]
+    releases: dict[UUID, datetime] = {}
+    for task_id in tasks:
+        work = await _prepare(command_session_factory, world, task_id)
+        assert work.skip_reason == "quiet_hours_deferred"
+        decision, actions, deliveries = _decision_and_actions(admin_conn, task_id)
+        assert (decision, len(actions), deliveries) == ("deferred_to_window_end", 1, 0)
+        releases[task_id] = actions[0]
+    assert all(window_end <= at <= window_end + RELEASE_SPREAD for at in releases.values())
+    assert len(set(releases.values())) >= 10  # 12 tasks, 2701 possible seconds
+    for task_id in tasks:
+        await _prepare(command_session_factory, world, task_id)
+        assert _decision_and_actions(admin_conn, task_id)[1] == [releases[task_id]]
 
 
 @pytest.mark.asyncio

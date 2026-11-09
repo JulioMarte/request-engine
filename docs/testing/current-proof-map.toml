@@ -1048,6 +1048,21 @@ path = "tests/modules/communications/test_quiet_hours.py"
 evidence = ["invariant"]
 
 [[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/e2e/test_send_spreading.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/modules/communications/test_send_spreading.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-HOLDER-RESERVATIONS-001"
 path = "tests/e2e/test_patient_notices_http.py"
 evidence = ["contract"]

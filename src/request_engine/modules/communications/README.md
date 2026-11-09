@@ -408,13 +408,40 @@ organization channel-policy purposes only):
 | `follow_up_due`, `reservation_changed`, `reservation_cancelled` | always moved to the window end |
 | every other patient purpose (confirmation, reminder, attendance request, slot offer, recovery, consent) | moved only when the window end is strictly before both `expires_at` and the appointment start (`render_context.start_at`); otherwise sent at the original time |
 
-A move schedules one new `dispatch_task` at the window end (dedupe key
+A move schedules one new `dispatch_task` at the window end plus the task's anti-ban
+offset of 0-45 minutes (see below; the window end itself when that instant would not be
+strictly before `expires_at` and the appointment start; dedupe key
 `communications:dispatch:{task}:quiet-hours:{window_end}:v1`, so a repeated prepare adds
 nothing) and the current attempt ends with skip reason `quiet_hours_deferred`; no
 delivery row is written. The decision is recorded on the task in
 `communication_tasks.quiet_hours_decision`: `deferred_to_window_end` or
 `kept_for_deadline` (sent inside the window because waiting would pass the appointment
 or expiry). Reconciliation lookups of an in-flight delivery are never deferred.
+
+## Anti-ban spreading of automated sends (INV-SEND-SPREAD-001)
+
+Organizations link their own WhatsApp number (WAHA); many identical automated messages
+from one number in the same second look like spam and risk a ban. Automated patient
+notices therefore dispatch at a deterministic per-task offset from their planned
+instant (`domain/send_spreading.py`, named constants; these are not limits on model
+calls). The offset is SHA-256 of the CommunicationTask id modulo the window (whole
+seconds): replays, retries and other workers compute the same instant, so dispatch
+dedupe keys stay stable and nothing is scheduled twice.
+
+| send | dispatch instant |
+|---|---|
+| quiet-hours release (any patient purpose) | window end + 0-45 min |
+| `reservation_changed.rescheduled`, `reservation_cancelled` (business) | creation + 0-2 min |
+| `reservation_changed.day_closed` (one closure, many patients) | creation + 0-20 min |
+| `follow_up_due` | max(due, now) + 0-60 min |
+| `appointment_reminder`, `attendance_confirmation_request` | planned - 0-15 min, never before creation, never later than planned |
+
+A later spread instant must stay strictly before `expires_at` and the appointment start;
+otherwise the unspread instant is used. The task's `not_before` keeps the exact planned
+instant. Not spread: `appointment_confirmation` (sent at booking), ReminderPlan
+occurrences (the occurrence action runs at the configured time and creates the task
+then; spreading them earlier would need the occurrence fence changed), slot offers,
+operational-recovery and third-party-consent notices.
 
 
 

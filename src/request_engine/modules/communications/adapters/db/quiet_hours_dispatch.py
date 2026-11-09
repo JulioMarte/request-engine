@@ -3,7 +3,8 @@
 Called by ``prepare_dispatch`` inside its task-locked transaction, right before a
 SEND is prepared (first attempt, a retry or an escalation child alike), so every
 delivery path respects the window. Deferral schedules one new ``dispatch_task`` at the
-window end under a deterministic dedupe key and records the decision on the task.
+window end plus the task's deterministic anti-ban offset (``domain/send_spreading``)
+under a deterministic dedupe key and records the decision on the task.
 """
 
 from datetime import datetime
@@ -50,7 +51,9 @@ async def defer_for_quiet_hours(
     timezone = _timezone(render_context.get("timezone")) or _timezone(setting.timezone)
     if timezone is None:
         return False  # no known local clock for this patient: never guess one
+    task_id = cast(UUID, task["id"])
     outcome = decide_quiet_hours(
+        task_id=task_id,
         purpose=purpose,
         now=db_now,
         window=QuietWindow(setting.local_start, setting.local_end),
@@ -60,7 +63,6 @@ async def defer_for_quiet_hours(
     )
     if outcome is None:
         return False
-    task_id = cast(UUID, task["id"])
     await _record(session, organization_id, task_id, outcome.decision)
     if outcome.decision is QuietHoursDecision.KEPT_FOR_DEADLINE:
         return False
@@ -73,7 +75,7 @@ async def defer_for_quiet_hours(
         subject_kind="CommunicationTask",
         subject_id=task_id,
         dedupe_key=(
-            f"communications:dispatch:{task_id}:quiet-hours:{outcome.dispatch_at.isoformat()}:v1"
+            f"communications:dispatch:{task_id}:quiet-hours:{outcome.window_end.isoformat()}:v1"
         ),
         execute_at=outcome.dispatch_at,
         payload={"communication_task_id": str(task_id)},
