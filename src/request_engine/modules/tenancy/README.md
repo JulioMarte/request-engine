@@ -284,10 +284,20 @@ delegable operational front-desk capabilities (queue setup, live queue and triag
 service start/complete, attendance/arrival estimate and `organization.manage_profile`)
 listed in `docs/architecture/initial-controller-policy.md`; existing roots adopt it
 only through platform-approved controller policy adoption.
-Current initial controller policy `tenant-controller-v10` (migration
+Initial controller policy `tenant-controller-v10` (migration
 `0003_tenant_controller_v10`) is v9 plus delegable operational
-`appointments.annotate` (Booking appointment notes); new organizations select it and
-existing v1-v9 roots reach it only through the same platform-approved adoption.
+`appointments.annotate` (Booking appointment notes).
+Current initial controller policy `tenant-controller-v11` (migration
+`0017_tenant_controller_v11`, owner decision 2026-11-10) is v10 plus 44 delegable
+routine-staff capabilities: Party corrections (`parties.rename`,
+`parties.rollback_identity`, contact/document corrections, revisions, relationships),
+the waitlist and third-party-consent commands the assistant uses for an attested
+holder, floor work (service pause/resume/read, resource activity, queue history),
+live-capacity configuration, own admin contact and `identity.binding.read`. New
+organizations select it and existing v1-v10 roots reach it only through the same
+platform-approved adoption. `tests/architecture/test_owner_authority_coverage.py`
+fails when a new tenant capability is neither in the owner's authority nor in a
+documented exclusion.
 
 ## Self-service business owner accounts (ADR 0021)
 

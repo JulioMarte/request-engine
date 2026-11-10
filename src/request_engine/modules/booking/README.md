@@ -210,9 +210,9 @@ Both are projected as operator tools. Rules:
 - Each note emits audit and the PII-free outbox fact `reservation.note_added.v1`
   (`reservation_id`, `note_id`, `author_principal_kind`, `supersedes_note_id`), routed to the
   `day_board` change-feed topic.
-- Clinic owners hold and can delegate `appointments.annotate` from `tenant-controller-v10`
-  (migration `0003_tenant_controller_v10`); existing roots obtain it through the governed
-  controller-policy adoption.
+- Clinic owners hold and can delegate `appointments.annotate` since `tenant-controller-v10`
+  (migration `0003_tenant_controller_v10`; retained by the current v11); existing roots
+  obtain it through the governed controller-policy adoption.
 - Tags are deliberately **not** part of this model: notes first; a per-business tag vocabulary may
   come later as its own owner decision.
 

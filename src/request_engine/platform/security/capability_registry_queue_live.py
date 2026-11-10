@@ -42,6 +42,8 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="queue.manage",
         override_capability="queue.subject_override",
+        # The subject's own exit from a queue it joined (queue.join is low_impact_write).
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "queue.call_next",

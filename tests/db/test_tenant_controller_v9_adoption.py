@@ -3,11 +3,13 @@
 Adapted at the 2026-10-23 rebaseline (docs/audits/postgresql-rebaseline-0047.md):
 the former physical 0043 -> head populated-upgrade half lost its subject when the
 history collapsed (no pre-0044 database can upgrade into the new 0001). The
-authority half remains current truth. Since migration 0003 the adoption target is
-tenant-controller-v10 (= v9 + delegable ``appointments.annotate``): on the current
-head a v8 root gains exactly the reviewed front-desk delta plus the appointment-note
-delta, a v9 root gains exactly the appointment-note delta, a v10 root cannot adopt
-itself, provisioning a v7/v8 root grants none of it, and adoption touches no other
+authority half remains current truth. Since migration 0017 the adoption target is
+tenant-controller-v11 (= v10 + the reviewed routine-staff delta, owner decision
+2026-11-10): on the current head a v8 root gains exactly the v9 front-desk, v10
+appointment-note and v11 deltas, a v9 root the v10 + v11 deltas, a v10 root exactly
+the v11 delta (the path existing businesses take to obtain ``parties.rename``), a
+v11 root cannot adopt itself, provisioning a v7/v8 root grants none of it, and
+adoption touches no other
 organization and rewrites no immutable policy row. Adoption runs through the
 restricted runtime primitives; this proves database authority, not HTTP
 authentication or WebAuthn admission.
@@ -23,6 +25,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 from agent_governance_support import native_identity, principal_revision, provision_root
+from owner_authority_oracle import V11_ADDED
 from psycopg import Connection, sql
 from psycopg.conninfo import make_conninfo
 from sqlalchemy.engine import URL
@@ -60,7 +63,11 @@ _V9_DELTA = sorted(
 )
 # v10 appointment-note delta (migration 0003), reviewed independently.
 _V10_DELTA = ["appointments.annotate"]
-_V8_TO_V10_DELTA = sorted((*_V9_DELTA, *_V10_DELTA))
+# v11 routine-staff delta (migration 0017), from the reviewed coverage oracle.
+_V11_DELTA = sorted(V11_ADDED)
+_V8_TO_V11_DELTA = sorted((*_V9_DELTA, *_V10_DELTA, *_V11_DELTA))
+_V9_TO_V11_DELTA = sorted((*_V10_DELTA, *_V11_DELTA))
+_TENANT_CONTROL = {"identity.binding.read"}
 
 
 def _conninfo(database: str) -> str:
@@ -92,7 +99,7 @@ def _upgrade(database: str, revision: str) -> None:
     )
 
 
-def test_v8_and_v9_roots_reach_v10_only_through_adoption_with_exact_delta() -> None:
+def test_older_roots_reach_v11_only_through_adoption_with_exact_delta() -> None:
     database = f"re_controller_v9_adoption_{uuid4().hex}"
     with psycopg.connect(_conninfo("postgres"), autocommit=True) as cluster:
         assert cluster.info.server_version >= 180000
@@ -218,20 +225,22 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
     _, legacy_root, _ = _root(conn, "tenant-controller-v7")
     adopt_org, adopt_root, adopt_binding = _root(conn, "tenant-controller-v8")
     v9_org, v9_root, v9_binding = _root(conn, "tenant-controller-v9")
-    current_org, current_root, current_binding = _root(conn, "tenant-controller-v10")
+    v10_org, v10_root, v10_binding = _root(conn, "tenant-controller-v10")
+    current_org, current_root, current_binding = _root(conn, "tenant-controller-v11")
     idle_org, idle_root, _ = _root(conn, "tenant-controller-v8")
     # Catches: provisioning an older selected policy silently granting a newer delta.
     for root in (legacy_root, adopt_root, idle_root):
-        assert not _active(conn, root) & set(_V8_TO_V10_DELTA)
-    assert not _active(conn, v9_root) & set(_V10_DELTA)
-    assert set(_V8_TO_V10_DELTA) <= _active(conn, current_root)
+        assert not _active(conn, root) & set(_V8_TO_V11_DELTA)
+    assert not _active(conn, v9_root) & set(_V9_TO_V11_DELTA)
+    assert not _active(conn, v10_root) & set(_V11_DELTA)
+    assert set(_V8_TO_V11_DELTA) <= _active(conn, current_root)
     policies_before = conn.execute(
         "SELECT policy_key,revision,grants FROM request_engine.initial_controller_policies "
         "ORDER BY revision"
     ).fetchall()
-    assert [row[0] for row in policies_before][-1] == "tenant-controller-v10"
+    assert [row[0] for row in policies_before][-1] == "tenant-controller-v11"
 
-    # Catches: v10 self-adoption being accepted (a no-op upgrade receipt).
+    # Catches: v11 self-adoption being accepted (a no-op upgrade receipt).
     with pytest.raises(psycopg.Error) as self_adoption:
         _consent(conn, current_org, current_root, current_binding)
     assert self_adoption.value.sqlstate == "55000"
@@ -241,13 +250,13 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
     adopt_active_before = _active(conn, adopt_root)
     adopt_revision_before = principal_revision(conn, adopt_root)
     consent = _consent(conn, adopt_org, adopt_root, adopt_binding)
-    # Catches: consent still targeting v9 (roots would never gain appointment notes).
-    assert consent[1:3] == ("tenant-controller-v8", "tenant-controller-v10")
+    # Catches: consent still targeting v10 (roots would never gain name correction).
+    assert consent[1:3] == ("tenant-controller-v8", "tenant-controller-v11")
     applied = _apply(conn, approver, consent)
-    # Catches: apply rejecting v8 -> v10, or a delta wider/narrower than reviewed.
-    assert (applied[4], applied[5]) == ("tenant-controller-v8", "tenant-controller-v10")
-    assert list(applied[8]) == _V8_TO_V10_DELTA
-    assert _active(conn, adopt_root) == adopt_active_before | set(_V8_TO_V10_DELTA)
+    # Catches: apply rejecting v8 -> v11, or a delta wider/narrower than reviewed.
+    assert (applied[4], applied[5]) == ("tenant-controller-v8", "tenant-controller-v11")
+    assert list(applied[8]) == _V8_TO_V11_DELTA
+    assert _active(conn, adopt_root) == adopt_active_before | set(_V8_TO_V11_DELTA)
     assert principal_revision(conn, adopt_root) > adopt_revision_before
     new_grants = conn.execute(
         "SELECT capability_key,authority_plane,delegable,granted_by_principal_id "
@@ -255,7 +264,10 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
         "ORDER BY capability_key",
         (f"adoption:{consent[0]}",),
     ).fetchall()
-    assert new_grants == [(key, "operational", True, approver[0]) for key in _V8_TO_V10_DELTA]
+    assert new_grants == [
+        (key, "tenant_control" if key in _TENANT_CONTROL else "operational", True, approver[0])
+        for key in _V8_TO_V11_DELTA
+    ]
 
     # Catches: adoption touching any other organization's rows or rewriting old grants.
     after = _snapshot(conn)
@@ -263,7 +275,7 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
         after["principal_authority_grants"] - after_approver["principal_authority_grants"]
     )
     assert after_approver["principal_authority_grants"] <= after["principal_authority_grants"]
-    assert len(added_grants) == len(_V8_TO_V10_DELTA)
+    assert len(added_grants) == len(_V8_TO_V11_DELTA)
     for table in ("organization_root_provisioning_facts", "staff_memberships", "representations"):
         assert after[table] == after_approver[table]
     changed_principals = after["principals"] - after_approver["principals"]
@@ -274,14 +286,25 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
         (adopt_org,),
     ).fetchone() == ("tenant-controller-v8",)
 
-    # Catches: a v9 root unable to adopt v10, or receiving more than the note delta.
+    # Catches: a v9 root unable to adopt v11, or receiving more than v10 + v11.
     v9_active_before = _active(conn, v9_root)
     v9_consent = _consent(conn, v9_org, v9_root, v9_binding)
-    assert v9_consent[1:3] == ("tenant-controller-v9", "tenant-controller-v10")
+    assert v9_consent[1:3] == ("tenant-controller-v9", "tenant-controller-v11")
     v9_applied = _apply(conn, approver, v9_consent)
-    assert (v9_applied[4], v9_applied[5]) == ("tenant-controller-v9", "tenant-controller-v10")
-    assert list(v9_applied[8]) == _V10_DELTA
-    assert _active(conn, v9_root) == v9_active_before | set(_V10_DELTA)
+    assert (v9_applied[4], v9_applied[5]) == ("tenant-controller-v9", "tenant-controller-v11")
+    assert list(v9_applied[8]) == _V9_TO_V11_DELTA
+    assert _active(conn, v9_root) == v9_active_before | set(_V9_TO_V11_DELTA)
+
+    # Catches: an existing v10 business (the live case) unable to obtain name
+    # correction, or receiving more than exactly the reviewed v11 delta.
+    v10_active_before = _active(conn, v10_root)
+    v10_consent = _consent(conn, v10_org, v10_root, v10_binding)
+    assert v10_consent[1:3] == ("tenant-controller-v10", "tenant-controller-v11")
+    v10_applied = _apply(conn, approver, v10_consent)
+    assert (v10_applied[4], v10_applied[5]) == ("tenant-controller-v10", "tenant-controller-v11")
+    assert list(v10_applied[8]) == _V11_DELTA
+    assert _active(conn, v10_root) == v10_active_before | set(_V11_DELTA)
+    assert {"parties.rename", "parties.rollback_identity"} <= _active(conn, v10_root)
 
     # Catches: adoption rewriting immutable policy rows or touching other roots.
     assert (
@@ -291,9 +314,9 @@ def _prove_adoption_at_head(conn: Connection[Any]) -> None:
         ).fetchall()
         == policies_before
     )
-    assert not _active(conn, legacy_root) & set(_V8_TO_V10_DELTA)
+    assert not _active(conn, legacy_root) & set(_V8_TO_V11_DELTA)
     # Catches: migration or provisioning upgrading an organization that never consented.
-    assert not _active(conn, idle_root) & set(_V8_TO_V10_DELTA)
+    assert not _active(conn, idle_root) & set(_V8_TO_V11_DELTA)
     assert conn.execute(
         "SELECT count(*) FROM request_engine.controller_policy_adoption_facts "
         "WHERE organization_id=%s",

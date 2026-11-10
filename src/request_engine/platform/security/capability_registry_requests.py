@@ -60,6 +60,9 @@ REQUEST_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="requests.manage",
         override_capability="requests.party_override",
+        # The requester's withdrawal of its own submission (requests.submit is
+        # reversible_write); same class as appointments.cancel / waitlist.leave.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "requests.record_result",

@@ -34,6 +34,9 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "parties.add_contact_point",
         CapabilityExposure.PUBLIC,
         "Add a contact point to an existing person Party.",
+        # Front-desk correction (owner decision 2026-11-10); grants no possession or
+        # authority by itself and is undone by parties.rollback_identity.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.confirm_contact_point",
@@ -57,11 +60,16 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "parties.add_document",
         CapabilityExposure.PUBLIC,
         "Add an identity document to an existing person Party.",
+        # Same normalization/uniqueness as parties.register (low_impact_write); the
+        # document set is restored by parties.rollback_identity.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.deactivate_contact_point",
         CapabilityExposure.PUBLIC,
         "Deactivate one Party contact point; verification is untouched.",
+        # Contact-point active states are restored by parties.rollback_identity.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.deactivate",

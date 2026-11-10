@@ -128,7 +128,8 @@ platform Principal) remains unchanged. The creating identity is recorded in the
 creation fact and in the root provenance reference
 (`self-service-v1:<intent digest>:entitlement:<id>`). The issuing platform Principal
 does not become tenant staff; the creating human becomes the root controller with
-the current initial controller policy (`tenant-controller-v10`).
+the current initial controller policy (`tenant-controller-v11` since migration
+`0017`; `tenant-controller-v10` when this ADR was accepted).
 
 Inputs: `display_name` (required), optional `organization_key` (otherwise derived
 from the display name plus a deterministic suffix), `timezone` (IANA, default

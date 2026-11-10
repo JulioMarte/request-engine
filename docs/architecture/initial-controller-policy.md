@@ -2,9 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v10` for new organizations
-> (Alembic migration `0003_tenant_controller_v10`: v9 plus delegable operational
-> `appointments.annotate`; see "v10 appointment notes (migration 0003)" below).
+> Current application code selects `tenant-controller-v11` for new organizations
+> (Alembic migration `0017_tenant_controller_v11`: v10 plus 44 delegable routine-staff
+> capabilities, owner decision 2026-11-10; see "v11 routine staff authority
+> (migration 0017)" below). Existing roots reach v11 only through dual-consent
+> adoption (apply accepts v1-v10→v11). v10 (migration `0003_tenant_controller_v10`)
+> is v9 plus delegable operational `appointments.annotate`.
 > v9 (provenance migration `0044_tenant_controller_v9`) is v8 plus fifteen
 > delegable operational front-desk capabilities; v8 (provenance migration
 > `0043_staff_invitation_proposals`) is v7 plus delegable operational
@@ -59,7 +62,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v10` only while creating a new native
+The application selects `tenant-controller-v11` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -301,3 +304,70 @@ consent is changed; downgrade is refused. Proof:
 independent oracle, fresh-root counts), `tests/db/test_tenant_controller_v9_adoption.py`
 (v8→v10 and v9→v10 exact deltas, self-adoption rejected) and the adoption HTTP
 journeys in `tests/e2e/test_controller_policy_adoption_http.py`.
+
+## v11 routine staff authority (migration 0017)
+
+Owner decision (2026-11-10, firm): the assistant (AGENT principal) works like staff;
+by default it can do whatever employees do, and correcting a person's name is
+something every staff user must be able to do. Restrictions are opt-in by the owner,
+never the default. A systematic audit (capability registry × owner policy × staff
+presets × the assistant's grant list × agent risk classification × panel labels)
+showed that a v10 owner held neither `parties.rename` nor its undo
+`parties.rollback_identity`. Because staff authority replacement
+(`replace_staff_authority`) and agent authority replacement
+(`replace_agent_authority`) are capped at the actor's *active delegable* grants and
+the governed `controller_policy_upgrade` forbids self-upgrade, nobody in such a
+business could ever obtain them: not the owner, not the receptionist, not the
+assistant. The same held for other routine work that existed as owner operations
+but was never added to a policy version.
+
+`tenant-controller-v11` is immutable v10 plus exactly these 44 delegable grants
+(all operational except `identity.binding.read`, tenant control), each the
+capability of a current owner HTTP operation:
+
+| Group | Capabilities |
+| --- | --- |
+| Party corrections (all undone by `parties.rollback_identity`, history append-only) | `parties.rename`, `parties.rollback_identity`, `parties.read_revisions`, `parties.add_contact_point`, `parties.deactivate_contact_point`, `parties.confirm_contact_point`, `parties.classify_contact_point`, `parties.add_document`, `parties.add_administrative_identifier`, `parties.lookup_administrative_identifier`, `parties.read_relationships`, `parties.manage_relationships`, `parties.deactivate` |
+| Holder journeys the assistant runs (migrations 0010/0013; delegable only if the owner holds them) | `appointments.read_own`, `waitlist.join`, `waitlist.leave`, `waitlist.read`, `waitlist.read_own`, `waitlist.accept_offer`, `waitlist.decline_offer`, `requests.request_third_party_consent`, `requests.respond_third_party_consent`, `requests.read_third_party_consent` |
+| Floor work | `service_session.pause`, `service_session.resume`, `service_session.read`, `queue.staff_history_read`, `resource_activity.start`, `resource_activity.end`, `resource_activity.read` |
+| Live-capacity configuration of the owner's own business (revisable) | `live_capacity.read`, `live_capacity.customer_read`, `live_capacity.evaluate_intake`, `live_capacity.configure_estimate`, `live_capacity.configure_scope`, `workload.list`, `workload.create`, `workload.update`, `workload.deactivate`, `queue.classify_expected_workload` |
+| Reads and self-service | `communications.read_summary`, `staff.manage_own_admin_contact`, `staff.confirm_own_admin_contact`, `identity.binding.read` |
+
+Deliberately excluded, each with its reason in
+`tests/fixtures/owner_authority_oracle.py` (`OWNER_AUTHORITY_EXCLUSIONS`):
+authority over authority (`parties.verify_contact_possession`,
+`parties.manage_representations` — AUTHORITY_CHANGE, owner decision pending),
+`operational_recovery.*` (mass reschedule/communication and automation autonomy;
+owner decision pending), cross-tenant `identity_exchange.*` (privacy decision
+pending), the historical `operational_copilot.*` surface, subject-only commands
+without a staff or holder path (`queue.join|leave|status`, `reminders.*`),
+`queue.manage_intake` (no HTTP operation), `identity.link_self` (self-service) and
+`staff.plan_authority` (satisfied by `staff.manage_authority`). v11 has 104 policy
+grants; a fresh native root holds 112 active grants.
+
+Agent execution is a separate ceiling: an AGENT may execute an operation only when
+its capability has a risk class (`agent_policy_http` denies unclassified ones).
+Together with v11, `parties.add_contact_point`, `parties.add_document`,
+`parties.deactivate_contact_point` (restored by rollback), `requests.cancel` and
+`queue.leave` are classified `reversible_write`. Commands that stay unclassified are
+listed with reasons in `AGENT_UNCLASSIFIED_COMMANDS` of the same oracle.
+
+Migration `0017_tenant_controller_v11` inserts one catalog row (v10 grants plus the
+delta), widens both adoption target constraints to v6-v11 and re-creates the
+consent/apply definer functions from their installed text through unique anchors:
+new consent targets v11 from v1-v10 sources, apply admits v1-v10→v11 while every
+already-recorded consent keeps its target, and v11 self-adoption is rejected
+(`55000`). No existing principal, grant, root fact or consent is changed; downgrade
+is refused. Existing businesses obtain v11 only through the dual-consent adoption
+(root consent `POST /v1/controller-policy-adoptions`, platform apply
+`POST /v1/platform/controller-policy-adoptions/{id}:apply`).
+
+Proof: `tests/db/test_initial_controller_policy.py` (exact v11 delta against the
+reviewed oracle, fresh-root counts), `tests/db/test_tenant_controller_v9_adoption.py`
+(v8/v9/v10→v11 exact deltas, v11 self-adoption rejected),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v10 sources over HTTP) and
+`tests/architecture/test_owner_authority_coverage.py`, which fails when a runtime
+tenant capability is neither owner authority nor a documented exclusion, or a
+runtime tenant command is neither agent-classified nor a documented exclusion — so
+this class of gap cannot silently return. Adding a new tenant capability therefore
+requires an explicit decision: a new policy version or a reasoned exclusion.
