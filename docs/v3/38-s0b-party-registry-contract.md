@@ -96,8 +96,13 @@ Commands (semantic, idempotent via standard replay keys):
   not by convention.
 
 Operator-granted correction commands (week-1 front-desk reality: facts get corrected).
-All four are grant-gated like every other capability, are **never granted to bot
-principals** (§5), are audited and idempotent via standard replay keys, and emit no
+All four are grant-gated like every other capability. Originally none was granted to
+bot principals (§5); owner decision 2026-11-10 («el asistente trabaja como el personal»):
+`parties.rename` and its undo `parties.rollback_identity` are classified
+`reversible_write`, so an AGENT may hold them when the business grants them (the
+assistant corrects a client's name on the client's word, scoped to the sender's own
+Party by the agent). `add_document` and the deactivations stay unclassified for agents.
+They are audited and idempotent via standard replay keys, and emit no
 outbox events (`parties.register` remains the only outbox emitter — its
 `party.registered.v1` payload contract is `party_id`, `display_name`,
 `contact_point_count`: consumer-visible, PII-minimal by decision). Party

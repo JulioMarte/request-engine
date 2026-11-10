@@ -49,6 +49,9 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "parties.rename",
         CapabilityExposure.PUBLIC,
         "Correct the display name of a person Party.",
+        # Owner decision 2026-11-10: the assistant works like staff, so it may correct a
+        # client's name too; reversible (parties.rollback_identity) and audited.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.add_document",
@@ -69,6 +72,8 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "parties.rollback_identity",
         CapabilityExposure.PUBLIC,
         "Restore a person Party's identity from a prior recorded revision.",
+        # The undo of a correction, available to whoever may correct (staff or assistant).
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "identity_exchange.publish",
