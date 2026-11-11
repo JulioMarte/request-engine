@@ -27,6 +27,7 @@ from request_engine.modules.tenancy.adapters.db.party_registry_reader import (
 from request_engine.modules.tenancy.adapters.db.party_revision_history_reader import (
     PostgresPartyRevisionHistoryReader,
 )
+from request_engine.modules.tenancy.adapters.db.sender_parties import PostgresSenderParties
 from request_engine.modules.tenancy.api.party_administrative_identifier_errors import (
     add_party_administrative_identifier_error_handlers,
 )
@@ -111,6 +112,7 @@ def install_party_registry_http(
         holder_handler=PostgresHolderRepresentations(session_factory),
         register_handler=commands,
         links_reader=PostgresPartyLinkReader(session_factory),
+        sender_parties=PostgresSenderParties(session_factory),
         authenticated_actor=authenticated_actor,
     )
     app.include_router(router)

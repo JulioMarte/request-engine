@@ -115,6 +115,23 @@ class HolderRepresentationGrant:
 
 
 @dataclass(frozen=True, slots=True)
+class SenderParty:
+    """A Party the attested sender may act as or book for (``parties_list_mine``).
+
+    ``holder``: the current possessor of the sender's own number (name shown);
+    ``attestable``: the single record the next attested command would make the possessor
+    (name withheld until then: a number reception mistyped must not reveal a stranger);
+    ``listed``: another record listing the number, returned only when its name fits the
+    name the sender gave (book only).
+    """
+
+    party_id: UUID
+    relation: str
+    display_name: str | None
+    name_matches: bool | None
+
+
+@dataclass(frozen=True, slots=True)
 class OwnRepresentation:
     """A current Representation seen from the attested sender's own Party.
 

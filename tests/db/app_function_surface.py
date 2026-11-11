@@ -192,6 +192,11 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
     ),
     # 0018: "the patient can confirm for themselves" (narrows booked-by); read-only, RLS.
     "request_engine.party_holds_own_contact(p_organization_id uuid, p_party_id uuid)",
+    # 0020: a lapsed or staff-withdrawn number attests and books for nobody; read-only, RLS.
+    (
+        "request_engine.contact_value_untrusted(p_organization_id uuid, p_channel text, "
+        "p_normalized_value text)"
+    ),
     "request_engine.lookup_active_service_classification(p_key text)",
     "request_engine.lookup_service_classification(p_id uuid)",
     (

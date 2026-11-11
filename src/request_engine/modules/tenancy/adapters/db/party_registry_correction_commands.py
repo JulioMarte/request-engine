@@ -23,7 +23,7 @@ from request_engine.modules.tenancy.adapters.db.party_registry_store import (
 )
 from request_engine.modules.tenancy.adapters.db.party_registry_views import document_by_id
 from request_engine.modules.tenancy.application.commands import add_party_document, rename_party
-from request_engine.modules.tenancy.application.errors import PartyNotFound
+from request_engine.modules.tenancy.application.errors import HolderContactRequired, PartyNotFound
 from request_engine.modules.tenancy.contracts.party_registry import (
     PartyDocumentInput,
     PartyIdentityDocument,
@@ -43,6 +43,52 @@ _RENAME_PARTY_SQL = text(
 )
 
 
+_ATTEST_SQL = text(
+    "SELECT request_engine.attest_inbound_contact_possession("
+    ":organization_id, :channel, :value, :principal_id)"
+)
+# The renamed Party must currently hold the sender's own number (possession current, own,
+# active); locked FOR SHARE before the Party, the same order as holder grants.
+_SENDER_HOLDS_SQL = text(
+    """
+    SELECT cp.id
+    FROM request_engine.party_contact_points cp
+    WHERE cp.organization_id = :organization_id
+      AND cp.party_id = :party_id
+      AND cp.channel = :channel
+      AND cp.normalized_value = :value
+      AND cp.possession_verified_at IS NOT NULL
+      AND request_engine.contact_possession_is_current(
+              cp.possession_method, cp.possession_last_attested_at)
+      AND cp.active
+      AND cp.belongs_to_party_id IS NULL
+    FOR SHARE OF cp
+    """
+)
+
+
+async def _require_sender_holds(
+    session: AsyncSession, command: rename_party.RenamePartyCommand
+) -> None:
+    """A rename from a channel adapter only touches the sender's own record (finding 4)."""
+
+    contact = command.holder_contact
+    if contact is None:
+        return
+    params = {
+        "organization_id": command.organization_id,
+        "channel": contact.channel,
+        "value": contact.normalized_value,
+    }
+    # E5: a command from the number first records/refreshes its channel possession.
+    await session.execute(_ATTEST_SQL, {**params, "principal_id": command.principal_id})
+    held = (
+        await session.execute(_SENDER_HOLDS_SQL, {**params, "party_id": command.party_id})
+    ).first()
+    if held is None:
+        raise HolderContactRequired()
+
+
 class PostgresPartyCorrectionCommands:
     def __init__(self, session_factory: SessionFactory) -> None:
         self._session_factory = session_factory
@@ -54,6 +100,8 @@ class PostgresPartyCorrectionCommands:
         )
 
         async def mutate(session: AsyncSession, idempotency_id: UUID) -> RegisteredParty:
+            if command.holder_contact is not None:
+                await _require_sender_holds(session, command)
             await lock_party(session, command.organization_id, command.party_id)
             await session.execute(
                 _RENAME_PARTY_SQL,

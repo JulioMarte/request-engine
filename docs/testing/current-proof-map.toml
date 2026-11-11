@@ -1071,3 +1071,8 @@ evidence = ["contract"]
 guarantee = "INV-WORKER-001"
 path = "tests/e2e/test_patient_notice_hardening.py"
 evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/e2e/test_contact_possession_hardening_http.py"
+evidence = ["invariant", "adversarial"]

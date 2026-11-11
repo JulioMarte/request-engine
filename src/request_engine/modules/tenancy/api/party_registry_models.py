@@ -18,6 +18,16 @@ class PartyContactPointInputModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     channel: str = Field(min_length=1, max_length=64)
     value: str = Field(min_length=1, max_length=256)
+    listed_for_another: bool | None = Field(
+        default=None,
+        description=(
+            "True when the number belongs to somebody else (the person who wrote, a "
+            "parent) and is saved here only to reach this Party: it never becomes this "
+            "Party's own number, never gives possession and only lets that number book "
+            "for this Party. Required (true or false) when a channel adapter registers "
+            "the attested sender's own number (X-RE-Inbound-Contact)."
+        ),
+    )
 
 
 class PartyDocumentInputModel(BaseModel):
@@ -39,6 +49,10 @@ class AddPartyContactPointBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     channel: str = Field(min_length=1, max_length=64)
     value: str = Field(min_length=1, max_length=256)
+    listed_for_another: bool = Field(
+        default=False,
+        description="The number belongs to somebody else («número de otra persona»).",
+    )
 
 
 class RenamePartyBody(BaseModel):
@@ -68,6 +82,7 @@ class PartyContactPointView(BaseModel):
     belongs_to_party_id: UUID | None = None
     possession_verified: bool = False
     possession_verified_at: datetime | None = None
+    listed_for_another: bool = False
 
     @classmethod
     def from_contract(cls, contact_point: PartyContactPoint) -> "PartyContactPointView":
@@ -81,6 +96,7 @@ class PartyContactPointView(BaseModel):
             belongs_to_party_id=contact_point.belongs_to_party_id,
             possession_verified=contact_point.possession_verified,
             possession_verified_at=contact_point.possession_verified_at,
+            listed_for_another=contact_point.listed_for_another,
         )
 
 

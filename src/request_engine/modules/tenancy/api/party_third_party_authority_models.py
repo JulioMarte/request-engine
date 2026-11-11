@@ -20,6 +20,7 @@ from request_engine.modules.tenancy.contracts.party_links import (
     PartyRepresentationAuthorityKind,
     PartyRepresentationGrantSource,
     PartyRepresentationScope,
+    SenderParty,
 )
 
 _TEXT = Field(min_length=1, max_length=500)
@@ -201,14 +202,12 @@ class PartyLinksView(BaseModel):
 
 class HolderRepresentationGrantView(BaseModel):
     representative_party_id: UUID
-    representative_created: bool
     representations: tuple[PartyRepresentationView, ...]
 
     @classmethod
     def from_contract(cls, grant: HolderRepresentationGrant) -> "HolderRepresentationGrantView":
         return cls(
             representative_party_id=grant.representative_party_id,
-            representative_created=grant.representative_created,
             representations=tuple(
                 PartyRepresentationView.from_contract(r) for r in grant.representations
             ),
@@ -243,3 +242,35 @@ class OwnRepresentationView(BaseModel):
 
 class OwnRepresentationListView(BaseModel):
     items: tuple[OwnRepresentationView, ...]
+
+
+class SenderPartyView(BaseModel):
+    party_id: UUID
+    relation: Literal["holder", "attestable", "listed"]
+    display_name: str | None = Field(
+        description="Shown for the holder and for a listed record the sender named; null "
+        "for an attestable record (not proven yet)."
+    )
+    name_matches: bool | None = Field(
+        description="Whether the record fits the `name` the sender gave (null without it)."
+    )
+
+    @classmethod
+    def from_contract(cls, item: SenderParty) -> "SenderPartyView":
+        relation: Literal["holder", "attestable", "listed"] = (
+            "holder"
+            if item.relation == "holder"
+            else "attestable"
+            if item.relation == "attestable"
+            else "listed"
+        )
+        return cls(
+            party_id=item.party_id,
+            relation=relation,
+            display_name=item.display_name,
+            name_matches=item.name_matches,
+        )
+
+
+class SenderPartyListView(BaseModel):
+    items: tuple[SenderPartyView, ...]

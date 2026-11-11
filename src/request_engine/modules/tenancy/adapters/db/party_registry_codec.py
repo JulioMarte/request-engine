@@ -36,6 +36,7 @@ class ContactPointAuthorityFields(TypedDict):
     role: str
     belongs_to_party_id: UUID | None
     possession_verified_at: datetime | None
+    listed_for_another: bool
 
 
 def contact_point_authority_from_row(row: RowMapping) -> ContactPointAuthorityFields:
@@ -45,6 +46,7 @@ def contact_point_authority_from_row(row: RowMapping) -> ContactPointAuthorityFi
         "role": cast(str, row.get("role") or "primary"),
         "belongs_to_party_id": cast(UUID | None, row.get("belongs_to_party_id")),
         "possession_verified_at": cast(datetime | None, row.get("possession_verified_at")),
+        "listed_for_another": bool(row.get("listed_for_another") or False),
     }
 
 
@@ -59,6 +61,7 @@ def contact_point_authority_to_json(item: PartyContactPoint) -> dict[str, object
             if item.possession_verified_at is not None
             else None
         ),
+        "listed_for_another": item.listed_for_another,
     }
 
 
@@ -73,6 +76,7 @@ def contact_point_authority_from_json(item: dict[str, object]) -> ContactPointAu
         "possession_verified_at": (
             datetime.fromisoformat(possessed_at) if possessed_at is not None else None
         ),
+        "listed_for_another": bool(item.get("listed_for_another") or False),
     }
 
 

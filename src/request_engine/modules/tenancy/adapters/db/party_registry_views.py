@@ -36,7 +36,7 @@ async def load_party_views(
             await session.execute(
                 text(
                     "SELECT id, party_id, channel, normalized_value, verified, source_kind, "
-                    "role, belongs_to_party_id, possession_verified_at "
+                    "role, belongs_to_party_id, possession_verified_at, listed_for_another "
                     "FROM request_engine.party_contact_points "
                     "WHERE organization_id = :organization_id AND active "
                     "AND party_id = ANY(:party_ids) ORDER BY created_at, id"

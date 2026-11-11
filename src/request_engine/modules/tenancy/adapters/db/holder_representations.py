@@ -46,7 +46,6 @@ from request_engine.modules.tenancy.application.errors import (
     PartyAuthorityInputInvalid,
     PartyRepresentationExists,
     PartyRepresentationNotFound,
-    RepresentativeAmbiguous,
 )
 from request_engine.modules.tenancy.contracts.party_links import (
     HolderRepresentationGrant,
@@ -96,15 +95,31 @@ _ATTEST_SQL = text(
     "SELECT request_engine.attest_inbound_contact_possession("
     ":organization_id, :channel, :value, :principal_id)"
 )
+# One instant for both bounds: two clock_timestamp() calls made the 90-day CHECK
+# (valid_until <= valid_from + 90 days) fail by microseconds (review 2026-11-10, finding 5).
 _INSERT_SQL = text(
     "INSERT INTO request_engine.party_representations"
     " (organization_id, representative_party_id, represented_party_id, scope_key,"
     "  authority_kind, grant_source, granted_by_principal_id, provenance_reference,"
-    "  valid_until)"
-    " VALUES (:organization_id, :representative_party_id, :represented_party_id, :scope_key,"
+    "  valid_from, valid_until, representative_given_name)"
+    " SELECT :organization_id, :representative_party_id, :represented_party_id, :scope_key,"
     "  'authorized_contact', 'holder_channel', :principal_id, :provenance,"
-    "  clock_timestamp() + make_interval(days => :valid_days))"
+    "  now_.t, now_.t + make_interval(days => :valid_days), :given_name"
+    " FROM (SELECT clock_timestamp() AS t) now_"
     f" RETURNING {REPRESENTATION_COLUMNS}"
+)
+# An authorization that ran out stays 'active' (there is no sweeper) and its partial unique
+# index would refuse the same scope again: close it first (review 2026-11-10, finding 6).
+_CLOSE_EXPIRED_SQL = text(
+    "UPDATE request_engine.party_representations"
+    " SET status = 'revoked', revoked_at = clock_timestamp(),"
+    " revoked_by_principal_id = :principal_id,"
+    " revocation_reason = 'expired; replaced by a new authorization from the holder'"
+    " WHERE organization_id = :organization_id"
+    " AND representative_party_id = :representative_party_id"
+    " AND represented_party_id = :represented_party_id"
+    " AND scope_key = :scope_key AND status = 'active'"
+    " AND valid_until <= clock_timestamp()"
 )
 _LOCK_OWN_SQL = text(
     f"SELECT {REPRESENTATION_COLUMNS} FROM request_engine.party_representations"
@@ -125,7 +140,13 @@ _OWN_SQL = text(
            pr.revision,
            CASE WHEN pr.represented_party_id = :party_id THEN 'granted' ELSE 'received' END
                AS direction,
-           other.id AS other_party_id, other.display_name AS other_display_name
+           other.id AS other_party_id,
+           -- The holder sees the name they gave, never the clinic's record of whoever
+           -- holds that number (review 2026-11-10, finding 3).
+           CASE WHEN pr.represented_party_id = :party_id
+                     AND pr.representative_given_name IS NOT NULL
+                THEN pr.representative_given_name
+                ELSE other.display_name END AS other_display_name
     FROM request_engine.party_representations pr
     JOIN request_engine.parties other
       ON other.organization_id = pr.organization_id
@@ -221,9 +242,12 @@ class PostgresHolderRepresentations:
                         _params(command.organization_id, command.representative_contact),
                     )
                 ).all()
-                if len(listers) > 1:
-                    raise RepresentativeAmbiguous()
-                representative_party_id = cast(UUID, listers[0][0]) if listers else None
+                # Several Parties list the number and none holds it: a new person with the
+                # name the holder gave, exactly like an unknown number. Answering
+                # differently would tell the holder that the clinic knows that number
+                # (review 2026-11-10, finding 3); the new Party acts only once it holds
+                # its own number.
+                representative_party_id = cast(UUID, listers[0][0]) if len(listers) == 1 else None
         if representative_party_id == holder_party_id:
             raise PartyAuthorityInputInvalid("a holder cannot authorize themselves")
         return HolderGrantResolution(
@@ -262,6 +286,16 @@ class PostgresHolderRepresentations:
             created: list[PartyRepresentation] = []
             try:
                 for scope in scopes:
+                    await session.execute(
+                        _CLOSE_EXPIRED_SQL,
+                        {
+                            "organization_id": command.organization_id,
+                            "representative_party_id": representative_party_id,
+                            "represented_party_id": holder_party_id,
+                            "scope_key": scope,
+                            "principal_id": command.principal_id,
+                        },
+                    )
                     row = (
                         (
                             await session.execute(
@@ -274,6 +308,7 @@ class PostgresHolderRepresentations:
                                     "principal_id": command.principal_id,
                                     "provenance": provenance,
                                     "valid_days": command.valid_days,
+                                    "given_name": command.representative_display_name.strip(),
                                 },
                             )
                         )

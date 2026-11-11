@@ -376,19 +376,11 @@ async def _listed_contact_authority(
                       AND cp.normalized_value = :value
                       AND cp.active
                       AND subject.active
-                      -- A possession that lapsed after 180 days of silence marks a
-                      -- possibly recycled number: it books for nobody (E5).
-                      AND NOT EXISTS (
-                          SELECT 1
-                          FROM request_engine.party_contact_points lapsed
-                          WHERE lapsed.organization_id = cp.organization_id
-                            AND lapsed.channel = cp.channel
-                            AND lapsed.normalized_value = cp.normalized_value
-                            AND lapsed.possession_verified_at IS NOT NULL
-                            AND NOT request_engine.contact_possession_is_current(
-                                    lapsed.possession_method,
-                                    lapsed.possession_last_attested_at)
-                      )
+                      -- A possession that lapsed after 180 days of silence (possibly
+                      -- recycled) or that staff withdrew marks a number nobody may be
+                      -- presumed to hold: it books for nobody (E5, migration 0020).
+                      AND NOT request_engine.contact_value_untrusted(
+                              cp.organization_id, cp.channel, cp.normalized_value)
                     ORDER BY cp.created_at, cp.id
                     LIMIT 1
                     FOR SHARE OF cp, subject

@@ -252,6 +252,16 @@ THIRD_PARTY_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
         ),
     ),
     PublicHttpOperation(
+        "parties.list_mine",
+        "GET",
+        "/v1/parties/mine",
+        "parties.lookup",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe("/v1/parties/mine"),
+    ),
+    PublicHttpOperation(
         "parties.representations_list_mine",
         "GET",
         "/v1/parties/representations/mine",

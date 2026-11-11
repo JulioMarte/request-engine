@@ -8,6 +8,7 @@ from request_engine.modules.tenancy.contracts.party_registry import (
     PartySourceKind,
     RegisteredParty,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,9 @@ class RenamePartyCommand:
     source_kind: PartySourceKind | None = None
     platform: str | None = None
     technical_principal_id: UUID | None = None
+    # With a channel adapter's attested sender, only the Party that currently holds
+    # that number may be renamed (review 2026-11-10, finding 4).
+    holder_contact: InboundContact | None = None
 
 
 class RenamePartyHandler(Protocol):

@@ -3,7 +3,7 @@
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
 `0010_third_party_consent`, `0011_holder_secretary_authority`,
 `0012_holder_request_authority`, `0013_holder_waitlist_authority`,
-`0018_holder_authorization`, `0019_tenant_controller_v12`; T0+T1 below). Product direction:
+`0018_holder_authorization`, `0019_tenant_controller_v12`, `0020_possession_hardening`; T0+T1 and the security review below). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
@@ -35,10 +35,12 @@ executes the change with the holder's authority.
 
 1. **Grants.** Add `channels.attest_inbound_contact`, `requests.request_third_party_consent`,
    `requests.respond_third_party_consent`, `requests.read_third_party_consent`,
-   `appointments.read_own`, `parties.read_relationships`, `parties.authorize_representative`
-   and `parties.read_own_representations` to the agent's authority and policy. Since T0
-   (owner decision 2026-11-10) the patient agent does **not** hold
-   `appointments.subject_override` (all are delegable from owner policy v12).
+   `appointments.read_own`, `parties.lookup` (for `parties_list_mine`),
+   `parties.authorize_representative` and `parties.read_own_representations` to the agent's
+   authority and policy. Since T0 (owner decision 2026-11-10) the patient agent does **not**
+   hold `appointments.subject_override` (all are delegable from owner policy v12), nor, since
+   the 2026-11-11 review, `parties.read_relationships` (staff-only) or
+   `parties.add_contact_point` (unused).
 2. **Every appointment command for a customer** (`appointments_book`,
    `appointments_cancel`, `appointments_reschedule`): send
    `X-RE-Inbound-Contact: whatsapp:<sender E.164>`, copied from the `apps/channels`
@@ -230,6 +232,55 @@ Product design: `request-engine-app/docs/planes/datos-entre-clinicas-terceros-av
   `already_reviewed`, or another status), `404 consent_target_not_found`. Staff change the
   appointment with the normal panel commands. The requester is never told whether a
   request existed (E3 stays `202`); the agent tells them a neutral text and hands off.
+
+## Security review of T0+T1 (migration `0020_possession_hardening`, 2026-11-11)
+
+An independent review found that the «own number» attestation could be won by the wrong
+person. Fixes (proof: `tests/e2e/test_contact_possession_hardening_http.py`):
+
+* **Number saved for somebody else.** `party_contact_points.listed_for_another` (body field
+  of `parties_register` contact points and of `parties_add_contact_point`) marks a number
+  saved on a Party only to reach it: it belongs to the person who wrote, or to a parent. Such
+  a row is never an E5 candidate and can never carry possession (CHECK); `listed_contact`
+  (book only) still matches it. With `X-RE-Inbound-Contact`, registering the sender's own
+  number **requires** the field (`true` = the Party is somebody else, «para mi hija Ana»;
+  `false` = the sender), else `422 party_registry_input_invalid`. Before this, an
+  unregistered mother booking for her daughter became the possessor of the daughter's
+  record (holder authority over her). When the mother registers herself, her own row is the
+  single eligible candidate and becomes the possessor. Staff verifying possession of a row
+  clears the mark.
+* **Withdrawal blocks the number.** `parties_withdraw_contact_possession` now sets
+  `possession_blocked_at`: while an active row of the value carries it and nobody possesses
+  the value, attestation records nothing and the value books for nobody
+  (`request_engine.contact_value_untrusted`, also used by `listed_contact`), until staff
+  verify a row. Before, withdrawal erased the lapsed marker and the next writer of a recycled
+  number got possession.
+* **Parties of the sender.** `parties_list_mine` — `GET /v1/parties/mine?name=` (capability
+  `parties.lookup`, header required, read only, `no-store`): `[]` for an untrusted value;
+  `holder` (current possessor, name shown); `attestable` (the single record the next attested
+  command would make the possessor, **name withheld**: a number reception mistyped must not
+  reveal a stranger); `listed` (another record listing the number, only when `name` fits;
+  book only). `name_matches` tells whether a record fits the given name. The assistant uses
+  it instead of `parties_lookup` by the sender's number.
+* **Rename by the sender.** `parties_rename` with the header attests first and then renames
+  only the Party that currently holds the sender's number (`403 holder_contact_required`).
+* **Holder authorizations reveal nothing.** The holder's list shows the name the holder gave
+  (`party_representations.representative_given_name`), never the clinic's record of that
+  number; the grant response no longer carries `representative_created`; a number several
+  Parties list and nobody holds is treated like an unknown number (new person, `201`), so
+  `409 representative_ambiguous` no longer exists. `valid_from` and `valid_until` come from
+  one instant (the 90-day CHECK used to fail by microseconds), and an expired authorization
+  of the same pair and scope is closed (revoked, reason recorded) before a new one.
+* **Relationships list is staff-only.** `parties_relationships_list` refuses an AGENT
+  (`403 party_authority_staff_only`), as documented in the staff table above; the assistant
+  never used it and no longer requests `parties.read_relationships`.
+
+Residual risk (owner decision pending): a number reception registers **without** marking it
+«número de otra persona» (a child with the parent's number, or a mistyped number) still
+becomes possessed by whoever first writes from it with an attested command. The assistant
+mitigates it (it never books «para» somebody on an `attestable` record and only uses an
+`attestable` record for the sender when the name the sender gives fits), and reception can
+mark the number at registration; the full fix is possession by one-time code (F2).
 
 ## Not in F1 (pending decisions or later phases)
 

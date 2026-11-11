@@ -49,7 +49,7 @@ _POSSESSION_CAPABILITY = "parties.verify_contact_possession"
 _POSSESSION_HOLDER_UNIQUE = "party_contact_points_possession_holder_uq"
 _CONTACT_COLUMNS = (
     "id, party_id, channel, normalized_value, verified, source_kind, active,"
-    " role, belongs_to_party_id, possession_verified_at"
+    " role, belongs_to_party_id, possession_verified_at, listed_for_another"
 )
 
 _LOCK_CONTACT_SQL = text(
@@ -68,14 +68,20 @@ _VERIFY_POSSESSION_SQL = text(
     "UPDATE request_engine.party_contact_points"
     " SET possession_verified_at = clock_timestamp(), possession_method = 'staff_attested',"
     " possession_verified_by_principal_id = :principal_id,"
-    " possession_provenance = :provenance, verified = true, updated_at = clock_timestamp()"
+    " possession_provenance = :provenance, verified = true, updated_at = clock_timestamp(),"
+    # Staff checked it: the number is this Party's own (clears «número de otra persona»
+    # and a block left by an earlier withdrawal, migration 0020).
+    " listed_for_another = false, possession_blocked_at = NULL"
     " WHERE organization_id = :organization_id AND id = :contact_point_id"
     f" RETURNING {_CONTACT_COLUMNS}"
 )
+# Withdrawal blocks channel attestation of this value until staff verify a row again: a
+# lost or recycled number must not attach to whoever writes from it next (migration 0020).
 _WITHDRAW_POSSESSION_SQL = text(
     "UPDATE request_engine.party_contact_points"
     " SET possession_verified_at = NULL, possession_method = NULL,"
     " possession_verified_by_principal_id = NULL, possession_provenance = NULL,"
+    " possession_last_attested_at = NULL, possession_blocked_at = clock_timestamp(),"
     " updated_at = clock_timestamp()"
     " WHERE organization_id = :organization_id AND id = :contact_point_id"
     f" RETURNING {_CONTACT_COLUMNS}"

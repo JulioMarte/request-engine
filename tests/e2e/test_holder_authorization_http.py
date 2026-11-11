@@ -371,7 +371,7 @@ async def test_holder_authorizes_and_revokes_from_their_own_number(
         granted = await grant(PEDRO)
         assert granted.status_code == 201, granted.text
         body = granted.json()
-        assert body["representative_created"] is True
+        assert "representative_created" not in body  # review 2026-11-10, finding 3
         rows = body["representations"]
         assert sorted(r["scope_key"] for r in rows) == ["appointments.book", "appointments.manage"]
         for row in rows:
@@ -381,7 +381,8 @@ async def test_holder_authorizes_and_revokes_from_their_own_number(
             span = datetime.fromisoformat(row["valid_until"]) - datetime.fromisoformat(
                 row["valid_from"]
             )
-            assert timedelta(days=89, hours=23) < span <= timedelta(days=90)
+            # One instant for both bounds (review 2026-11-10, finding 5).
+            assert span == timedelta(days=90)
         ana = UUID(body["representative_party_id"])
         assert e2e_admin_conn.execute(
             "SELECT display_name FROM request_engine.parties WHERE id = %s", (ana,)

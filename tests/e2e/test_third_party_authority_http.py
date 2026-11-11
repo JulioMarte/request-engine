@@ -394,7 +394,7 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         )
         assert revoked.status_code == 200, revoked.text
         listed = await client.get(
-            f"/v1/parties/{world.mia}/relationships", headers=_headers("agent")
+            f"/v1/parties/{world.mia}/relationships", headers=_headers("staff")
         )
         assert listed.status_code == 200, listed.text
         assert [r["status"] for r in listed.json()["representations"]] == ["revoked"]

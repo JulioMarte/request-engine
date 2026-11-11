@@ -18,6 +18,9 @@ class PartySourceKind(StrEnum):
 class PartyContactPointInput:
     channel: str
     value: str
+    # The number is saved on this Party for contact only: it belongs to somebody else
+    # (the person who wrote, a parent). Never possession-eligible (migration 0020).
+    listed_for_another: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +41,7 @@ class PartyContactPoint:
     role: str = "primary"
     belongs_to_party_id: UUID | None = None
     possession_verified_at: datetime | None = None
+    listed_for_another: bool = False
 
     @property
     def possession_verified(self) -> bool:

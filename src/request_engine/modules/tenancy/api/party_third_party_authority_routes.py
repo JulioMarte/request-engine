@@ -2,8 +2,8 @@
 
 Staff commands (classification, possession, relationships, Representations)
 are HUMAN-only: holding the capability is necessary but an AGENT/INTEGRATION
-principal can never record authority facts. The read is open to any principal
-kind that holds `parties.read_relationships`. Path identifiers map verbatim
+principal can never record authority facts. The staff read of a Party's links
+(`parties.read_relationships`) is HUMAN-only too. Path identifiers map verbatim
 into application commands; organization and principal come from ActorContext.
 """
 
@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from request_engine.modules.tenancy.api.party_registry_dependencies import (
     IdempotencyKey,
@@ -32,6 +32,8 @@ from request_engine.modules.tenancy.api.party_third_party_authority_models impor
     PartyRepresentationView,
     RecordPartyRelationshipBody,
     RevokeRepresentationByHolderBody,
+    SenderPartyListView,
+    SenderPartyView,
     VerifyContactPossessionBody,
     WithdrawalReasonBody,
 )
@@ -78,12 +80,13 @@ _REPRESENTATIONS = "parties.manage_representations"
 _READ = "parties.read_relationships"
 _HOLDER = "parties.authorize_representative"
 _READ_OWN = "parties.read_own_representations"
+_LOOKUP = "parties.lookup"
 # Only the owner-specific outcomes; 400/403/422 keep the platform's standard responses.
 _HOLDER_ERRORS: dict[str, dict[int | str, dict[str, object]]] = {
     "parties_representation_grant_by_holder": {
         409: {
             "model": ErrorEnvelope,
-            "description": "party_representation_exists or representative_ambiguous",
+            "description": "party_representation_exists",
         },
     },
     "parties_representation_revoke_by_holder": {
@@ -132,6 +135,7 @@ def add_party_third_party_authority_routes(
     holder_handler: representations.HolderRepresentationHandler,
     register_handler: RegisterPartyHandler,
     links_reader: party_links.PartyLinksReader,
+    sender_parties: party_links.SenderPartiesReader,
     authenticated_actor: ActorDependency,
 ) -> None:
     async def classify_route(
@@ -302,7 +306,9 @@ def add_party_third_party_authority_routes(
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         response: Response,
     ) -> PartyLinksView:
-        require_capability(actor, _READ)
+        # Staff-only like the commands (third-party-identity.md): it names every
+        # relationship and representative of a client; the assistant never needs it.
+        require_staff(actor, _READ)
         links = await party_links.read_party_links(
             links_reader,
             party_links.PartyLinksQuery(organization_id=actor.organization_id, party_id=party_id),
@@ -385,6 +391,21 @@ def add_party_third_party_authority_routes(
             items=tuple(OwnRepresentationView.from_contract(item) for item in items)
         )
 
+    async def list_sender_parties_route(
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        response: Response,
+        inbound_contact: InboundContactHeader = None,
+        name: Annotated[str | None, Query(min_length=1, max_length=120)] = None,
+    ) -> SenderPartyListView:
+        require_capability(actor, _LOOKUP)
+        response.headers["Cache-Control"] = "no-store"
+        items = await sender_parties.list_sender_parties(
+            actor.organization_id,
+            _require_sender(inbound_contact, actor),
+            name.strip() if name and name.strip() else None,
+        )
+        return SenderPartyListView(items=tuple(SenderPartyView.from_contract(i) for i in items))
+
     holder_routes: tuple[
         tuple[str, Callable[..., Awaitable[object]], str, str, str, type, int], ...
     ] = (
@@ -396,6 +417,15 @@ def add_party_third_party_authority_routes(
             "POST",
             HolderRepresentationGrantView,
             status.HTTP_201_CREATED,
+        ),
+        (
+            "/mine",
+            list_sender_parties_route,
+            _LOOKUP,
+            "parties_list_mine",
+            "GET",
+            SenderPartyListView,
+            status.HTTP_200_OK,
         ),
         (
             "/representations/mine",

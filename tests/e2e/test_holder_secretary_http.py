@@ -277,7 +277,9 @@ async def test_channel_possession_booked_by_and_holder_listing(
             json={
                 "party_kind": "person",
                 "display_name": "Pedro",
-                "contact_points": [{"channel": "whatsapp", "value": PEDRO}],
+                "contact_points": [
+                    {"channel": "whatsapp", "value": PEDRO, "listed_for_another": False}
+                ],
             },
             headers=_h("agent", PEDRO, key=True),
         )
@@ -311,7 +313,9 @@ async def test_channel_possession_booked_by_and_holder_listing(
             json={
                 "party_kind": "person",
                 "display_name": "Nuevo dueño del número",
-                "contact_points": [{"channel": "whatsapp", "value": JUAN}],
+                "contact_points": [
+                    {"channel": "whatsapp", "value": JUAN, "listed_for_another": False}
+                ],
             },
             headers=_h("agent", JUAN, key=True),
         )

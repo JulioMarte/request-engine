@@ -36,6 +36,7 @@ from request_engine.modules.tenancy.contracts.party_registry import (
     PartyContactPointInput,
     PartyDocumentInput,
 )
+from request_engine.modules.tenancy.domain.party_identity import normalize_party_contact_value
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
@@ -50,6 +51,28 @@ class InboundContactAttestation(Protocol):
     async def attest(
         self, *, organization_id: UUID, principal_id: UUID, contact: InboundContact
     ) -> UUID | None: ...
+
+
+def _require_explicit_sender_ownership(body: RegisterPartyBody, sender: InboundContact) -> None:
+    """A channel adapter must say whose number the sender's own number is (migration 0020).
+
+    «Para mi hija Ana» registers Ana with the number that writes: unless that row is marked
+    ``listed_for_another``, the next attested message would make the sender the possessor of
+    Ana's record (holder authority over Ana). Fail closed instead of guessing.
+    """
+
+    for item in body.contact_points:
+        if item.listed_for_another is not None or item.channel != sender.channel:
+            continue
+        try:
+            normalized = normalize_party_contact_value(item.channel, item.value)
+        except ValueError:
+            continue  # the command reports the malformed value
+        if normalized == sender.normalized_value:
+            raise PartyRegistryInputInvalid(
+                "listed_for_another is required for the sender's own number: true when "
+                "the Party being registered is somebody else, false when it is the sender"
+            )
 
 
 def add_party_registry_routes(
@@ -73,6 +96,8 @@ def add_party_registry_routes(
     ) -> RegisteredPartyView:
         require_capability(actor, "parties.register")
         sender = admit_inbound_contact(inbound_contact, actor)
+        if sender is not None:
+            _require_explicit_sender_ownership(body, sender)
         try:
             party = await register_party(
                 register_handler,
@@ -84,7 +109,9 @@ def add_party_registry_routes(
                     source_kind=source_kind(actor),
                     idempotency_key=idempotency_key,
                     contact_points=tuple(
-                        PartyContactPointInput(item.channel, item.value)
+                        PartyContactPointInput(
+                            item.channel, item.value, bool(item.listed_for_another)
+                        )
                         for item in body.contact_points
                     ),
                     documents=tuple(

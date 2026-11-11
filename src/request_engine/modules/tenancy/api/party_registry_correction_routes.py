@@ -26,6 +26,10 @@ from request_engine.modules.tenancy.application.commands import (
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 ActorDependency = Callable[[Request], Awaitable[ActorContext]]
 
@@ -42,8 +46,10 @@ def add_party_correction_routes(
         body: RenamePartyBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> RegisteredPartyView:
         require_capability(actor, "parties.rename")
+        sender = admit_inbound_contact(inbound_contact, actor)
         try:
             party = await rename_party.rename_party(
                 rename_handler,
@@ -56,6 +62,7 @@ def add_party_correction_routes(
                     source_kind=source_kind(actor),
                     platform=actor.platform,
                     technical_principal_id=actor.technical_principal_id,
+                    holder_contact=sender,
                 ),
             )
         except ValueError as error:
