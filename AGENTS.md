@@ -339,3 +339,7 @@ Exact-head GitHub CI remains merge evidence. Never claim a check passed unless i
 Repository documentation is the system of record. AGENTS files are operational maps, not duplicated architecture manuals.
 
 Historical transition/release documents may retain the tense/status of the checkpoint they document. Current maps, READMEs, CI contracts and AGENTS files must describe the present system and must not treat V3 as an active candidate freeze.
+
+## UI design rule
+
+Any change to a graphical interface in this repo (the admin console under `src/request_engine/entrypoints/http/admin_console/`) is designed with the `frontend-design` skill (`.claude/skills/frontend-design/SKILL.md`) and verified at phone and desktop sizes (owner order, 2026-11-11).
