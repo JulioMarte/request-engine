@@ -107,6 +107,8 @@ EXPECTED_TABLE_EXCEPTIONS = {
             # 0031: desk order facts (placement, priority kind), append-only.
             "queue_entry_placements",
             "queue_entry_priorities",
+            # 0033: a called turn returned to waiting, append-only.
+            "queue_entry_returns",
         ),
         (True, True, False, False, False, False, False),
     ),

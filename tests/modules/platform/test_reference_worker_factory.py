@@ -143,6 +143,7 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_priority_set.v1",
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
+        "queue.entry_returned.v1",
     }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}

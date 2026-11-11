@@ -34,6 +34,7 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         # F7g (0031): desk placement and priority kinds.
         "queue.place",
         "queue.set_priority",
+        "queue.return_to_waiting",
         "service_session.start",
         "staff.manage_own_admin_contact",
         "staff.confirm_own_admin_contact",

@@ -175,7 +175,7 @@ async def test_invited_owner_enrolls_and_creates_the_business_they_control(
         organization = business.json()
         assert organization["default_timezone"] == "America/Santo_Domingo"
         assert organization["default_locale"] == "es-DO"
-        assert organization["initial_controller_policy"] == "tenant-controller-v16"
+        assert organization["initial_controller_policy"] == "tenant-controller-v17"
         assert organization["organization_creation"]["remaining"] == 0
         again = await api.post("/v1/me/organizations", headers=create_headers, json=wizard)
         assert again.status_code == 201 and again.json() == organization

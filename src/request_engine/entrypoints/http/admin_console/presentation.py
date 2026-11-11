@@ -458,12 +458,13 @@ for _destination, _reason, _ids in (
         (
             "A queue's turn policy (ordering, remote turns by WhatsApp, caps, notice "
             "thresholds, visitor spacing) and the desk's order facts (move a turn, "
-            "urgent/preferential/visitor, F7g): the business app and the owner's bot; "
-            "owner defaults apply until stored (design fila); not part of this admin "
-            "panel yet"
+            "urgent/preferential/visitor, return a called turn to waiting, F7g): the "
+            "business app and the owner's bot; owner defaults apply until stored (design "
+            "fila); not part of this admin panel yet"
         ),
         (
             "queue_entry_place",
+            "queue_entry_return_to_waiting",
             "queue_entry_set_priority",
             "queue_service_policy_read",
             "queue_service_policy_update",

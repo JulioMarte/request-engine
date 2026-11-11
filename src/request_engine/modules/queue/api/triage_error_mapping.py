@@ -7,6 +7,7 @@ from request_engine.modules.queue.application.triage_errors import (
     QueueAnchorInvalid,
     QueueEntryAlreadyHeld,
     QueueEntryAlreadySkipped,
+    QueueEntryNotCalled,
     QueueEntryNotCurrentHead,
     QueueEntryNotWaiting,
     QueueHoldNotActive,
@@ -65,6 +66,13 @@ def triage_error(exc: QueueError) -> tuple[int, ErrorBody] | None:
             message=str(exc),
             resolution=ErrorResolution.REFRESH_AND_RETRY,
             details={"queue_entry_id": str(exc.entry_id)},
+        )
+    if isinstance(exc, QueueEntryNotCalled):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="queue_entry_not_called",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"queue_entry_id": str(exc.entry_id), "status": exc.status},
         )
     if isinstance(exc, QueueAnchorInvalid):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(

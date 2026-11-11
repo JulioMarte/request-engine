@@ -4,7 +4,10 @@ Evaluated after every call, arrival, admission or exit (outbox) and every minute
 worker's queue-day stream. Read-only except for nothing: the range a notice tells is
 logged only after Communications actually creates it (``record_told``).
 
-* ``queue_called``: the turn was called in the last 15 minutes.
+* ``queue_called``: the turn was called in the last 15 minutes. A turn the desk returned
+  to waiting (``queue_entry_return_to_waiting``) is not «called» any more; when it is
+  called again it is told again, once per call (dedupe token ``call-{returns + 1}``; a
+  turn never returned keeps the original per-purpose key).
 * ``queue_turn_next``: nobody ahead and the professional already started.
 * ``queue_turn_approaching`` (remote turns): at most ``approaching_ahead_present`` people
   ahead once the professional started, or the likely call within the client's own
@@ -154,6 +157,7 @@ async def due_turn_notices(
         policy=policy,
     )
     holds = await _active_holds(session, organization_id, queue_id, today)
+    returns = await _return_counts(session, organization_id, queue_id, today)
     notices: list[TurnNotice] = []
     for row in rows:
         entry_id = cast(UUID, row["id"])
@@ -184,7 +188,10 @@ async def due_turn_notices(
         if row["status"] == "called":
             called_at = cast(datetime, row["called_at"])
             if facts.now - called_at <= CALLED_RECENTLY:
-                notices.append(notice("queue_called", timedelta(minutes=30), {}))
+                called = notice("queue_called", timedelta(minutes=30), {})
+                if returns.get(entry_id):
+                    called = replace(called, dedupe_token=f"call-{returns[entry_id] + 1}")
+                notices.append(called)
             continue
         ahead_counts = ahead_of(order, entry_id)
         ahead = TurnsAhead(
@@ -337,6 +344,32 @@ async def _active_holds(
         )
         for row in rows
     }
+
+
+async def _return_counts(
+    session: AsyncSession, organization_id: UUID, queue_id: UUID, service_date: date
+) -> dict[UUID, int]:
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT r.queue_entry_id, count(*)
+                  FROM request_engine.queue_entry_returns r
+                  JOIN request_engine.queue_entries e
+                    ON e.organization_id = r.organization_id AND e.id = r.queue_entry_id
+                 WHERE r.organization_id = :organization_id
+                   AND e.service_queue_id = :queue_id AND e.service_date = :service_date
+                 GROUP BY r.queue_entry_id
+                """
+            ),
+            {
+                "organization_id": organization_id,
+                "queue_id": queue_id,
+                "service_date": service_date,
+            },
+        )
+    ).all()
+    return {cast(UUID, row[0]): int(row[1]) for row in rows}
 
 
 def _hold_return(

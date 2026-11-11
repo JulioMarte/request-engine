@@ -67,3 +67,12 @@ class HolderRecallHoldNotAllowed(QueueError):
         super().__init__(f"QueueEntry {entry_id}: holder recall hold not allowed: {reason}")
         self.entry_id = entry_id
         self.reason = reason
+
+
+class QueueEntryNotCalled(QueueError):
+    """Only a called turn (not yet serving) can go back to waiting."""
+
+    def __init__(self, entry_id: UUID, status: str) -> None:
+        super().__init__(f"QueueEntry {entry_id} is not called: {status}")
+        self.entry_id = entry_id
+        self.status = status

@@ -34,6 +34,7 @@ def foreign_request(
         "queue.release_recall_hold",
         "queue.place",
         "queue.set_priority",
+        "queue.return_to_waiting",
     }:
         return _s5_request(operation, actor, foreign, objects)
     if name == "queue.list":

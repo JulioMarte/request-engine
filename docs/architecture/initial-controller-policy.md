@@ -2,10 +2,11 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v16` for new organizations
-> (Alembic migration `0032_tenant_controller_v16`: v15 plus 2 delegable Queue
-> capabilities, see "v16 queue order facts (migration 0032)" below). Existing roots reach
-> v16 only through dual-consent adoption (apply accepts v1-v15→v16). v15 (migration
+> Current application code selects `tenant-controller-v17` for new organizations
+> (Alembic migration `0034_tenant_controller_v17`: v16 plus `queue.return_to_waiting`,
+> see "v17 return a called turn (migration 0034)" below). Existing roots reach v17 only
+> through dual-consent adoption (apply accepts v1-v16→v17). v16 (migration
+> `0032_tenant_controller_v16`) is v15 plus 2 delegable Queue capabilities. v15 (migration
 > `0027_tenant_controller_v15`) is v14 plus 6 delegable Queue capabilities. v14 (migration
 > `0025_tenant_controller_v14`) is v13 plus 4 delegable Booking capabilities. v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
 > T2/T3 capabilities (owner decisions 2026-11-10). v12 (migration `0019_tenant_controller_v12`) is
@@ -66,7 +67,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v16` only while creating a new native
+The application selects `tenant-controller-v17` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -529,4 +530,26 @@ role templates live in the business app (`request-engine-app/packages/roles`), n
 this repository. Proof: `tests/db/test_initial_controller_policy.py` (exact v16 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v15→v16),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v15 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v17 return a called turn (migration 0034)
+
+Live test as the secretary (2026-11-11, after v16 was adopted in development): once a
+turn was called the desk's only exit was «No se presentó» (terminal). `tenant-controller-v17`
+is immutable v16 plus exactly one delegable operational grant:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `queue.return_to_waiting` | `queue_entry_return_to_waiting`: a called patient who is not at the desk goes back to waiting (`keep_place`, `next`, `end`) |
+
+It is a separate capability rather than part of `queue.call_next` (a server-selected
+advance without a revision fence): it reverses one specific call under a revision fence.
+Like `queue.call_next` it stays unclassified for AGENT principals (physical front-desk
+action; owner decision pending). v17 has 126 policy grants; a fresh native root holds
+134 active grants. Migration `0034_tenant_controller_v17` follows the 0032 pattern
+(adoption targets v6-v17, consent targets v17 from v1-v16 sources, apply admits
+v1-v16→v17, v17 self-adoption rejected, no backfill). **The migration adopts no
+business.** Proof: `tests/db/test_initial_controller_policy.py` (exact v17 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v16→v17),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v16 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

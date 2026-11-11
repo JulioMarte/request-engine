@@ -84,4 +84,17 @@ S5_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
             body={"priority": "urgent", "expected_revision": 1},
         ),
     ),
+    PublicHttpOperation(
+        "queue.return_to_waiting",
+        "POST",
+        "/v1/queue-entries/{queue_entry_id}/return-to-waiting",
+        "queue.return_to_waiting",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            f"/v1/queue-entries/{PROBE_UUID}/return-to-waiting",
+            body={"placement": "keep_place", "expected_revision": 1},
+        ),
+    ),
 )

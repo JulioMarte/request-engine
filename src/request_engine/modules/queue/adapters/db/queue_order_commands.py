@@ -1,4 +1,4 @@
-"""Desk order commands of a waiting turn (F7g): manual placement and priority kind.
+"""Desk order commands (F7g): manual placement, priority kind and return to waiting.
 
 READ/PLAN/LOCK/VALIDATE/WRITE/EMIT, shared with ``call_next`` and the F7e triage
 commands: resolve the entry's queue -> lock the service queue row -> close past days ->
@@ -8,6 +8,7 @@ revision -> audit + outbox -> idempotency. Every order fact is written under the
 lock, so ``call_next`` (same lock) sees either all of a command or none of it.
 """
 
+from dataclasses import replace
 from datetime import date, datetime
 from typing import cast
 from uuid import UUID
@@ -30,10 +31,18 @@ from request_engine.modules.queue.adapters.db.turn_order import load_turn_order,
 from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.application.commands.queue_order import (
     PlaceTurnCommand,
+    ReturnToWaitingCommand,
     SetTurnPriorityCommand,
 )
-from request_engine.modules.queue.application.triage_errors import QueueAnchorInvalid
-from request_engine.modules.queue.contracts.queue_order import QueueOrderResult
+from request_engine.modules.queue.application.errors import QueueEntryRevisionConflict
+from request_engine.modules.queue.application.triage_errors import (
+    QueueAnchorInvalid,
+    QueueEntryNotCalled,
+)
+from request_engine.modules.queue.contracts.queue_order import (
+    RETURN_PLACEMENTS,
+    QueueOrderResult,
+)
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
     acquire_idempotency,
@@ -83,29 +92,13 @@ class PostgresQueueOrderCommands:
                     command.queue_entry_id,
                     anchor,
                 )
-            recorded_at = cast(
-                datetime,
-                (
-                    await session.execute(
-                        text(
-                            """
-                            INSERT INTO request_engine.queue_entry_placements (
-                                organization_id, queue_entry_id, before_queue_entry_id,
-                                created_by_principal_id, reason
-                            ) VALUES (
-                                :organization_id, :entry_id, :anchor, :principal_id, :reason
-                            ) RETURNING created_at
-                            """
-                        ),
-                        {
-                            "organization_id": command.organization_id,
-                            "entry_id": command.queue_entry_id,
-                            "anchor": anchor,
-                            "principal_id": command.principal_id,
-                            "reason": command.reason,
-                        },
-                    )
-                ).scalar_one(),
+            recorded_at = await insert_placement_fact(
+                session,
+                organization_id=command.organization_id,
+                entry_id=command.queue_entry_id,
+                anchor=anchor,
+                principal_id=command.principal_id,
+                reason=command.reason,
             )
             revision = await bump_waiting_revision(
                 session, command.organization_id, command.queue_entry_id
@@ -219,6 +212,195 @@ class PostgresQueueOrderCommands:
             )
             await complete_idempotency(session, idem_id, {"result": order_result_to_json(result)})
             return result
+
+    async def return_to_waiting(self, command: ReturnToWaitingCommand) -> QueueOrderResult:
+        if command.placement not in RETURN_PLACEMENTS:
+            raise ValueError(f"unknown return placement {command.placement!r}")
+        fingerprint = command_fingerprint(
+            "queue.return_to_waiting",
+            {
+                "queue_entry_id": command.queue_entry_id,
+                "placement": command.placement,
+                "expected_revision": command.expected_revision,
+                "reason": command.reason,
+            },
+        )
+        async with tenant_transaction(self._session_factory, command.organization_id) as session:
+            idem_id, replay = await acquire_idempotency(
+                session,
+                organization_id=command.organization_id,
+                principal_id=command.principal_id,
+                capability="queue.return_to_waiting",
+                idempotency_key=command.idempotency_key,
+                fingerprint=fingerprint,
+            )
+            if replay is not None:
+                return order_result_from_json(cast(dict[str, object], replay["result"]))
+            org, entry_id = command.organization_id, command.queue_entry_id
+            queue_id = await queue_id_for_entry(session, org, entry_id)
+            await lock_active_queue(session, org, queue_id)
+            today = await queue_service_day(session, org, queue_id)
+            # A past day's called turn is closed (cancelled) here and cannot come back.
+            await close_past_service_days(session, org, queue_id, today)
+            called_at = await _lock_called_entry(session, org, entry_id, command.expected_revision)
+            anchor: UUID | None = None
+            if command.placement == "next":
+                # Today's head before this turn rejoins (it is not waiting yet).
+                policy = (await load_turn_policy(session, org, queue_id)).policy
+                order = await load_turn_order(
+                    session,
+                    organization_id=org,
+                    queue_id=queue_id,
+                    service_date=today,
+                    policy=policy,
+                )
+                anchor = order[0].entry_id if order else None
+            # The fact first: the transition guard admits called -> waiting only for a
+            # call retracted by a return fact.
+            recorded_at = cast(
+                datetime,
+                (
+                    await session.execute(
+                        text(
+                            """
+                            INSERT INTO request_engine.queue_entry_returns (
+                                organization_id, queue_entry_id, placement, called_at,
+                                created_by_principal_id, reason
+                            ) VALUES (
+                                :organization_id, :entry_id, :placement, :called_at,
+                                :principal_id, :reason
+                            ) RETURNING created_at
+                            """
+                        ),
+                        {
+                            "organization_id": org,
+                            "entry_id": entry_id,
+                            "placement": command.placement,
+                            "called_at": called_at,
+                            "principal_id": command.principal_id,
+                            "reason": command.reason,
+                        },
+                    )
+                ).scalar_one(),
+            )
+            returned = (
+                await session.execute(
+                    text(
+                        """
+                        UPDATE request_engine.queue_entries
+                           SET status = 'waiting', called_at = NULL, revision = revision + 1
+                         WHERE organization_id = :organization_id AND id = :entry_id
+                           AND status = 'called'
+                        RETURNING revision, ticket_number
+                        """
+                    ),
+                    {"organization_id": org, "entry_id": entry_id},
+                )
+            ).one()
+            if command.placement == "end" or anchor is not None:
+                await insert_placement_fact(
+                    session,
+                    organization_id=org,
+                    entry_id=entry_id,
+                    anchor=anchor,
+                    principal_id=command.principal_id,
+                    reason=command.reason,
+                )
+            revision = int(returned[0])
+            result = replace(
+                await _result(
+                    session,
+                    organization_id=org,
+                    queue_id=queue_id,
+                    today=today,
+                    entry_id=entry_id,
+                    revision=revision,
+                    action="return_to_waiting",
+                    before=anchor,
+                    reason=command.reason,
+                    recorded_at=recorded_at,
+                ),
+                placement=command.placement,
+            )
+            details: dict[str, object] = {
+                "queue_id": str(queue_id),
+                "placement": command.placement,
+                "position": result.position,
+                "ticket_number": returned[1],
+                "retracted_called_at": called_at.isoformat(),
+            }
+            await append_triage_audit(
+                session,
+                organization_id=org,
+                principal_id=command.principal_id,
+                command_name="queue.return_to_waiting",
+                entry_id=entry_id,
+                details=details,
+                idempotency_id=idem_id,
+            )
+            await append_triage_event(
+                session,
+                organization_id=org,
+                entry_id=entry_id,
+                event_type="queue.entry_returned.v1",
+                payload={**details, "revision": revision},
+            )
+            await complete_idempotency(session, idem_id, {"result": order_result_to_json(result)})
+            return result
+
+
+async def _lock_called_entry(
+    session: AsyncSession, organization_id: UUID, entry_id: UUID, expected_revision: int
+) -> datetime:
+    row = (
+        await session.execute(
+            text(
+                "SELECT status, revision, called_at FROM request_engine.queue_entries "
+                "WHERE organization_id = :organization_id AND id = :entry_id FOR UPDATE"
+            ),
+            {"organization_id": organization_id, "entry_id": entry_id},
+        )
+    ).one()
+    if int(row[1]) != expected_revision:
+        raise QueueEntryRevisionConflict(entry_id, expected_revision, int(row[1]))
+    if row[0] != "called" or row[2] is None:
+        raise QueueEntryNotCalled(entry_id, cast(str, row[0]))
+    return cast(datetime, row[2])
+
+
+async def insert_placement_fact(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    entry_id: UUID,
+    anchor: UUID | None,
+    principal_id: UUID,
+    reason: str | None,
+) -> datetime:
+    return cast(
+        datetime,
+        (
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO request_engine.queue_entry_placements (
+                        organization_id, queue_entry_id, before_queue_entry_id,
+                        created_by_principal_id, reason
+                    ) VALUES (
+                        :organization_id, :entry_id, :anchor, :principal_id, :reason
+                    ) RETURNING created_at
+                    """
+                ),
+                {
+                    "organization_id": organization_id,
+                    "entry_id": entry_id,
+                    "anchor": anchor,
+                    "principal_id": principal_id,
+                    "reason": reason,
+                },
+            )
+        ).scalar_one(),
+    )
 
 
 async def insert_priority_fact(
@@ -361,6 +543,7 @@ def order_result_to_json(result: QueueOrderResult) -> dict[str, object]:
         ),
         "reason": result.reason,
         "recorded_at": result.recorded_at.isoformat(),
+        "placement": result.placement,
     }
 
 
@@ -378,4 +561,5 @@ def order_result_from_json(data: dict[str, object]) -> QueueOrderResult:
         before_queue_entry_id=UUID(before) if before else None,
         reason=cast(str | None, data["reason"]),
         recorded_at=datetime.fromisoformat(cast(str, data["recorded_at"])),
+        placement=cast(str | None, data.get("placement")),
     )

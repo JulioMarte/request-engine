@@ -102,6 +102,7 @@ _OPERATION_ID_OVERRIDES = {
     # F7g (migration 0031).
     "queue.place": "queue_entry_place",
     "queue.set_priority": "queue_entry_set_priority",
+    "queue.return_to_waiting": "queue_entry_return_to_waiting",
     "communications.summary_read": "communications_summary_read",
     "parties.representation_grant_by_holder": "parties_representation_grant_by_holder",
     "parties.list_mine": "parties_list_mine",

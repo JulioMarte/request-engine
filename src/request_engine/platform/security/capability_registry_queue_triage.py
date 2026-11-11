@@ -50,4 +50,10 @@ QUEUE_TRIAGE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
+    command_capability(
+        "queue.return_to_waiting",
+        CapabilityExposure.OPERATOR,
+        "Return a called turn whose patient is not at the desk to the waiting line.",
+        revision=RevisionPolicy.REQUIRED,
+    ),
 )

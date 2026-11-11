@@ -1,7 +1,8 @@
 # F7g Queue Order Facts — Placement, Priority Kinds, Visitor Spacing and Step-Out
 
-Status: **implemented on 2026-11-11** (migrations `0031_queue_order_facts` and
-`0032_tenant_controller_v16`). Owner: Queue. Extends `43-same-day-triage.md` (F7e) and
+Status: **implemented on 2026-11-11** (migrations `0031_queue_order_facts`,
+`0032_tenant_controller_v16`, `0033_queue_entry_returns` and
+`0034_tenant_controller_v17`). Owner: Queue. Extends `43-same-day-triage.md` (F7e) and
 `docs/architecture/queue-turns.md` (design `fila`).
 
 ## 1. Why
@@ -120,6 +121,45 @@ optional `priority` and `priority_reason` (same values); the caller then also ne
 
 `visitor_every_n_patients` (0..20). Optional on PUT (omitted = 3).
 
+### 4.7 `queue_entry_return_to_waiting` — POST `/v1/queue-entries/{queue_entry_id}/return-to-waiting`
+
+Added after the live test as the secretary (2026-11-11): once a turn was called the
+desk's only exit was «No se presentó» (terminal), but the called patient is often in the
+bathroom or outside. Capability `queue.return_to_waiting` (operator; unclassified for
+agents like `queue.call_next`, owner decision pending). It is its own capability, not a
+facet of `queue.call_next`: call-next is a server-selected advance without a revision
+fence, this reverses one specific call with a revision fence and a placement choice; the
+engine keys capabilities per semantic command (as `queue.skip`, `queue.operator_select`).
+v16 is immutable and already adopted, hence `tenant-controller-v17` (§7). Body:
+
+```json
+{"expected_revision": 5, "placement": "keep_place|next|end", "reason": "string|null (1..250)"}
+```
+
+* `called -> waiting` (only `called`; `serving` and terminal states are refused). The
+  call is retracted forward: a `queue_entry_returns` fact keeps the retracted
+  `called_at` (one per call), the entry's `called_at` is cleared, the revision bumps,
+  audit `queue.return_to_waiting` and outbox `queue.entry_returned.v1` (queue_id,
+  placement, position, ticket_number, retracted_called_at, revision). The database guard
+  admits `called -> waiting` only with `called_at` cleared and that fact present.
+* `keep_place`: no new fact; the turn's derived place (admission order and its existing
+  desk facts). `next`: a placement before today's current head (the first waiting turn
+  in the derived order; nothing when nobody waits); `end`: a placement at the end. Both
+  use `queue_entry_placements` (same degradation rules, §3).
+* Presence is unchanged: a remote turn stays remote (`arrived_at` untouched) and keeps
+  `passed_while_remote_at`.
+* The retracted call no longer counts: «van por el …» (`now_serving_number`), the visitor
+  spacing and the pace observations use `called_at`, which is cleared.
+* Notices: while waiting again nothing says «le están llamando». When the turn is called
+  again `queue_called` is told again, once for that call (dedupe token `call-{returns + 1}`;
+  a turn never returned keeps the original key). A `queue_called` already handed to
+  Communications before the return (within its ~30 s dispatch spread) may still be
+  delivered; it is not recalled.
+* Response: `QueueOrderResultView` with `action = "return_to_waiting"`, `placement`,
+  `position`, `before_queue_entry_id` (the head for `next`), `revision`.
+* Errors: `queue_entry_not_called` 409 (details `status`), `revision_conflict` 409,
+  `queue_entry_not_found` 404, `capability_required` 403.
+
 ## 5. The patient steps out (holder mode)
 
 `queue_recall_hold` (POST `/v1/queue-entries/{id}/recall-hold`) and
@@ -170,9 +210,10 @@ While a turn is held it gets no `queue_turn_next`, `queue_turn_approaching` or
 ## 7. Authority (migration 0032)
 
 `tenant-controller-v16` = v15 + `queue.place` + `queue.set_priority` (delegable,
-operational). The step-out grants were already in the manifest since v9. New
-organizations select v16; existing roots move only through dual-consent adoption
-(v1-v15 → v16). The migration adopts no organization.
+operational). The step-out grants were already in the manifest since v9.
+`tenant-controller-v17` (migration 0034) = v16 + `queue.return_to_waiting`. New
+organizations select v17; existing roots move only through dual-consent adoption
+(v1-v16 → v17). No migration adopts an organization.
 
 ## 8. Serialization
 
@@ -192,7 +233,9 @@ facts, placement/at end/latest wins/anchor gone/errors/replay, urgent → prefer
 regular with the visitor after 3, n=0, holder hold/release only own turn and kinds,
 `queue_hold_return` once per hold) and
 `tests/integration/v3_first_vertical/test_queue_order_race.py` (place vs `call_next` on
-the real queue lock).
+the real queue lock). Return to waiting: keep_place / end / next, replay, errors,
+the guard backstop, the call notice told again only for a new call and a remote turn
+staying remote (`test_queue_order_facts_http.py`).
 
 ## 10. Not done / limits
 

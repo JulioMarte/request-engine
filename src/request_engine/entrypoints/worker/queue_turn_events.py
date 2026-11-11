@@ -34,6 +34,7 @@ QUEUE_TURN_EVENT_TYPES = frozenset(
         "queue.entry_priority_set.v1",
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
+        "queue.entry_returned.v1",
     }
 )
 

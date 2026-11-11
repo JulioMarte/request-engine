@@ -2,8 +2,9 @@
 
 Status: implemented on 2026-11-11 (design `fila`, phases Q0, Q1 and Q2). Migrations
 `0026_queue_turns`, `0027_tenant_controller_v15`, `0028_queue_estimates_notices` and
-`0029_queue_day_scopes` and `0030_queue_arrival_guard`; desk order facts and the
-patient's step-out (F7g) in `0031_queue_order_facts` and `0032_tenant_controller_v16`,
+`0029_queue_day_scopes` and `0030_queue_arrival_guard`; desk order facts, the
+patient's step-out and the desk's return of a called turn (F7g) in `0031_queue_order_facts`,
+`0032_tenant_controller_v16`, `0033_queue_entry_returns` and `0034_tenant_controller_v17`,
 specified in `docs/v3/44-queue-order-facts.md`. Owner: Queue (turns, order, estimate), Communications (notice
 tasks), Booking (the attendance primitive).
 
@@ -78,6 +79,7 @@ the professional never waits for someone at home.
 | `queue_ticket_arrive` | POST `/v1/queue-entries/{id}/arrive` | `queue.arrive` |
 | `queue_recall_hold` / `queue_release_recall_hold` | POST `/v1/queue-entries/{id}/recall-hold` (`/release`), header = holder mode (F7g) | `queue.recall_hold` / `queue.release_recall_hold` |
 | `queue_entry_place` / `queue_entry_set_priority` | POST `/v1/queue-entries/{id}/place` / `/priority` (desk, F7g) | `queue.place` / `queue.set_priority` |
+| `queue_entry_return_to_waiting` | POST `/v1/queue-entries/{id}/return-to-waiting` (a called patient not at the desk; `keep_place` / `next` / `end`, F7g) | `queue.return_to_waiting` |
 | `queue_leave` | POST `/v1/queues/{id}/entries/{entry}/leave` (header) | `queue.leave` |
 
 With `X-RE-Inbound-Contact` the subject must be the Party that currently possesses the

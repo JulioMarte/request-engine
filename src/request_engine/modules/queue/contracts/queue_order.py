@@ -6,6 +6,8 @@ from uuid import UUID
 
 # Closed priority kinds: none, urgent, preferential, visitor.
 TURN_PRIORITIES = ("none", "urgent", "preferential", "visitor")
+# Where a called turn goes back to (queue_entry_return_to_waiting).
+RETURN_PLACEMENTS = ("keep_place", "next", "end")
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,10 +18,11 @@ class QueueOrderResult:
     queue_id: UUID
     status: str
     revision: int
-    action: str  # "place" | "set_priority"
+    action: str  # "place" | "set_priority" | "return_to_waiting"
     priority: str
     priority_reason: str | None
     position: int | None
     before_queue_entry_id: UUID | None
     reason: str | None
     recorded_at: datetime
+    placement: str | None = None  # return_to_waiting only

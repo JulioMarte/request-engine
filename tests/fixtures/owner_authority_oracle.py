@@ -12,7 +12,8 @@ Shared by two independent proofs:
   ``tenant-controller-v13`` manifest equals ``V13_ADDED`` on top of v12 and the
   ``tenant-controller-v14`` manifest equals ``V14_ADDED`` on top of v13 and the
   ``tenant-controller-v15`` manifest equals ``V15_ADDED`` on top of v14 and the
-  ``tenant-controller-v16`` manifest equals ``V16_ADDED`` on top of v15.
+  ``tenant-controller-v16`` manifest equals ``V16_ADDED`` on top of v15 and the
+  ``tenant-controller-v17`` manifest equals ``V17_ADDED`` on top of v16.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -20,7 +21,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v16"
+CURRENT_OWNER_POLICY = "tenant-controller-v17"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -211,6 +212,10 @@ V15_ADDED = frozenset(
 # marks urgent, preferential (Ley 352-98 / Ley 5-13) and visitor turns.
 V16_ADDED = frozenset({"queue.place", "queue.set_priority"})
 
+# v17 (migration 0034): live test as the secretary 2026-11-11: a called patient who is not
+# at the desk goes back to the waiting line without losing their place.
+V17_ADDED = frozenset({"queue.return_to_waiting"})
+
 CURRENT_OWNER_AUTHORITY = (
     V10_GRANTS
     | V11_ADDED
@@ -219,6 +224,7 @@ CURRENT_OWNER_AUTHORITY = (
     | V14_ADDED
     | V15_ADDED
     | V16_ADDED
+    | V17_ADDED
     | ROOT_CONTROL_GRANTS
 )
 
@@ -264,6 +270,7 @@ AGENT_UNCLASSIFIED_COMMANDS: dict[str, str] = {
     "queue.skip": "physical front-desk action; owner decision pending",
     "queue.mark_no_show": "consequences for the client; owner decision pending",
     "queue.operator_select": "physical front-desk action; owner decision pending",
+    "queue.return_to_waiting": "physical front-desk action (un-calling); owner decision pending",
     "queue.classify_expected_workload": "semantics not reviewed for agents",
     "queue.manage_intake": "no HTTP operation",
     "service_session.start": "professional's own floor action",

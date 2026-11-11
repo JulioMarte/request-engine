@@ -3,6 +3,8 @@
 * ``queue_entry_place`` - POST /v1/queue-entries/{id}/place (``queue.place``)
 * ``queue_entry_set_priority`` - POST /v1/queue-entries/{id}/priority
   (``queue.set_priority``)
+* ``queue_entry_return_to_waiting`` - POST /v1/queue-entries/{id}/return-to-waiting
+  (``queue.return_to_waiting``): a called patient who is not at the desk goes back
 
 Both append an immutable fact under the queue lock, bump the entry revision and answer
 the entry's derived position. «Subir uno», «bajar uno» and «poner en posición N» are UI
@@ -21,6 +23,7 @@ from request_engine.modules.queue.api.triage_http_support import IdempotencyKey
 from request_engine.modules.queue.application.commands.queue_order import (
     PlaceTurnCommand,
     QueueOrderExecutor,
+    ReturnToWaitingCommand,
     SetTurnPriorityCommand,
 )
 from request_engine.modules.queue.contracts.queue_order import QueueOrderResult
@@ -55,18 +58,33 @@ class SetTurnPriorityBody(BaseModel):
     reason: Reason = None
 
 
+class ReturnToWaitingBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(gt=0)
+    placement: Literal["keep_place", "next", "end"] = Field(
+        description=(
+            "keep_place: the turn's own derived place (admission order and existing desk "
+            "facts); next: just before today's current head; end: last."
+        )
+    )
+    reason: Reason = None
+
+
 class QueueOrderResultView(BaseModel):
     queue_entry_id: UUID
     queue_id: UUID
     status: str
     revision: int = Field(description="The entry's new revision (expected_revision next).")
-    action: Literal["place", "set_priority"]
+    action: Literal["place", "set_priority", "return_to_waiting"]
     priority: PriorityKind
     priority_reason: str | None
     position: int | None = Field(description="1-based calling position among today's waiting.")
     before_queue_entry_id: UUID | None
     reason: str | None
     recorded_at: datetime
+    placement: Literal["keep_place", "next", "end"] | None = Field(
+        default=None, description="return_to_waiting only."
+    )
 
     @classmethod
     def from_contract(cls, result: QueueOrderResult) -> "QueueOrderResultView":
@@ -82,6 +100,7 @@ class QueueOrderResultView(BaseModel):
             before_queue_entry_id=result.before_queue_entry_id,
             reason=result.reason,
             recorded_at=result.recorded_at,
+            placement=result.placement,  # type: ignore[arg-type]
         )
 
 
@@ -134,6 +153,41 @@ def create_queue_order_router(
         )
         return QueueOrderResultView.from_contract(result)
 
+    async def return_to_waiting(
+        queue_entry_id: UUID,
+        body: ReturnToWaitingBody,
+        current: Annotated[ActorContext, Depends(actor)],
+        idempotency_key: IdempotencyKey,
+    ) -> QueueOrderResultView:
+        require_capability(current, "queue.return_to_waiting")
+        result = await commands.return_to_waiting(
+            ReturnToWaitingCommand(
+                organization_id=current.organization_id,
+                principal_id=current.principal_id,
+                queue_entry_id=queue_entry_id,
+                placement=body.placement,
+                expected_revision=body.expected_revision,
+                idempotency_key=idempotency_key,
+                reason=body.reason,
+            )
+        )
+        return QueueOrderResultView.from_contract(result)
+
+    add_capability_route(
+        router,
+        "/queue-entries/{queue_entry_id}/return-to-waiting",
+        return_to_waiting,
+        capability="queue.return_to_waiting",
+        methods=["POST"],
+        operation_id="queue_entry_return_to_waiting",
+        summary="A called patient who is not at the desk goes back to the waiting line",
+        description=(
+            "called -> waiting with a return fact; the call is retracted (called_at cleared, "
+            "queue.entry_returned.v1). keep_place, next (before today's head) or end. A remote "
+            "turn stays remote. Errors: queue_entry_not_called (409), revision_conflict (409)."
+        ),
+        response_model=QueueOrderResultView,
+    )
     add_capability_route(
         router,
         "/queue-entries/{queue_entry_id}/place",

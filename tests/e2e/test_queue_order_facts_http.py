@@ -5,7 +5,9 @@ INV-QUEUE-ORDER-001 (placement and priority are append-only, revision-fenced,
 idempotent facts; the staff read, the client's «ahead» and ``call_next`` follow the one
 derived order), INV-QUEUE-ORDER-002 (the patient may set their own turn aside from
 WhatsApp and get it back in the same place; never another person's turn, never a staff
-kind), INV-QUEUE-NOTICE-002 (``queue_hold_return`` once per hold).
+kind), INV-QUEUE-NOTICE-002 (``queue_hold_return`` once per hold), INV-QUEUE-ORDER-003
+(a called turn goes back to waiting only through a return fact: its place, next or last;
+the call is retracted and the call notice is told again only for a new call).
 
 Plausible defects that must turn this red: ``call_next`` ignoring placements or
 priorities (two definitions of the order); a placement before a called anchor accepted;
@@ -64,6 +66,7 @@ DESK = frozenset(
         "queue.set_priority",
         "queue.operator_select",
         "queue.release_recall_hold",
+        "queue.return_to_waiting",
     }
 )
 HOLDER = frozenset({"queue.recall_hold", "queue.release_recall_hold"})
@@ -492,3 +495,169 @@ async def test_hold_return_notice_once_per_hold_and_no_next_notice_while_held(
     notices = hold_notices()
     assert [row[0] for row in notices] == ["queue_hold_return", "queue_hold_return"]
     assert [row[2] for row in notices] == [first_hold, second_hold]
+
+
+async def return_turn(
+    client: AsyncClient,
+    entry_id: str,
+    placement: str,
+    expected: int,
+    *,
+    key: str | None = None,
+) -> Any:
+    headers = turn_headers(token="staff", key=key is None)
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    return await client.post(
+        f"/v1/queue-entries/{entry_id}/return-to-waiting",
+        json={"placement": placement, "expected_revision": expected, "reason": "no estaba"},
+        headers=headers,
+    )
+
+
+def _called_notices(conn: PgConnection, entry_id: str) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        "SELECT dedupe_key FROM request_engine.communication_tasks "
+        "WHERE source_id = %s AND purpose = 'queue_called' ORDER BY created_at",
+        (UUID(entry_id),),
+    ).fetchall()
+
+
+@pytest.mark.asyncio
+async def test_called_patient_returns_to_waiting_keep_place_end_and_next(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    sandbox, actors = order_world(e2e_admin_conn, "order-return")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    people = {
+        name: turn_party(e2e_admin_conn, org, name, number)
+        for name, number in (("a", "+18095550301"), ("b", None), ("c", None), ("d", None))
+    }
+    handler = QueueTurnNoticeHandler(
+        PostgresTurnNoticeReader(e2e_session_factory),
+        PostgresQueueTurnNoticeIntent(e2e_session_factory),
+    )
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        e = {name: (await check_in(client, queue, party))["id"] for name, party in people.items()}
+        names = {value: key for key, value in e.items()}
+
+        first = await call_next_turn(client, queue)
+        assert first is not None and first["id"] == e["a"]
+        await handler.notify_queue(org, queue)
+        assert len(_called_notices(e2e_admin_conn, e["a"])) == 1
+        called_at = e2e_admin_conn.execute(
+            "SELECT called_at FROM request_engine.queue_entries WHERE id = %s", (UUID(e["a"]),)
+        ).fetchone()
+        assert called_at is not None and called_at[0] is not None
+
+        # keep_place: back at its own place (first by number); replay is idempotent.
+        key = "return-a-keep"
+        back = await return_turn(client, e["a"], "keep_place", first["revision"], key=key)
+        assert back.status_code == 200, back.text
+        body = back.json()
+        assert (body["action"], body["placement"], body["position"]) == (
+            "return_to_waiting",
+            "keep_place",
+            1,
+        )
+        assert body["revision"] == first["revision"] + 1
+        replay = await return_turn(client, e["a"], "keep_place", first["revision"], key=key)
+        assert replay.status_code == 200 and replay.json() == body
+        row = e2e_admin_conn.execute(
+            "SELECT status, called_at FROM request_engine.queue_entries WHERE id = %s",
+            (UUID(e["a"]),),
+        ).fetchone()
+        assert row == ("waiting", None)
+        facts = e2e_admin_conn.execute(
+            "SELECT placement, called_at FROM request_engine.queue_entry_returns "
+            "WHERE queue_entry_id = %s",
+            (UUID(e["a"]),),
+        ).fetchall()
+        assert facts == [("keep_place", called_at[0])]
+        line = await staff_line(client, queue)
+        assert line[e["a"]]["status"] == "waiting" and line[e["a"]]["called_at"] is None
+        assert await waiting_order(client, queue, names) == ["a", "b", "c", "d"]
+        # Not «called» any more: no new «le están llamando».
+        await handler.notify_queue(org, queue)
+        assert len(_called_notices(e2e_admin_conn, e["a"])) == 1
+
+        # Called again: told again, once for this call.
+        again = await call_next_turn(client, queue)
+        assert again is not None and again["id"] == e["a"]
+        await handler.notify_queue(org, queue)
+        await handler.notify_queue(org, queue)
+        keys = [item[0] for item in _called_notices(e2e_admin_conn, e["a"])]
+        assert len(keys) == 2 and "call-2" in keys[1]
+
+        # end: last in line.
+        last = await return_turn(client, e["a"], "end", again["revision"])
+        assert last.status_code == 200 and last.json()["position"] == 4
+        assert await waiting_order(client, queue, names) == ["b", "c", "d", "a"]
+
+        # next: a turn called out of order goes back to the head, not to its own place.
+        picked = await client.post(
+            f"/v1/queue-entries/{e['d']}/operator-select",
+            json={"reason": "urgent", "expected_revision": await revision(client, queue, e["d"])},
+            headers=turn_headers(token="staff", key=True),
+        )
+        assert picked.status_code == 200, picked.text
+        ahead = await return_turn(client, e["d"], "next", picked.json()["revision"])
+        assert ahead.status_code == 200, ahead.text
+        assert ahead.json()["position"] == 1
+        assert ahead.json()["before_queue_entry_id"] == e["b"]
+        assert await waiting_order(client, queue, names) == ["d", "b", "c", "a"]
+
+        # Only a called turn; stale revision fenced.
+        waiting = await return_turn(client, e["b"], "keep_place", 1)
+        assert waiting.status_code == 409, waiting.text
+        assert waiting.json()["error"]["code"] == "queue_entry_not_called"
+        nxt = await call_next_turn(client, queue)
+        assert nxt is not None and nxt["id"] == e["d"]
+        stale = await return_turn(client, e["d"], "keep_place", nxt["revision"] - 1)
+        assert stale.status_code == 409 and stale.json()["error"]["code"] == "revision_conflict"
+
+    # The database refuses called -> waiting without a return fact for that call.
+    with pytest.raises(Exception, match="return fact"):
+        e2e_admin_conn.execute(
+            "UPDATE request_engine.queue_entries SET status = 'waiting', called_at = NULL, "
+            "revision = revision + 1 WHERE id = %s",
+            (UUID(e["d"]),),
+        )
+    events = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.outbox_messages WHERE organization_id = %s "
+        "AND event_type = 'queue.entry_returned.v1'",
+        (org,),
+    ).fetchone()
+    audits = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.audit_records WHERE organization_id = %s "
+        "AND command_name = 'queue.return_to_waiting'",
+        (org,),
+    ).fetchone()
+    assert events == (3,) and audits == (3,)
+
+
+@pytest.mark.asyncio
+async def test_a_returned_remote_turn_stays_remote_and_its_ticket_shows_waiting(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    sandbox, actors = order_world(e2e_admin_conn, "order-return-remote")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        turn = await remote_join(client, queue, juan, JUAN)
+        picked = await client.post(
+            f"/v1/queue-entries/{turn['id']}/operator-select",
+            json={"reason": "operator_override", "expected_revision": turn["revision"]},
+            headers=turn_headers(token="staff", key=True),
+        )
+        assert picked.status_code == 200, picked.text
+        assert (await mine_tickets(client, JUAN))[0]["status"] == "called"
+        back = await return_turn(client, turn["id"], "keep_place", picked.json()["revision"])
+        assert back.status_code == 200, back.text
+        ticket = (await mine_tickets(client, JUAN))[0]
+        assert ticket["status"] == "waiting" and ticket["present"] is False
+        assert ticket["now_serving_number"] is None  # the retracted call is not «van por»
+        assert ticket["expected_revision"] == back.json()["revision"]
+    assert e2e_admin_conn.execute(
+        "SELECT arrived_at FROM request_engine.queue_entries WHERE id = %s", (UUID(turn["id"]),)
+    ).fetchone() == (None,)

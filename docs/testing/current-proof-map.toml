@@ -1163,6 +1163,11 @@ path = "tests/e2e/test_queue_order_facts_http.py"
 evidence = ["invariant", "adversarial"]
 
 [[proofs]]
+guarantee = "INV-QUEUE-ORDER-003"
+path = "tests/e2e/test_queue_order_facts_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
 guarantee = "INV-QUEUE-NOTICE-002"
 path = "tests/e2e/test_queue_order_facts_http.py"
 evidence = ["invariant"]

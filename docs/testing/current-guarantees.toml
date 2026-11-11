@@ -893,6 +893,13 @@ required_evidence = ["invariant", "adversarial"]
 risk = ["security", "capacity"]
 
 [[guarantees]]
+id = "INV-QUEUE-ORDER-003"
+statement = "A called turn (not serving) goes back to waiting only through queue_entry_return_to_waiting: an append-only queue_entry_returns fact records the retracted called_at (one per call) and the database guard admits called -> waiting only with called_at cleared and that fact present. keep_place leaves the turn at its derived place, next places it before today's current head, end last (placement facts); presence is unchanged; the call is retracted (queue.entry_returned.v1, no longer counted by now_serving_number or the visitor spacing) and queue_called is told again only for a new call."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["capacity", "provenance"]
+
+[[guarantees]]
 id = "INV-QUEUE-NOTICE-002"
 statement = "queue_hold_return («ya casi te toca; cuando vuelvas escríbeme») is created once per recall hold (dedupe token = hold id) for a step-out hold whose turn would be within approaching_ahead_present of the head, only after a call moved the line or 5 minutes passed; a held turn gets no queue_turn_next / approaching / window notices."
 severity = "medium"
