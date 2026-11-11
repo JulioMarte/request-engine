@@ -3,7 +3,7 @@
 Pure arithmetic, no model. The observation is the interval between two consecutive
 calls of the same queue and day («cada cuánto pasa uno»), counted only when the later
 patient was already in the room at the earlier call (the professional did not wait
-idle) and the earlier patient was not a no-show; intervals under 60 s or over 3 h are
+idle) and the earlier patient was not a no-show; intervals under 60 s or over 90 min are
 discarded by the source. It includes changeover, paperwork and short pauses, which is
 what the waiting room experiences.
 
@@ -51,7 +51,7 @@ class Pace:
     mu: timedelta
     sigma: timedelta
     sample_count: int
-    basis: str  # learned | configured_duration | few_samples (both widen ±40 %)
+    basis: str  # learned | configured_duration (widened ±40 %)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +76,9 @@ def learn_pace(inputs: PaceInputs) -> Pace | None:
     samples = sorted(inputs.deltas_seconds)
     n = len(samples)
     prior = inputs.configured_minutes * 60 * PRIOR_FACTOR if inputs.configured_minutes else None
-    if n == 0 and prior is None:
+    if prior is None and n < PRIOR_WEIGHT:
+        # Nothing configured and too few calls: say only how many are ahead (live check
+        # 2026-11-11: two calls hours apart gave a 3-hour «range»).
         return None
     center, spread = _robust_center_and_spread(samples)
     if prior is None:
@@ -86,10 +88,7 @@ def learn_pace(inputs: PaceInputs) -> Pace | None:
         mu = (n * center + PRIOR_WEIGHT * prior) / (n + PRIOR_WEIGHT)
         observed_sigma = spread if n >= 4 else 0.0
         sigma = (n * observed_sigma + PRIOR_WEIGHT * 0.4 * mu) / (n + PRIOR_WEIGHT)
-    if n >= PRIOR_WEIGHT:
-        basis = "learned"
-    else:
-        basis = "configured_duration" if prior is not None else "few_samples"
+    basis = "learned" if n >= PRIOR_WEIGHT else "configured_duration"
     return Pace(
         mu=timedelta(seconds=mu),
         sigma=timedelta(seconds=max(sigma, 0.15 * mu)),

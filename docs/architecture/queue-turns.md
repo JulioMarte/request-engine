@@ -101,10 +101,12 @@ present in a queue (backstop).
 
 Observation: interval between consecutive calls of the queue on the same day, when the
 later patient was already present at the earlier call and the earlier one was not a
-no-show (60 s – 3 h, last 200 in 60 days). Center = mean clipped at Q3+3·IQR (a wait is a
+no-show (60 s – 90 min: a longer gap with people waiting is a pause, not the pace; last
+200 in 60 days). Without a configured service duration nothing is estimated until 8
+calls are observed (state `unknown`: only «N ahead»). Center = mean clipped at Q3+3·IQR (a wait is a
 sum: the median under-estimates it), sigma = max(IQR/1.35, clipped deviation). Shrinkage
 to the configured service duration ×1.15 with weight 8; with fewer than 8 observations
-the basis is `configured_duration` (or `few_samples`) and the range widens to ±40 %.
+the basis is `configured_duration` and the range widens to ±40 %.
 Professional's usual lateness (median first call − opening, same weekday, ≥ 3 days);
 remote no-show rate (prior 0.15, weight 20). Range: likely ± sigma·√(k+1), 1.28 early and
 1.645 late (85 % nominal; the design's 1.0/1.28 reached only 72 % in the seeded

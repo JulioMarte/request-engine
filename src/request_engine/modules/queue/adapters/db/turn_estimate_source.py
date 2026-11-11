@@ -2,7 +2,8 @@
 
 * pace: intervals between consecutive calls of the queue in the last 60 days (at most
   200, newest first), only when the later patient was present before the earlier call
-  and the earlier call was not a no-show; 60 s <= interval <= 3 h;
+  and the earlier call was not a no-show; 60 s <= interval <= 90 min (a longer gap with
+  people waiting is a pause - lunch, an absence - not the pace);
 * prior: the configured duration of the queue's service (latest version), else the
   median configured duration of today's waiting services;
 * professional's usual lateness: median over the last 60 days, same weekday, of first
@@ -51,7 +52,7 @@ _PACE = text(
      WHERE previous_called_at IS NOT NULL
        AND previous_status <> 'no_show'
        AND arrived_at IS NOT NULL AND arrived_at <= previous_called_at
-       AND called_at - previous_called_at BETWEEN interval '60 seconds' AND interval '3 hours'
+       AND called_at - previous_called_at BETWEEN interval '60 seconds' AND interval '90 minutes'
      ORDER BY called_at DESC
      LIMIT 200
     """

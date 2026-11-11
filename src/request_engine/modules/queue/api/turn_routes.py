@@ -64,7 +64,7 @@ class TurnEstimateView(BaseModel):
     latest_at: datetime | None
     recommended_arrival_at: datetime | None
     basis: str | None = Field(
-        description="learned (call pace of this queue), configured_duration or few_samples"
+        description="learned (call pace of this queue) or configured_duration (cold start)"
     )
     sample_count: int
     pace_minutes: float | None

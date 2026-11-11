@@ -54,6 +54,13 @@ def test_cold_start_uses_the_configured_duration_and_says_so() -> None:
 
 def test_nothing_known_gives_no_pace_at_all() -> None:
     assert learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=None)) is None
+    # Live check 2026-11-11: two calls hours apart, no configured duration, gave a 3-hour
+    # «range». Without a prior, fewer than 8 calls say nothing but «N ahead».
+    assert learn_pace(PaceInputs(deltas_seconds=(180.0, 9000.0), configured_minutes=None)) is None
+    seven = learn_pace(PaceInputs(deltas_seconds=(600.0,) * 7, configured_minutes=None))
+    assert seven is None
+    eight = learn_pace(PaceInputs(deltas_seconds=(600.0,) * 8, configured_minutes=None))
+    assert eight is not None and eight.basis == "learned"
 
 
 @pytest.mark.parametrize(
