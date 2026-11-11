@@ -141,7 +141,7 @@ class PostgresConsentedChangeBookingPort(ConsentedChangeBookingPort):
             option = self._option_codec.decode(organization_id, option_id)
         except (AppointmentOptionInvalid, AppointmentOptionExpired) as exc:
             raise ConsentedChangeRejected("appointment_option_invalid", str(exc)) from None
-        return _option_parameters(option), option.start_at
+        return option_parameters(option), option.start_at
 
     async def execute_consented_change(self, change: ConsentedChange) -> Reservation:
         try:
@@ -205,7 +205,7 @@ class PostgresConsentedChangeBookingPort(ConsentedChangeBookingPort):
             raise ConsentedChangeRejected(
                 "appointment_option_unavailable", "the desired time is not available"
             )
-        return replace(change, parameters=_option_parameters(slots[0]))
+        return replace(change, parameters=option_parameters(slots[0]))
 
 
 def _target(row: RowMapping) -> ConsentTarget:
@@ -221,7 +221,7 @@ def _target(row: RowMapping) -> ConsentTarget:
     )
 
 
-def _option_parameters(option: DecodedAppointmentOption | AppointmentSlot) -> dict[str, object]:
+def option_parameters(option: DecodedAppointmentOption | AppointmentSlot) -> dict[str, object]:
     return {
         "start_at": option.start_at.isoformat(),
         "location_id": str(option.location_id),

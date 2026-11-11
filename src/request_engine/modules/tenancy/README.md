@@ -406,3 +406,5 @@ Channel-attested possession (E5, migration 0011): `parties_register` with
 `request_engine.attest_inbound_contact_possession`, which records `channel_attested`
 possession of a WhatsApp number only for its single own holder and lets it lapse after
 180 days without an attested command; a lapsed possession is never refreshed or moved.
+
+Current initial controller policy `tenant-controller-v14` (migration `0025_tenant_controller_v14`) is v13 plus Booking's `appointments.change_subject` («esta cita es de otra persona», HUMAN staff only) and the closure-offer grants `appointments.closure_offers_start`, `appointments.closure_offers_read` and `appointments.closure_offers_manage` (T4; see `docs/architecture/closure-offers.md`). Existing roots reach it only through platform-approved adoption.

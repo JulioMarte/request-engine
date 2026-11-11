@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import cast
@@ -84,8 +85,6 @@ class PostgresBookingCommitmentCommands:
         self._session_factory = session_factory
 
     async def reschedule_reservation(self, command: RescheduleReservationCommand) -> Reservation:
-        start_at = command.start_at
-        end_at = start_at + timedelta(minutes=command.expected_planned_duration_minutes)
         fingerprint = _reschedule_fingerprint(command)
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
             idempotency_id, replay = await acquire_idempotency(
@@ -99,7 +98,7 @@ class PostgresBookingCommitmentCommands:
             if replay is not None:
                 return reservation_from_json(cast(dict[str, object], replay["reservation"]))
 
-            reservation_row = await _lock_reservation(
+            reservation_row = await lock_reservation_row(
                 session, command.organization_id, command.reservation_id
             )
             subject_party_id = cast(UUID, reservation_row["subject_party_id"])
@@ -125,249 +124,15 @@ class PostgresBookingCommitmentCommands:
             await ensure_reservation_not_served(
                 session, command.organization_id, command.reservation_id
             )
-
-            offering_version_id = cast(UUID, reservation_row["offering_version_id"])
-            offering = await load_bookable_offering(
-                session, command.organization_id, offering_version_id
-            )
-            base_duration = cast(int, offering["duration_minutes"])
-            policy = cast(dict[str, object], reservation_row["booking_policy_snapshot"])
-            step_minutes = slot_step_minutes(policy, base_duration)
-            await validate_subject_location_and_origin(
+            target = await validate_reschedule_target(session, command, reservation_row)
+            reservation = await apply_reschedule(
                 session,
-                organization_id=command.organization_id,
-                subject_party_id=subject_party_id,
-                location_id=command.location_id,
-                origin_request_id=cast(UUID | None, reservation_row["origin_request_id"]),
-            )
-
-            requirements = await load_requirements(
-                session, command.organization_id, offering_version_id
-            )
-            choices = validate_choice_cardinality(requirements, command.resources)
-            old_claims = await _active_reservation_claims(
-                session, command.organization_id, command.reservation_id
-            )
-            old_resource_ids = tuple(cast(UUID, row["resource_id"]) for row in old_claims)
-            new_resource_ids = tuple(choice.resource_id for choice in choices.values())
-            all_resource_ids = tuple(sorted(set(old_resource_ids + new_resource_ids), key=str))
-            all_resources = await lock_resources(
-                session,
-                organization_id=command.organization_id,
-                resource_ids=all_resource_ids,
-            )
-            resources = {
-                resource_id: all_resources[resource_id] for resource_id in set(new_resource_ids)
-            }
-            await validate_resource_capabilities(
-                session,
-                organization_id=command.organization_id,
-                requirements=requirements,
-                choices=choices,
-                resources=resources,
-                location_id=None,
-            )
-            await lock_selected_assignments(
-                session,
-                organization_id=command.organization_id,
-                choices=choices,
-            )
-            current_revisions = await load_resource_availability_revisions(
-                session,
-                organization_id=command.organization_id,
-                resource_ids=tuple(sorted(resources, key=str)),
-            )
-            require_expected_resource_revisions(choices, current_revisions)
-
-            _, assignments_by_resource = await load_contextualization(
-                session,
-                command.organization_id,
-                tuple(sorted(resources, key=str)),
-                start_at,
-                end_at,
-            )
-            selected = cast(
-                Mapping[UUID, AssignmentObservation],
-                resolve_selected_assignments(
-                    choices=choices,
-                    requirements=requirements,
-                    assignments_by_resource=assignments_by_resource,
-                    location_id=command.location_id,
-                    start_at=start_at,
-                    end_at=end_at,
-                ),
-            )
-            assignment_ids = tuple(
-                sorted({assignment.id for assignment in selected.values()}, key=str)
-            )
-            schedules = await load_assignment_schedules(
-                session, command.organization_id, assignment_ids
-            )
-            assignment_exceptions = await load_assignment_exceptions(
-                session,
-                command.organization_id,
-                assignment_ids,
-                start_at,
-                end_at,
-            )
-            broad_exceptions = await load_resource_exceptions(
-                session,
-                command.organization_id,
-                tuple(sorted(resources, key=str)),
-                start_at,
-                end_at,
-            )
-            live_claims = await load_live_capacity_claims(
-                session,
-                command.organization_id,
-                tuple(sorted(resources, key=str)),
-                start_at,
-                end_at,
-                exclude_reservation_id=command.reservation_id,
-            )
-            locations = await load_location_observations(
-                session,
-                command.organization_id,
-                (command.location_id,),
-                start_at,
-                end_at,
-            )
-            location = locations.get(command.location_id)
-            if (
-                location is None
-                or location.operational_revision != command.expected_location_operational_revision
-                or not interval_is_scheduled_available(
-                    location.profile, start_at=start_at, end_at=end_at
-                )
-            ):
-                raise AppointmentOptionStale("Location operational configuration changed")
-
-            base_terms, context_terms = await load_booking_terms(
-                session,
-                command.organization_id,
-                offering_version_id,
-                assignment_ids,
-                base_duration,
-                start_at,
-                end_at,
-            )
-            ordered_requirement_ids = tuple(
-                requirement.id
-                for requirement in sorted(requirements.values(), key=lambda row: row.ordinal)
-            )
-            observations = effective_context_observations(
-                ordered_requirement_ids,
-                selected,
-                context_terms,
-                start_at,
-            )
-            try:
-                resolved = resolve_booking_terms(base_terms, observations)
-            except (MissingCommercialTerms, ConflictingContextualTerms, ContextNotBookable) as exc:
-                raise AppointmentOptionStale("contextual commercial terms changed") from exc
-            _require_expected_terms(command, resolved)
-            await _require_preserved_commercial_commitment(
-                session,
-                organization_id=command.organization_id,
-                reservation_id=command.reservation_id,
-                resolved=resolved,
-            )
-
-            profiles = build_authoritative_profiles(
-                ordered_requirement_ids=ordered_requirement_ids,
-                choices=choices,
-                selected_assignments=selected,
-                resources=resources,
-                location=location,
-                assignment_schedules=schedules,
-                assignment_exceptions=assignment_exceptions,
-                broad_exceptions=broad_exceptions,
-                live_claims=live_claims,
-            )
-            revalidate_exact_slot(
-                requirements=requirements,
-                choices=choices,
-                profiles=profiles,
-                start_at=start_at,
-                end_at=end_at,
-                duration_minutes=resolved.planned_duration_minutes,
-                step_minutes=step_minutes,
-            )
-            authoritative_fingerprint = configuration_fingerprint(
-                offering_version_id=offering_version_id,
-                location=location,
-                ordered_requirement_ids=ordered_requirement_ids,
-                choices=choices,
-                resources=resources,
-                current_availability_revisions=current_revisions,
-                selected_assignments=selected,
-                base_terms=base_terms,
-                context_observations=observations,
-                resolved=resolved,
-            )
-            if authoritative_fingerprint != command.expected_configuration_fingerprint:
-                raise AppointmentOptionStale("contextual configuration fingerprint changed")
-
-            old_location_id = cast(UUID | None, reservation_row["location_id"])
-            old_start_at = cast(datetime, reservation_row["start_at"])
-            old_end_at = cast(datetime, reservation_row["end_at"])
-            await _replace_reservation(
-                session,
-                command=command,
-                requirements=requirements,
-                choices=choices,
-                selected=selected,
-                old_claims=old_claims,
-                start_at=start_at,
-                end_at=end_at,
-            )
-            await append_audit(
-                session,
-                organization_id=command.organization_id,
-                principal_id=command.principal_id,
-                command_name="booking.reschedule_reservation",
-                aggregate_kind="Reservation",
-                aggregate_id=command.reservation_id,
+                command,
+                reservation_row=reservation_row,
+                authority_details=authority.audit_details(),
+                initiated_by=authority.initiated_by(),
+                target=target,
                 idempotency_id=idempotency_id,
-                details={
-                    "subject_party_id": str(subject_party_id),
-                    "subject_authority": authority.audit_details(),
-                    "expected_revision": command.expected_revision,
-                    "old_location_id": str(old_location_id) if old_location_id else None,
-                    "new_location_id": str(command.location_id),
-                    "old_start_at": old_start_at.isoformat(),
-                    "old_end_at": old_end_at.isoformat(),
-                    "new_start_at": start_at.isoformat(),
-                    "new_end_at": end_at.isoformat(),
-                    "configuration_fingerprint": authoritative_fingerprint,
-                    "contextual": True,
-                    "patient_reason": command.patient_reason,
-                },
-            )
-            await append_outbox(
-                session,
-                organization_id=command.organization_id,
-                event_type="reservation.rescheduled.v1",
-                aggregate_kind="Reservation",
-                aggregate_id=command.reservation_id,
-                payload={
-                    "reservation_id": str(command.reservation_id),
-                    "old_location_id": str(old_location_id) if old_location_id else None,
-                    "old_start_at": old_start_at.isoformat(),
-                    "old_end_at": old_end_at.isoformat(),
-                    "location_id": str(command.location_id),
-                    "start_at": start_at.isoformat(),
-                    "end_at": end_at.isoformat(),
-                    "initiated_by": authority.initiated_by(),
-                    **(
-                        {"patient_reason": command.patient_reason}
-                        if command.patient_reason is not None
-                        else {}
-                    ),
-                },
-            )
-            reservation = await read_reservation(
-                session, command.organization_id, command.reservation_id
             )
             await complete_idempotency(
                 session,
@@ -375,6 +140,292 @@ class PostgresBookingCommitmentCommands:
                 {"reservation": reservation_to_json(reservation)},
             )
             return reservation
+
+
+@dataclass(frozen=True, slots=True)
+class RescheduleTarget:
+    """A revalidated target slot for a Reservation (locks held by the caller's session)."""
+
+    start_at: datetime
+    end_at: datetime
+    requirements: Mapping[UUID, RequirementLike]
+    choices: Mapping[UUID, ResourceChoice]
+    selected: Mapping[UUID, AssignmentObservation]
+    old_claims: tuple[RowMapping, ...]
+    configuration_fingerprint: str
+
+
+async def validate_reschedule_target(
+    session: AsyncSession,
+    command: RescheduleReservationCommand,
+    reservation_row: RowMapping,
+) -> RescheduleTarget:
+    """Lock and revalidate ``command``'s exact option for the locked Reservation.
+
+    Shared by the reschedule command and by closure offers, which hold the same
+    revalidated option (``closure_offer_work``) and later move into it.
+    """
+
+    start_at = command.start_at
+    end_at = start_at + timedelta(minutes=command.expected_planned_duration_minutes)
+    subject_party_id = cast(UUID, reservation_row["subject_party_id"])
+    offering_version_id = cast(UUID, reservation_row["offering_version_id"])
+    offering = await load_bookable_offering(session, command.organization_id, offering_version_id)
+    base_duration = cast(int, offering["duration_minutes"])
+    policy = cast(dict[str, object], reservation_row["booking_policy_snapshot"])
+    step_minutes = slot_step_minutes(policy, base_duration)
+    await validate_subject_location_and_origin(
+        session,
+        organization_id=command.organization_id,
+        subject_party_id=subject_party_id,
+        location_id=command.location_id,
+        origin_request_id=cast(UUID | None, reservation_row["origin_request_id"]),
+    )
+
+    requirements = await load_requirements(session, command.organization_id, offering_version_id)
+    choices = validate_choice_cardinality(requirements, command.resources)
+    old_claims = await _active_reservation_claims(
+        session, command.organization_id, command.reservation_id
+    )
+    old_resource_ids = tuple(cast(UUID, row["resource_id"]) for row in old_claims)
+    new_resource_ids = tuple(choice.resource_id for choice in choices.values())
+    all_resource_ids = tuple(sorted(set(old_resource_ids + new_resource_ids), key=str))
+    all_resources = await lock_resources(
+        session,
+        organization_id=command.organization_id,
+        resource_ids=all_resource_ids,
+    )
+    resources = {resource_id: all_resources[resource_id] for resource_id in set(new_resource_ids)}
+    await validate_resource_capabilities(
+        session,
+        organization_id=command.organization_id,
+        requirements=requirements,
+        choices=choices,
+        resources=resources,
+        location_id=None,
+    )
+    await lock_selected_assignments(
+        session,
+        organization_id=command.organization_id,
+        choices=choices,
+    )
+    current_revisions = await load_resource_availability_revisions(
+        session,
+        organization_id=command.organization_id,
+        resource_ids=tuple(sorted(resources, key=str)),
+    )
+    require_expected_resource_revisions(choices, current_revisions)
+
+    _, assignments_by_resource = await load_contextualization(
+        session,
+        command.organization_id,
+        tuple(sorted(resources, key=str)),
+        start_at,
+        end_at,
+    )
+    selected = cast(
+        Mapping[UUID, AssignmentObservation],
+        resolve_selected_assignments(
+            choices=choices,
+            requirements=requirements,
+            assignments_by_resource=assignments_by_resource,
+            location_id=command.location_id,
+            start_at=start_at,
+            end_at=end_at,
+        ),
+    )
+    assignment_ids = tuple(sorted({assignment.id for assignment in selected.values()}, key=str))
+    schedules = await load_assignment_schedules(session, command.organization_id, assignment_ids)
+    assignment_exceptions = await load_assignment_exceptions(
+        session,
+        command.organization_id,
+        assignment_ids,
+        start_at,
+        end_at,
+    )
+    broad_exceptions = await load_resource_exceptions(
+        session,
+        command.organization_id,
+        tuple(sorted(resources, key=str)),
+        start_at,
+        end_at,
+    )
+    live_claims = await load_live_capacity_claims(
+        session,
+        command.organization_id,
+        tuple(sorted(resources, key=str)),
+        start_at,
+        end_at,
+        exclude_reservation_id=command.reservation_id,
+    )
+    locations = await load_location_observations(
+        session,
+        command.organization_id,
+        (command.location_id,),
+        start_at,
+        end_at,
+    )
+    location = locations.get(command.location_id)
+    if (
+        location is None
+        or location.operational_revision != command.expected_location_operational_revision
+        or not interval_is_scheduled_available(location.profile, start_at=start_at, end_at=end_at)
+    ):
+        raise AppointmentOptionStale("Location operational configuration changed")
+
+    base_terms, context_terms = await load_booking_terms(
+        session,
+        command.organization_id,
+        offering_version_id,
+        assignment_ids,
+        base_duration,
+        start_at,
+        end_at,
+    )
+    ordered_requirement_ids = tuple(
+        requirement.id for requirement in sorted(requirements.values(), key=lambda row: row.ordinal)
+    )
+    observations = effective_context_observations(
+        ordered_requirement_ids,
+        selected,
+        context_terms,
+        start_at,
+    )
+    try:
+        resolved = resolve_booking_terms(base_terms, observations)
+    except (MissingCommercialTerms, ConflictingContextualTerms, ContextNotBookable) as exc:
+        raise AppointmentOptionStale("contextual commercial terms changed") from exc
+    _require_expected_terms(command, resolved)
+    await _require_preserved_commercial_commitment(
+        session,
+        organization_id=command.organization_id,
+        reservation_id=command.reservation_id,
+        resolved=resolved,
+    )
+
+    profiles = build_authoritative_profiles(
+        ordered_requirement_ids=ordered_requirement_ids,
+        choices=choices,
+        selected_assignments=selected,
+        resources=resources,
+        location=location,
+        assignment_schedules=schedules,
+        assignment_exceptions=assignment_exceptions,
+        broad_exceptions=broad_exceptions,
+        live_claims=live_claims,
+    )
+    revalidate_exact_slot(
+        requirements=requirements,
+        choices=choices,
+        profiles=profiles,
+        start_at=start_at,
+        end_at=end_at,
+        duration_minutes=resolved.planned_duration_minutes,
+        step_minutes=step_minutes,
+    )
+    authoritative_fingerprint = configuration_fingerprint(
+        offering_version_id=offering_version_id,
+        location=location,
+        ordered_requirement_ids=ordered_requirement_ids,
+        choices=choices,
+        resources=resources,
+        current_availability_revisions=current_revisions,
+        selected_assignments=selected,
+        base_terms=base_terms,
+        context_observations=observations,
+        resolved=resolved,
+    )
+    if authoritative_fingerprint != command.expected_configuration_fingerprint:
+        raise AppointmentOptionStale("contextual configuration fingerprint changed")
+
+    return RescheduleTarget(
+        start_at=start_at,
+        end_at=end_at,
+        requirements=requirements,
+        choices=choices,
+        selected=selected,
+        old_claims=old_claims,
+        configuration_fingerprint=authoritative_fingerprint,
+    )
+
+
+async def apply_reschedule(
+    session: AsyncSession,
+    command: RescheduleReservationCommand,
+    *,
+    reservation_row: RowMapping,
+    authority_details: dict[str, object],
+    initiated_by: str,
+    target: RescheduleTarget,
+    idempotency_id: UUID | None,
+    audit_extra: dict[str, object] | None = None,
+) -> Reservation:
+    """Replace the Reservation's claims with ``target`` and record audit + Outbox."""
+
+    start_at, end_at = target.start_at, target.end_at
+    subject_party_id = cast(UUID, reservation_row["subject_party_id"])
+    authoritative_fingerprint = target.configuration_fingerprint
+    old_location_id = cast(UUID | None, reservation_row["location_id"])
+    old_start_at = cast(datetime, reservation_row["start_at"])
+    old_end_at = cast(datetime, reservation_row["end_at"])
+    await _replace_reservation(
+        session,
+        command=command,
+        requirements=target.requirements,
+        choices=target.choices,
+        selected=target.selected,
+        old_claims=target.old_claims,
+        start_at=start_at,
+        end_at=end_at,
+    )
+    await append_audit(
+        session,
+        organization_id=command.organization_id,
+        principal_id=command.principal_id,
+        command_name="booking.reschedule_reservation",
+        aggregate_kind="Reservation",
+        aggregate_id=command.reservation_id,
+        idempotency_id=idempotency_id,
+        details={
+            "subject_party_id": str(subject_party_id),
+            "subject_authority": authority_details,
+            "expected_revision": command.expected_revision,
+            "old_location_id": str(old_location_id) if old_location_id else None,
+            "new_location_id": str(command.location_id),
+            "old_start_at": old_start_at.isoformat(),
+            "old_end_at": old_end_at.isoformat(),
+            "new_start_at": start_at.isoformat(),
+            "new_end_at": end_at.isoformat(),
+            "configuration_fingerprint": authoritative_fingerprint,
+            "contextual": True,
+            "patient_reason": command.patient_reason,
+            **(audit_extra or {}),
+        },
+    )
+    await append_outbox(
+        session,
+        organization_id=command.organization_id,
+        event_type="reservation.rescheduled.v1",
+        aggregate_kind="Reservation",
+        aggregate_id=command.reservation_id,
+        payload={
+            "reservation_id": str(command.reservation_id),
+            "old_location_id": str(old_location_id) if old_location_id else None,
+            "old_start_at": old_start_at.isoformat(),
+            "old_end_at": old_end_at.isoformat(),
+            "location_id": str(command.location_id),
+            "start_at": start_at.isoformat(),
+            "end_at": end_at.isoformat(),
+            "initiated_by": initiated_by,
+            **(
+                {"patient_reason": command.patient_reason}
+                if command.patient_reason is not None
+                else {}
+            ),
+        },
+    )
+    reservation = await read_reservation(session, command.organization_id, command.reservation_id)
+    return reservation
 
 
 def _reschedule_fingerprint(command: RescheduleReservationCommand) -> str:
@@ -460,7 +511,7 @@ async def _require_preserved_commercial_commitment(
         )
 
 
-async def _lock_reservation(
+async def lock_reservation_row(
     session: AsyncSession,
     organization_id: UUID,
     reservation_id: UUID,

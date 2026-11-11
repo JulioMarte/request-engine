@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from request_engine.modules.booking.contracts.closure_offers import ClosureOfferNoticeRequest
 from request_engine.modules.booking.contracts.patient_notices import (
     FollowUpSource,
     ReservationNotice,
@@ -94,3 +95,14 @@ class FollowUpRecallGuard(Protocol):
         """True when the visit's subject holds a later confirmed, non-no-show
         Reservation of the same Offering (the recall is stale and must not be sent)."""
         ...
+
+
+class ClosureOfferNoticePort(Protocol):
+    """The closure offer notice (T4): one per closure and appointment (dedupe key), the
+    held times in ``render_context.alternatives``; a pending generic ``day_closed``
+    notice of the same closure for that patient is withdrawn. Returns the task id, or
+    None when no channel may carry it (the item goes to the staff call list)."""
+
+    async def notify_closure_offer(
+        self, notice: ReservationNotice, request: ClosureOfferNoticeRequest
+    ) -> UUID | None: ...

@@ -34,6 +34,8 @@ ReservationEventType = Literal[
     "reservation.created.v1",
     "reservation.rescheduled.v1",
     "reservation.cancelled.v1",
+    # Staff moved the appointment to the right patient: re-plan its communications.
+    "reservation.subject_changed.v1",
 ]
 
 

@@ -77,7 +77,7 @@ Self-only current Party relationship inspection and its explicit policy evolutio
 
 Pre-tenant discovery of the signed-in person's own organization memberships is specified in `architecture/self-organization-discovery.md`.
 
-Customer contact possession, client-to-client Representations, Party relationships, the inbound-contact (S4) holder authority and the third-party consent envelope — and what the agent and the app call — are specified in `architecture/third-party-identity.md`.
+Customer contact possession, client-to-client Representations, Party relationships, the inbound-contact (S4) holder authority and the third-party consent envelope — and what the agent and the app call — are specified in `architecture/third-party-identity.md`. Closure offers after a closed day (held alternative times, paced notices, staff call list) are specified in `architecture/closure-offers.md`.
 
 Staff email invitation ownership, authenticated acceptance and governed delivery
 are specified in `architecture/staff-email-invitations.md`.

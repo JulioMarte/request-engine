@@ -88,6 +88,7 @@ class PostgresReservationLifecycleNotificationIntent:
                 snapshot.organization_id,
                 snapshot.reservation_id,
                 keep_dedupe_keys=tuple(item.dedupe_key for item in desired),
+                current_subject=snapshot.subject_party_id,
                 current_slot=(
                     _CurrentSlot(
                         start_at=snapshot.start_at,
@@ -151,6 +152,13 @@ def _desired_communications(
         # Local clock for organization quiet hours (Location, else organization default).
         "timezone": snapshot.timezone,
     }
+    # After staff moved the appointment to another patient (``subject_changed_at``), the
+    # intents are new ones for the new recipient: the old patient's keys were withdrawn.
+    subject = (
+        f":subject:{snapshot.subject_party_id}:{snapshot.subject_changed_at.isoformat()}"
+        if snapshot.subject_changed_at is not None
+        else ""
+    )
     result: list[_DesiredCommunication] = []
     if plan.confirmation:
         result.append(
@@ -159,7 +167,7 @@ def _desired_communications(
                 template_key="appointment_confirmation",
                 dedupe_key=(
                     f"reservation:{snapshot.reservation_id}:confirmation:"
-                    f"{snapshot.start_at.isoformat()}:v1"
+                    f"{snapshot.start_at.isoformat()}{subject}:v1"
                 ),
                 render_context=context,
                 not_before=None,
@@ -175,7 +183,7 @@ def _desired_communications(
                     template_key="appointment_reminder",
                     dedupe_key=(
                         f"reservation:{snapshot.reservation_id}:reminder:{offset}:"
-                        f"{snapshot.start_at.isoformat()}:v1"
+                        f"{snapshot.start_at.isoformat()}{subject}:v1"
                     ),
                     render_context={**context, "minutes_before": offset},
                     not_before=not_before,
@@ -192,7 +200,7 @@ def _desired_communications(
                     template_key="attendance_confirmation_request",
                     dedupe_key=(
                         f"reservation:{snapshot.reservation_id}:attendance-request:"
-                        f"{snapshot.start_at.isoformat()}:v1"
+                        f"{snapshot.start_at.isoformat()}{subject}:v1"
                     ),
                     render_context=context,
                     not_before=not_before,
@@ -286,6 +294,7 @@ async def _cancel_stale_pending_for_reservation(
     *,
     keep_dedupe_keys: tuple[str, ...],
     current_slot: _CurrentSlot | None,
+    current_subject: UUID | None = None,
 ) -> None:
     """Cancel pending Reservation intents the current state makes stale.
 
@@ -308,9 +317,14 @@ async def _cancel_stale_pending_for_reservation(
                   AND (
                       cardinality(CAST(:keep_dedupe_keys AS text[])) = 0
                       OR dedupe_key <> ALL(CAST(:keep_dedupe_keys AS text[]))
+                      -- Addressed to a patient who is no longer the appointment's subject.
+                      OR recipient_party_id IS DISTINCT FROM
+                         COALESCE(CAST(:current_subject AS uuid), recipient_party_id)
                   )
                   AND (
-                      purpose <> 'reservation_changed'
+                      recipient_party_id IS DISTINCT FROM
+                         COALESCE(CAST(:current_subject AS uuid), recipient_party_id)
+                      OR purpose <> 'reservation_changed'
                       OR CAST(:current_start_at AS timestamptz) IS NULL
                       OR CAST(render_context->>'start_at' AS timestamptz)
                          IS DISTINCT FROM CAST(:current_start_at AS timestamptz)
@@ -328,6 +342,7 @@ async def _cancel_stale_pending_for_reservation(
                 "reservation_id": reservation_id,
                 "keep_dedupe_keys": list(keep_dedupe_keys),
                 "purposes": list(SUPERSEDABLE_RESERVATION_PURPOSES),
+                "current_subject": current_subject,
                 "current_start_at": current_slot.start_at if current_slot else None,
                 "current_end_at": current_slot.end_at if current_slot else None,
                 "current_location_id": (

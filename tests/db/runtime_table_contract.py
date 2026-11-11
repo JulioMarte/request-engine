@@ -98,6 +98,10 @@ EXPECTED_TABLE_EXCEPTIONS = {
             "reservation_commercial_commitments",
             # 0002: append-only staff appointment notes (SELECT/INSERT only).
             "reservation_notes",
+            # 0021: a patient's consent is recorded once and never edited.
+            "subject_identity_consents",
+            # 0023: who moved an appointment to another patient, history by privilege.
+            "reservation_subject_changes",
         ),
         (True, True, False, False, False, False, False),
     ),
@@ -137,6 +141,8 @@ EXPECTED_TABLE_EXCEPTIONS = {
             "portable_party_identifiers",
             "portable_party_identities",
             "portable_party_profiles",
+            # 0021: the patient's platform profile, definer functions only.
+            "portable_party_subject_profiles",
             "recovery_source_revisions",
             "workload_credentials",
             "workload_identities",

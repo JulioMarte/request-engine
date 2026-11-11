@@ -330,7 +330,7 @@ class PostgresPatientNoticeIntent:
                 session, snapshot.organization_id, snapshot.reservation_id
             ):
                 return
-            channel_policy = await _notice_channel_policy(
+            channel_policy = await notice_channel_policy(
                 session,
                 organization_id=snapshot.organization_id,
                 purpose=purpose,
@@ -437,7 +437,7 @@ async def _live_recall_exists(
     )
 
 
-async def _notice_channel_policy(
+async def notice_channel_policy(
     session: AsyncSession,
     *,
     organization_id: UUID,

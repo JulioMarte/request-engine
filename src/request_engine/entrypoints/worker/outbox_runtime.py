@@ -28,6 +28,7 @@ RESERVATION_LIFECYCLE_EVENT_TYPES = frozenset(
         "reservation.created.v1",
         "reservation.rescheduled.v1",
         "reservation.cancelled.v1",
+        "reservation.subject_changed.v1",
     }
 )
 

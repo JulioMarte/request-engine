@@ -116,6 +116,67 @@ def _booking_error(exc: booking_errors.BookingError) -> tuple[int, ErrorBody]:
             resolution=ErrorResolution.NONE,
             details={"reservation_id": str(exc.reservation_id)},
         )
+    if isinstance(exc, booking_errors.SubjectPartyNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="party_not_found",
+            message="the Party does not exist in this organization or is inactive",
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"party_id": str(exc.party_id)},
+        )
+    if isinstance(exc, booking_errors.ReservationNotChangeable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="reservation_not_changeable",
+            message=str(exc),
+            resolution=ErrorResolution.NONE,
+            details={"reservation_id": str(exc.reservation_id), "reason": exc.reason},
+        )
+    if isinstance(exc, booking_errors.HumanStaffRequired):
+        return status.HTTP_403_FORBIDDEN, ErrorBody(
+            code="human_staff_required",
+            message="this operation is reserved to human staff",
+            resolution=ErrorResolution.REQUEST_AUTHORITY,
+            details={},
+        )
+    if isinstance(exc, booking_errors.ClosureNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="closure_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"closure_id": str(exc.closure_id)},
+        )
+    if isinstance(exc, booking_errors.ClosureOfferRunNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="closure_offer_run_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"run_id": str(exc.run_id)},
+        )
+    if isinstance(exc, booking_errors.ClosureOfferNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="closure_offer_not_found",
+            message="there is no open closure offer for this appointment",
+            resolution=ErrorResolution.NONE,
+            details={},
+        )
+    if isinstance(exc, booking_errors.ClosureOfferSlotUnavailable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="closure_offer_slot_unavailable",
+            message="that held time is no longer available; search another one",
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details={"slot": exc.ordinal},
+        )
+    if isinstance(exc, booking_errors.ClosureOfferRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="revision_conflict",
+            message="the aggregate changed since it was read",
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={
+                "aggregate_kind": "ClosureOfferItem",
+                "aggregate_id": str(exc.item_id),
+                "expected_revision": exc.expected,
+                "current_revision": exc.actual,
+            },
+        )
     if isinstance(exc, booking_errors.ArrivalEstimateInvalid):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
             code="arrival_estimate_invalid",

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 
 from request_engine.modules.booking.api.appointment_note_routes import add_appointment_note_routes
 from request_engine.modules.booking.api.arrival_estimate_routes import add_arrival_estimate_routes
+from request_engine.modules.booking.api.closure_offer_routes import add_closure_offer_routes
 from request_engine.modules.booking.api.dependencies import IdempotencyKey
 from request_engine.modules.booking.api.discovery_booking import book_selected_option
 from request_engine.modules.booking.api.holder_reservation_routes import (
@@ -25,8 +26,13 @@ from request_engine.modules.booking.api.slot_filter_params import (
     LOCAL_TIME_PATTERN as _LOCAL_TIME_PATTERN,
 )
 from request_engine.modules.booking.api.slot_filter_params import slot_start_filter
+from request_engine.modules.booking.api.subject_change_routes import add_subject_change_routes
 from request_engine.modules.booking.application import errors as booking_errors
 from request_engine.modules.booking.application.authority import SUBJECT_OVERRIDE_PERMISSION
+from request_engine.modules.booking.application.closure_offers import (
+    ClosureOfferCommands,
+    ClosureOfferReader,
+)
 from request_engine.modules.booking.application.commands.add_appointment_note import (
     AddAppointmentNoteHandler,
 )
@@ -37,6 +43,9 @@ from request_engine.modules.booking.application.commands.cancel_reservation impo
     CancelReservationCommand,
     CancelReservationHandler,
     cancel_reservation,
+)
+from request_engine.modules.booking.application.commands.change_reservation_subject import (
+    ChangeReservationSubjectHandler,
 )
 from request_engine.modules.booking.application.commands.record_arrival_estimate import (
     RecordArrivalEstimateHandler,
@@ -91,6 +100,9 @@ def create_router(
     authority_reader: PartyAuthorityReader,
     actor_resolver: ActorResolver,
     holder_reader: HolderReservationReader | None = None,
+    subject_change_handler: ChangeReservationSubjectHandler | None = None,
+    closure_offer_commands: ClosureOfferCommands | None = None,
+    closure_offer_reader: ClosureOfferReader | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/appointments", tags=["appointments"])
 
@@ -315,6 +327,14 @@ def create_router(
         response_model=ReservationView,
         status_code=status.HTTP_201_CREATED,
     )
+    # Registered before "/{reservation_id}" so "closure-offers" is never parsed as an id.
+    if closure_offer_commands is not None and closure_offer_reader is not None:
+        add_closure_offer_routes(
+            router,
+            commands=closure_offer_commands,
+            reader=closure_offer_reader,
+            authenticated_actor=authenticated_actor,
+        )
     # Registered before "/{reservation_id}" so "mine" is never parsed as an id.
     if holder_reader is not None:
         add_holder_reservation_routes(
@@ -383,6 +403,10 @@ def create_router(
         ),
         response_model=AttendanceStateView,
     )
+    if subject_change_handler is not None:
+        add_subject_change_routes(
+            router, handler=subject_change_handler, authenticated_actor=authenticated_actor
+        )
     add_arrival_estimate_routes(router, arrival_estimate_handler, actor_resolver)
     add_appointment_note_routes(router, note_handler, note_reader, actor_resolver)
     return router

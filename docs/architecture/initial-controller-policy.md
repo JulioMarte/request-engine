@@ -2,11 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v13` for new organizations
-> (Alembic migration `0022_tenant_controller_v13`: v12 plus 3 delegable T2/T3
-> capabilities, owner decisions 2026-11-10; see "v13 patient profile and intake link
-> (migration 0022)" below). Existing roots reach v13 only through dual-consent
-> adoption (apply accepts v1-v12→v13). v12 (migration `0019_tenant_controller_v12`) is
+> Current application code selects `tenant-controller-v14` for new organizations
+> (Alembic migration `0025_tenant_controller_v14`: v13 plus 4 delegable Booking
+> capabilities, see "v14 subject change and closure offers (migration 0025)" below).
+> Existing roots reach v14 only through dual-consent adoption (apply accepts
+> v1-v13→v14). v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
+> T2/T3 capabilities (owner decisions 2026-11-10). v12 (migration `0019_tenant_controller_v12`) is
 > v11 plus 6 delegable third-party authority capabilities. v11 (migration `0017_tenant_controller_v11`)
 > is v10 plus 44 delegable routine-staff capabilities (section below). v10 (migration `0003_tenant_controller_v10`)
 > is v9 plus delegable operational `appointments.annotate`.
@@ -64,7 +65,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v13` only while creating a new native
+The application selects `tenant-controller-v14` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -442,4 +443,30 @@ platform-approved adoption v12→v13; until then the agent's T2/T3 calls answer
 Proof: `tests/db/test_initial_controller_policy.py` (exact v13 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v12→v13),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v12 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v14 subject change and closure offers (migration 0025)
+
+Owner request of 2026-11-11 (reception books under the wrong person and could only cancel
+and rebook) and owner decision of 2026-11-10 (design §4, phase T4: a closed day offers
+held alternatives to every affected patient, paced, with a staff call list).
+
+`tenant-controller-v14` is immutable v13 plus exactly these 4 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `appointments.change_subject` | staff move an appointment to the right patient (HUMAN only; agent risk ceiling irrelevant: the operation refuses AGENT principals) |
+| `appointments.closure_offers_start` | the panel (or the owner's bot for the business Party) offers held times after a closure (risk `external_commitment`) |
+| `appointments.closure_offers_read` | progress and the call list |
+| `appointments.closure_offers_manage` | stop sending, record a call (HUMAN only) |
+
+The patient's answer reuses `appointments.reschedule` / `appointments.read` (the
+assistant needs no new grant). v14 has 117 policy grants; a fresh native root holds 125
+active grants. Migration `0025_tenant_controller_v14` follows the 0019/0022 pattern
+(adoption targets v6-v14, consent targets v14 from v1-v13 sources, apply admits
+v1-v13→v14, v14 self-adoption rejected, no backfill). **No business is adopted by the
+migration.** Proof: `tests/db/test_initial_controller_policy.py` (exact v14 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v13→v14),
+`tests/e2e/test_controller_policy_adoption_http.py` (v6-v13 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

@@ -23,17 +23,28 @@ from request_engine.bootstrap.recovery_delivery_worker import build_recovery_del
 from request_engine.bootstrap.staff_invitation_delivery import build_staff_invitation_delivery
 from request_engine.bootstrap.worker import build_worker_process
 from request_engine.entrypoints.worker.app import WorkerProcess
+from request_engine.entrypoints.worker.closure_offer_events import (
+    ClosureOfferComposition,
+    ClosureOfferDeliveryHandler,
+    ClosureOfferScheduledHandler,
+)
 from request_engine.entrypoints.worker.outbox_runtime import (
     OutboxPublisher,
     ReservationLifecycleOutboxHandler,
 )
 from request_engine.entrypoints.worker.patient_notice_events import PatientNoticeOutboxHandler
 from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
+from request_engine.modules.booking.adapters.db.appointment_availability_reader import (
+    PostgresAppointmentAvailabilityReader,
+)
 from request_engine.modules.booking.adapters.db.attendance_commands import (
     PostgresAttendanceCommands,
 )
 from request_engine.modules.booking.adapters.db.capacity_error_boundary import (
     CapacitySafeSlotOfferCapacity,
+)
+from request_engine.modules.booking.adapters.db.closure_offer_work import (
+    PostgresClosureOfferWork,
 )
 from request_engine.modules.booking.adapters.db.lifecycle_reader import (
     PostgresReservationLifecycleReader,
@@ -46,6 +57,10 @@ from request_engine.modules.booking.adapters.db.notice_reader import (
     PostgresReservationNoticeReader,
 )
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
+from request_engine.modules.communications.adapters.db.closure_offer_intent import (
+    PostgresClosureOfferNoticeIntent,
+    PostgresWhatsAppWarningProbe,
+)
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
 )
@@ -143,6 +158,17 @@ def _patient_notices(session_factory: SessionFactory) -> PatientNoticeCompositio
     )
 
 
+def _closure_offer_work(
+    session_factory: SessionFactory, worker_principal_id: UUID
+) -> PostgresClosureOfferWork:
+    return PostgresClosureOfferWork(
+        session_factory,
+        availability=PostgresAppointmentAvailabilityReader(session_factory),
+        worker_principal_id=worker_principal_id,
+        warnings=PostgresWhatsAppWarningProbe(session_factory),
+    )
+
+
 def create_worker() -> WorkerProcess:
     """Assemble the production worker; misconfiguration fails before any I/O."""
 
@@ -222,9 +248,22 @@ def create_worker() -> WorkerProcess:
         ),
         communication_providers=providers,
         outbox_publisher=outbound_fence.outbox(_outbox_publisher()),
-        outbox_internal_handlers=PatientNoticeOutboxHandler(
-            _patient_notices(domain_sessions)
-        ).handlers(),
+        outbox_internal_handlers={
+            **PatientNoticeOutboxHandler(
+                _patient_notices(domain_sessions),
+                closure_offers=_closure_offer_work(domain_sessions, worker_principal_id),
+            ).handlers(),
+            **ClosureOfferDeliveryHandler(
+                _closure_offer_work(domain_sessions, worker_principal_id)
+            ).handlers(),
+        },
+        closure_offer_factory=lambda factory: ClosureOfferScheduledHandler(
+            ClosureOfferComposition(
+                work=_closure_offer_work(factory, worker_principal_id),
+                reader=PostgresReservationNoticeReader(factory),
+                notices=PostgresClosureOfferNoticeIntent(factory),
+            )
+        ),
         provider_event_handlers=build_communication_provider_event_handlers(domain_sessions),
         reservation_lifecycle_factory=lambda factory: ReservationLifecycleOutboxHandler(
             worker_principal_id=worker_principal_id,

@@ -620,6 +620,9 @@ async def _read_state(
                         FROM request_engine.attendance_responses
                         WHERE organization_id = r.organization_id
                           AND reservation_id = r.id
+                          -- The answer belongs to who gave it (subject change, 0023).
+                          AND (r.subject_changed_at IS NULL
+                               OR responded_at > r.subject_changed_at)
                         ORDER BY responded_at DESC, id DESC
                         LIMIT 1
                     ) ar ON true

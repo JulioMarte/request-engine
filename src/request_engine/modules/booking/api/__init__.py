@@ -18,6 +18,12 @@ from request_engine.modules.booking.adapters.db.capacity_error_boundary import (
     CapacitySafeBookingCommitmentCommands,
     CapacitySafeReservationCommands,
 )
+from request_engine.modules.booking.adapters.db.closure_offer_commands import (
+    PostgresClosureOfferCommands,
+)
+from request_engine.modules.booking.adapters.db.closure_offer_reader import (
+    PostgresClosureOfferReader,
+)
 from request_engine.modules.booking.adapters.db.consented_change_port import (
     PostgresConsentedChangeBookingPort,
 )
@@ -39,6 +45,9 @@ from request_engine.modules.booking.adapters.db.resource_creation_commands impor
 )
 from request_engine.modules.booking.adapters.db.resource_schedule_exception_commands import (
     PostgresResourceScheduleExceptionCommands,
+)
+from request_engine.modules.booking.adapters.db.subject_change_commands import (
+    PostgresReservationSubjectCommands,
 )
 from request_engine.modules.booking.adapters.db.supply_configuration_reader import (
     PostgresSupplyConfigurationReader,
@@ -134,6 +143,9 @@ def install_http(
             authority_reader=party_authority_reader,
             actor_resolver=actor_resolver,
             holder_reader=PostgresHolderReservationReader(session_factory),
+            subject_change_handler=PostgresReservationSubjectCommands(session_factory),
+            closure_offer_commands=PostgresClosureOfferCommands(session_factory),
+            closure_offer_reader=PostgresClosureOfferReader(session_factory),
         )
     )
     app.include_router(

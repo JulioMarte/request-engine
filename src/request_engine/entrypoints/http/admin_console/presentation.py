@@ -438,6 +438,22 @@ for _destination, _reason, _ids in (
         ("third_party_consent_list_unanswered", "third_party_consent_staff_review"),
     ),
     (
+        "business-app-agenda-runtime-api",
+        (
+            "Daily appointment corrections and closed-day offers (business app Agenda, Hoy "
+            "and closure progress panel): move an appointment to the right patient, offer "
+            "held times after a closure and work its call list; not business setup"
+        ),
+        (
+            "appointments_change_subject",
+            "appointments_closure_offers_start",
+            "appointments_closure_offers_list",
+            "appointments_closure_offers_read",
+            "appointments_closure_offers_stop",
+            "appointments_closure_offer_resolve",
+        ),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

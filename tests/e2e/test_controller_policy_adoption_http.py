@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import APIRouter, FastAPI, Request
 from httpx import ASGITransport, AsyncClient
-from owner_authority_oracle import V11_ADDED, V12_ADDED, V13_ADDED
+from owner_authority_oracle import V11_ADDED, V12_ADDED, V13_ADDED, V14_ADDED
 from psycopg import Connection
 from sqlalchemy import text
 
@@ -239,6 +239,7 @@ def _actor_pair(
         "tenant-controller-v10",
         "tenant-controller-v11",
         "tenant-controller-v12",
+        "tenant-controller-v13",
     ],
 )
 @pytest.mark.asyncio
@@ -469,7 +470,7 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
         )
         assert applied.status_code == 200, applied.text
         assert applied.json()["platform_approver_principal_id"] == str(platform_id)
-        assert applied.json()["target_policy_key"] == "tenant-controller-v13"
+        assert applied.json()["target_policy_key"] == "tenant-controller-v14"
         assert applied.json()["added_capabilities"]
         if source_policy == "tenant-controller-v6":
             assert applied.json()["added_capabilities"] == sorted(
@@ -481,6 +482,7 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
                     *V11_ADDED,
                     *V12_ADDED,
                     *V13_ADDED,
+                    *V14_ADDED,
                 ]
             )
         if source_policy == "tenant-controller-v7":
@@ -492,24 +494,29 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
                     *V11_ADDED,
                     *V12_ADDED,
                     *V13_ADDED,
+                    *V14_ADDED,
                 ]
             )
         if source_policy == "tenant-controller-v8":
             assert applied.json()["added_capabilities"] == sorted(
-                (*_V9_DELTA, *_V10_DELTA, *V11_ADDED, *V12_ADDED, *V13_ADDED)
+                (*_V9_DELTA, *_V10_DELTA, *V11_ADDED, *V12_ADDED, *V13_ADDED, *V14_ADDED)
             )
         if source_policy == "tenant-controller-v9":
             assert applied.json()["added_capabilities"] == sorted(
-                (*_V10_DELTA, *V11_ADDED, *V12_ADDED, *V13_ADDED)
+                (*_V10_DELTA, *V11_ADDED, *V12_ADDED, *V13_ADDED, *V14_ADDED)
             )
         if source_policy == "tenant-controller-v10":
             assert applied.json()["added_capabilities"] == sorted(
-                (*V11_ADDED, *V12_ADDED, *V13_ADDED)
+                (*V11_ADDED, *V12_ADDED, *V13_ADDED, *V14_ADDED)
             )
         if source_policy == "tenant-controller-v11":
-            assert applied.json()["added_capabilities"] == sorted((*V12_ADDED, *V13_ADDED))
+            assert applied.json()["added_capabilities"] == sorted(
+                (*V12_ADDED, *V13_ADDED, *V14_ADDED)
+            )
         if source_policy == "tenant-controller-v12":
-            assert applied.json()["added_capabilities"] == sorted(V13_ADDED)
+            assert applied.json()["added_capabilities"] == sorted((*V13_ADDED, *V14_ADDED))
+        if source_policy == "tenant-controller-v13":
+            assert applied.json()["added_capabilities"] == sorted(V14_ADDED)
         assert applied.json()["authority_revision_after"] > root_revision
 
         grant_rows = e2e_admin_conn.execute(
@@ -556,7 +563,7 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
                 text("SELECT request_engine.read_onboarding_identity_facts(:organization_id)"),
                 {"organization_id": organization_id},
             )
-        assert readiness["tenant_control"]["recorded_policy_key"] == "tenant-controller-v13"
+        assert readiness["tenant_control"]["recorded_policy_key"] == "tenant-controller-v14"
         assert readiness["tenant_control"]["current_policy_ready"] is True
         assert (
             readiness["controller_authority_revision"] == applied.json()["authority_revision_after"]

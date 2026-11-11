@@ -29,6 +29,9 @@ class ReservationLifecycleSnapshot:
     # IANA zone of the Reservation's Location, else the organization default, else UTC
     # (communications uses it for patient quiet hours).
     timezone: str | None = None
+    # When staff last moved the appointment to another patient (None = never). Reminder
+    # intents of a changed subject are keyed by it so they follow the new patient.
+    subject_changed_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -3,7 +3,7 @@
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
 `0010_third_party_consent`, `0011_holder_secretary_authority`,
 `0012_holder_request_authority`, `0013_holder_waitlist_authority`,
-`0018_holder_authorization`, `0019_tenant_controller_v12`, `0020_possession_hardening`, `0021_subject_profiles_intake`, `0022_tenant_controller_v13`; T0+T1, the security review and T2+T3 below). Product direction:
+`0018_holder_authorization`, `0019_tenant_controller_v12`, `0020_possession_hardening`, `0021_subject_profiles_intake`, `0022_tenant_controller_v13`, `0023_reservation_subject_change`, `0025_tenant_controller_v14`; T0+T1, the security review, T2+T3 and the subject change below). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
@@ -340,6 +340,50 @@ any cross-tenant read; it never travels in an engine URL (body only). The public
 keeps it in the URL fragment (`/datos#<token>`), so it never reaches a server log or a
 `Referer`. Rate limiting: per link (10 rejected submissions) in the engine and per client
 address in the app BFF.
+
+## «Esta cita es de otra persona»: changing the subject (2026-11-11)
+
+Migration `0023_reservation_subject_change`, operation `appointments_change_subject`
+(`POST /v1/appointments/{reservation_id}/change-subject`, capability
+`appointments.change_subject`, policy v14). HUMAN staff only: an AGENT gets
+`403 human_staff_required` even if granted, so the assistant can never re-assign whose
+appointment it is. Guarantee `INV-RESERVATION-SUBJECT-CHANGE-001`.
+
+What the change means for the authority rules above:
+
+* **Authority follows the subject, from the moment of the change.** Every rule is
+  evaluated against the *current* `subject_party_id` inside the command transaction, so
+  nothing is copied: the old patient's number stops being `holder_contact` for the
+  appointment, the new patient's own possessed number becomes it, and a client-to-client
+  Representation of the old patient no longer reaches the appointment (one of the new
+  patient does).
+* **`booked_by` is provenance and is never rewritten.** Whoever booked from their number
+  keeps the E6 rule exactly as written: they manage the appointment only while the
+  *new* subject has no own possession-verified number
+  (`request_engine.party_holds_own_contact`). Example: Pedro books under his own name for
+  his wife Ana; staff move it to Ana; Ana holds her own number, so Pedro can only *ask*
+  (third-party consent to Ana), as any third party. If the new subject is a child
+  registered with the booker's number, the booker keeps managing it (E6).
+* **`listed_contact` is unchanged**: it only ever authorizes *booking*, so it plays no
+  role after the fact.
+* **Pending third-party consent requests** about the appointment are not rewritten: if
+  the old holder answers «sí», execution re-checks authority against the current subject
+  and is refused (403); staff see it in the unanswered list as usual.
+* **Attendance and reminders belong to the person**: the old patient's «sí, voy» stops
+  counting (only responses after `subject_changed_at` are current; history is kept),
+  their customer arrival estimate is superseded, pending reminders addressed to them are
+  withdrawn and the worker re-plans them for the new patient
+  (`reservation.subject_changed.v1`). The app clears the chat ↔ appointment link
+  (`apps/channels`), which the engine does not own.
+* Time, Resources, service, Location, commercial commitment and booked-by stay; the
+  change is reversible (staff can move it back, another audited change).
+
+Changing the **service** while moving an appointment is not offered:
+`appointments_reschedule` keeps the Reservation's `offering_version_id` because the
+commercial commitment (amount, currency, planned duration) and the claim set are those
+of that service version (`_require_preserved_commercial_commitment`); a different
+service is a different commitment, so it is a cancel + book (or a future explicit
+«change service» command with its own price/commitment semantics), not a reschedule.
 
 ## Not in F1 (pending decisions or later phases)
 

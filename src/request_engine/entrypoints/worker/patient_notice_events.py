@@ -26,6 +26,7 @@ from request_engine.entrypoints.worker.reservation_lifecycle import (
     parse_patient_reason,
     restore_follow_up_after_release,
 )
+from request_engine.modules.booking.contracts.closure_offers import ClosureOfferWork
 from request_engine.modules.booking.contracts.patient_notices import NoticeFactsInvalid
 from request_engine.modules.communications.contracts.patient_notices import (
     ClosureKind,
@@ -42,8 +43,15 @@ CLOSURE_EVENT_TYPES: dict[str, ClosureKind] = {
 
 
 class PatientNoticeOutboxHandler:
-    def __init__(self, composition: PatientNoticeComposition) -> None:
+    def __init__(
+        self,
+        composition: PatientNoticeComposition,
+        *,
+        closure_offers: ClosureOfferWork | None = None,
+    ) -> None:
         self._composition = composition
+        # Appointments a closure offer run covers get the offer, not this generic notice.
+        self._closure_offers = closure_offers
         self._reader = composition.reader
         self._notices = composition.notices
 
@@ -102,6 +110,13 @@ class PatientNoticeOutboxHandler:
             start_at=closure.start_at,
             end_at=closure.end_at,
         )
+        if self._closure_offers is not None:
+            enrolled = await self._closure_offers.enrolled_reservations(
+                event.organization_id, closure.closure_id
+            )
+            affected = tuple(
+                notice for notice in affected if notice.snapshot.reservation_id not in enrolled
+            )
         await self._notices.notify_closure(affected, closure=closure)
 
     def handlers(self) -> dict[str, OutboxInternalHandler]:

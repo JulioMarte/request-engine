@@ -795,6 +795,20 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-RESERVATION-SUBJECT-CHANGE-001"
+statement = "appointments_change_subject (HUMAN staff with appointments.change_subject; an AGENT gets 403 human_staff_required) moves a confirmed, not started, not served, not checked-in, not queued appointment to another active Party of the same organization under the Reservation lock and expected revision, keeping time, claims, commercial commitment and booked-by provenance; it records old and new subject (reservation_subject_changes and audit) and emits reservation.subject_changed.v1; the old subject's attendance answer stops counting (responses before subject_changed_at are history), the old subject's customer arrival estimate is superseded, pending reminders addressed to the old subject are withdrawn and re-planned for the new one, and authority is recomputed against the new subject."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-CLOSURE-OFFER-001"
+statement = "A closure offer run exists at most once per closure (location_closed or resource_unavailable exception) and at most one item per (run, Reservation); only HUMAN staff or an agent acting for the business Party it represents (operational Representation) start it; items are queued nearest appointment first with deterministic 60-120 s gaps after the organization's queued sends; a send step holds up to 3 revalidated alternative times as ordinary CapacityHolds (blocking them for everybody else) and writes one deduplicated notice; accept moves the Reservation into a live held time with the patient's own authority (same rules as reschedule) and releases the other holds; decline, staff resolve and expiry release them; no answer by the answer window, a failed or unplannable notice, or a stopped run puts the patient on the staff call list; a reported WhatsApp warning stops the run and moves every not-yet-sent item to the call list; an enrolled appointment gets no generic day_closed notice."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["capacity", "security"]
+
+[[guarantees]]
 id = "INV-HOLDER-REQUEST-AUTHORITY-001"
 statement = "requests_submit with X-RE-Inbound-Contact (admitted only with channels.attest_inbound_contact) first records or refreshes channel possession of the sender (INV-CHANNEL-POSSESSION-001) and then accepts the named requester_party_id without requests.party_override only when the sender currently possesses that Party's own contact point (audited as holder_contact), locked FOR SHARE in the same transaction; client-to-client Representations never authorize Requests, another number gets 403 party_authority_required, and without the header the override and Principal Representation rules are unchanged."
 severity = "critical"

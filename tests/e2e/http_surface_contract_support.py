@@ -106,6 +106,15 @@ _OPERATION_ID_OVERRIDES = {
     "parties.representation_revoke_by_holder": "parties_representation_revoke_by_holder",
     "third_party_consent.list_unanswered": "third_party_consent_list_unanswered",
     "third_party_consent.staff_review": "third_party_consent_staff_review",
+    "appointments.change_subject": "appointments_change_subject",
+    "appointments.closure_offers_start": "appointments_closure_offers_start",
+    "appointments.closure_offers_list": "appointments_closure_offers_list",
+    "appointments.closure_offers_read": "appointments_closure_offers_read",
+    "appointments.closure_offers_stop": "appointments_closure_offers_stop",
+    "appointments.closure_offer_resolve": "appointments_closure_offer_resolve",
+    "appointments.closure_offer_read": "appointments_closure_offer_read",
+    "appointments.closure_offer_accept": "appointments_closure_offer_accept",
+    "appointments.closure_offer_decline": "appointments_closure_offer_decline",
 }
 
 

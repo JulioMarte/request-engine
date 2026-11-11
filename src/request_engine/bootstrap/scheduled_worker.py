@@ -1,9 +1,14 @@
+from request_engine.entrypoints.worker.closure_offer_events import (
+    CLOSURE_OFFER_ACTIONS,
+    ClosureOfferScheduledHandler,
+)
 from request_engine.entrypoints.worker.scheduled_router import ScheduledActionRouter
 from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     NO_SHOW_ACTION_TYPE,
     NO_SHOW_ACTION_VERSION,
 )
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
+from request_engine.modules.booking.contracts.closure_offers import CLOSURE_OFFER_ACTION_VERSION
 from request_engine.modules.communications.adapters.db.delivery_store import (
     DISPATCH_ACTION_TYPE,
     DISPATCH_ACTION_VERSION,
@@ -43,6 +48,7 @@ def build_scheduled_action_router(
     communication_delivery: CommunicationDeliveryScheduledHandler,
     recovery_assessment: RecoveryAssessmentScheduledHandler,
     staff_invitation_delivery: StaffInvitationDeliveryScheduledHandler | None = None,
+    closure_offers: ClosureOfferScheduledHandler | None = None,
 ) -> ScheduledActionRouter:
     handlers = {
         ("booking", NO_SHOW_ACTION_TYPE, NO_SHOW_ACTION_VERSION): no_show.handle,
@@ -68,4 +74,7 @@ def build_scheduled_action_router(
         handlers[("communications", "dispatch_staff_invitation", 1)] = (
             staff_invitation_delivery.handle
         )
+    if closure_offers is not None:
+        for action in CLOSURE_OFFER_ACTIONS:
+            handlers[("booking", action, CLOSURE_OFFER_ACTION_VERSION)] = closure_offers.handle
     return ScheduledActionRouter(handlers)
