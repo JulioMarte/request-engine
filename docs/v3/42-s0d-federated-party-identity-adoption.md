@@ -102,8 +102,16 @@ The first proof is `operator_document_witness`:
 3. the subject or authorized business representative agrees to the portable fields;
 4. Request Engine records effective operator, proof kind and consent fields.
 
-A raw integration/bot principal cannot assert this proof. Remote subject proof remains unsupported
-until a real channel-possession or equivalent verification contract exists.
+A raw integration/bot principal cannot assert this proof.
+
+The second proof, `subject_channel_consent` (T2, migration `0021_subject_profiles_intake`,
+2026-11-11), is the remote subject proof: the subject consents from their own WhatsApp
+number, attested by a trusted channel adapter (`X-RE-Inbound-Contact`, never a HUMAN
+session). It keys the subject's own platform profile by a `whatsapp`/`channel` alias
+(keyed fingerprint), carries only the consented display name (and the number, which the
+destination takes from the attested sender), never a clinic, and records every consent as
+a tenant fact. Contract: `docs/architecture/third-party-identity.md` §T2+T3. The operator
+document functions above keep refusing that alias.
 
 ## 5. Keyed global equality
 
@@ -290,7 +298,8 @@ service, DGII verification service or authorization directory.
 
 Deferred work includes:
 
-- portability revocation;
+- portability revocation of operator-published snapshots (the subject's own platform profile
+  is revocable since T2);
 - HMAC key rotation/reindex;
 - remote subject proof;
 - same-tenant Party merge/supersession;

@@ -14,7 +14,7 @@ async def append_audit(
     aggregate_kind: str,
     aggregate_id: UUID,
     details: dict[str, object],
-    idempotency_id: UUID,
+    idempotency_id: UUID | None,
 ) -> None:
     """Append one material command audit record inside the caller transaction."""
 

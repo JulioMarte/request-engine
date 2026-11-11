@@ -8,7 +8,8 @@ Shared by two independent proofs:
   every command is classified for agents or in an explicit, reasoned exclusion.
 * ``tests/db/test_initial_controller_policy.py`` (PostgreSQL): the immutable
   ``tenant-controller-v11`` manifest equals ``V11_ADDED`` on top of v10 and the
-  ``tenant-controller-v12`` manifest equals ``V12_ADDED`` on top of v11.
+  ``tenant-controller-v12`` manifest equals ``V12_ADDED`` on top of v11 and the
+  ``tenant-controller-v13`` manifest equals ``V13_ADDED`` on top of v12.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -16,7 +17,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v12"
+CURRENT_OWNER_POLICY = "tenant-controller-v13"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -166,7 +167,18 @@ V12_ADDED = frozenset(
     }
 )
 
-CURRENT_OWNER_AUTHORITY = V10_GRANTS | V11_ADDED | V12_ADDED | ROOT_CONTROL_GRANTS
+# v13 (migration 0022): T2/T3, owner decisions of 2026-11-10 (patient data between clinics
+# only with the patient's «sí» from their own number; cédula and insurance by a one-time
+# secure link, never in chat).
+V13_ADDED = frozenset(
+    {
+        "identity_exchange.subject_lookup",
+        "identity_exchange.subject_consent",
+        "parties.issue_intake_link",
+    }
+)
+
+CURRENT_OWNER_AUTHORITY = V10_GRANTS | V11_ADDED | V12_ADDED | V13_ADDED | ROOT_CONTROL_GRANTS
 
 # Runtime tenant capabilities deliberately NOT in the owner's default authority.
 OWNER_AUTHORITY_EXCLUSIONS: dict[str, str] = {

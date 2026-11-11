@@ -2,11 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v12` for new organizations
-> (Alembic migration `0019_tenant_controller_v12`: v11 plus 6 delegable third-party
-> authority capabilities, owner decisions 2026-11-10; see "v12 third-party authority
-> (migration 0019)" below). Existing roots reach v12 only through dual-consent
-> adoption (apply accepts v1-v11→v12). v11 (migration `0017_tenant_controller_v11`)
+> Current application code selects `tenant-controller-v13` for new organizations
+> (Alembic migration `0022_tenant_controller_v13`: v12 plus 3 delegable T2/T3
+> capabilities, owner decisions 2026-11-10; see "v13 patient profile and intake link
+> (migration 0022)" below). Existing roots reach v13 only through dual-consent
+> adoption (apply accepts v1-v12→v13). v12 (migration `0019_tenant_controller_v12`) is
+> v11 plus 6 delegable third-party authority capabilities. v11 (migration `0017_tenant_controller_v11`)
 > is v10 plus 44 delegable routine-staff capabilities (section below). v10 (migration `0003_tenant_controller_v10`)
 > is v9 plus delegable operational `appointments.annotate`.
 > v9 (provenance migration `0044_tenant_controller_v9`) is v8 plus fifteen
@@ -63,7 +64,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v12` only while creating a new native
+The application selects `tenant-controller-v13` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -410,4 +411,35 @@ owner does not hold.
 Proof: `tests/db/test_initial_controller_policy.py` (exact v12 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8/v9/v10/v11→v12),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v11 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v13 patient profile and intake link (migration 0022)
+
+Owner decisions of 2026-11-10 (`request-engine-app/docs/planes/
+datos-entre-clinicas-terceros-avisos-y-agente-de-equipo.md` §2, §7.1, §7.2, phases
+T2/T3): patient data passes between clinics only with the patient's «sí» given from their
+own number; cédula and insurance are collected through a one-time secure link, never in
+WhatsApp chat.
+
+`tenant-controller-v13` is immutable v12 plus exactly these 3 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `identity_exchange.subject_lookup` | the WhatsApp agent asks whether a platform profile can be offered to a first-time sender or saved (two booleans, no clinic) |
+| `identity_exchange.subject_consent` | the agent records the patient's own consent from their number to save, reuse here, or revoke the profile (agent risk `low_impact_write`; HUMAN principals are refused) |
+| `parties.issue_intake_link` | the agent sends the sender a one-time form link for cédula and insurance (agent risk `low_impact_write`) |
+
+Staff read the link states with `parties.lookup` (no new staff grant). v13 has 113
+policy grants; a fresh native root holds 121 active grants. Migration
+`0022_tenant_controller_v13` follows the 0019 pattern (one catalog row, adoption target
+constraints widened to v6-v13, consent targets v13 from v1-v12 sources, apply admits
+v1-v12→v13, v13 self-adoption rejected, no backfill, downgrade refused). **No business is
+adopted by the migration**: the dev business (on v12) obtains the delta only through the
+platform-approved adoption v12→v13; until then the agent's T2/T3 calls answer
+`403 capability_required` and the agent behaves as if nothing were available.
+
+Proof: `tests/db/test_initial_controller_policy.py` (exact v13 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v12→v13),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v12 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

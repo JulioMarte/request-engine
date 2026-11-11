@@ -14,6 +14,7 @@ from request_engine.modules.tenancy.adapters.db.party_administrative_identifier_
 from request_engine.modules.tenancy.adapters.db.party_contact_authority_commands import (
     PostgresPartyContactAuthorityCommands,
 )
+from request_engine.modules.tenancy.adapters.db.party_intake_links import PostgresPartyIntakeLinks
 from request_engine.modules.tenancy.adapters.db.party_link_commands import (
     PostgresPartyLinkCommands,
 )
@@ -33,6 +34,10 @@ from request_engine.modules.tenancy.api.party_administrative_identifier_errors i
 )
 from request_engine.modules.tenancy.api.party_administrative_identifier_routes import (
     add_party_administrative_identifier_routes,
+)
+from request_engine.modules.tenancy.api.party_intake_routes import (
+    add_party_intake_error_handlers,
+    add_party_intake_routes,
 )
 from request_engine.modules.tenancy.api.party_registry_correction_routes import (
     add_party_correction_routes,
@@ -115,4 +120,14 @@ def install_party_registry_http(
         sender_parties=PostgresSenderParties(session_factory),
         authenticated_actor=authenticated_actor,
     )
+    # T3: one-time intake link (cédula and insurance) and its staff view.
+    add_party_intake_error_handlers(app)
+    intake_router = APIRouter(prefix="/v1/party-intake-links", tags=["parties"])
+    add_party_intake_routes(
+        router,
+        intake_router,
+        handler=PostgresPartyIntakeLinks(session_factory),
+        authenticated_actor=authenticated_actor,
+    )
     app.include_router(router)
+    app.include_router(intake_router)

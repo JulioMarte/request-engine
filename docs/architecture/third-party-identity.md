@@ -3,7 +3,7 @@
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
 `0010_third_party_consent`, `0011_holder_secretary_authority`,
 `0012_holder_request_authority`, `0013_holder_waitlist_authority`,
-`0018_holder_authorization`, `0019_tenant_controller_v12`, `0020_possession_hardening`; T0+T1 and the security review below). Product direction:
+`0018_holder_authorization`, `0019_tenant_controller_v12`, `0020_possession_hardening`, `0021_subject_profiles_intake`, `0022_tenant_controller_v13`; T0+T1, the security review and T2+T3 below). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
@@ -281,6 +281,65 @@ becomes possessed by whoever first writes from it with an attested command. The 
 mitigates it (it never books «para» somebody on an `attestable` record and only uses an
 `attestable` record for the sender when the name the sender gives fits), and reception can
 mark the number at registration; the full fix is possession by one-time code (F2).
+
+## T2+T3: patient data between clinics and the one-time intake link (2026-11-11)
+
+Product design: `request-engine-app/docs/planes/datos-entre-clinicas-terceros-avisos-y-agente-de-equipo.md`
+§0, §2, §7.1, §7.2. Legal reason (⚖️ to be confirmed by a Dominican lawyer): Ley 172-13
+requires consent before giving data to another controller and knowing that someone is a
+patient of clinic X is health data; WhatsApp Business policy forbids collecting full ID
+numbers in chat. Proofs: `tests/e2e/test_subject_platform_profile_http.py`,
+`tests/e2e/test_party_intake_links_http.py`. Capabilities (owner policy v13, migration
+`0022_tenant_controller_v13`, **not adopted by any existing business yet**):
+`identity_exchange.subject_lookup`, `identity_exchange.subject_consent`,
+`parties.issue_intake_link`.
+
+### T2 — the patient's platform profile (S0d proof `subject_channel_consent`)
+
+S0d (`docs/v3/42-s0d-federated-party-identity-adoption.md`) is reused, not duplicated: the
+profile is a `portable_party_identities` row whose alias is the patient's own WhatsApp
+number (`portable_party_identifiers` kind `whatsapp`, authority `channel`, HMAC fingerprint
+`identity-exchange:v1|channel|whatsapp|<E.164>` with the S0d key; never the raw number), and
+each clinic's local link is `organization_party_bindings` with the new proof
+`subject_channel_consent` next to `operator_document_witness`. The profile row
+(`portable_party_subject_profiles`) holds only the consented display name and timestamps:
+no phone (the destination takes the number from the attested sender), no birth date (Party
+has none), nothing clinical and **no clinic**. The S0d operator functions keep refusing the
+channel alias. Only a channel adapter (AGENT/INTEGRATION principal with
+`channels.attest_inbound_contact`) asserts the proof; a HUMAN gets
+`403 identity_exchange_channel_adapter_required`. Every call needs
+`X-RE-Inbound-Contact: whatsapp:<E.164>` (`400` without it).
+
+| operationId | Method and path | Capability | Contract |
+| --- | --- | --- | --- |
+| `identity_exchange_subject_profile_status` | `GET /v1/identity-exchange/subject-profile` | `identity_exchange.subject_lookup` | `{reuse_available, save_available}`, `no-store`, read only. `reuse_available`: a fresh profile (not revoked, re-attested within 180 days) exists for the sender, this business is not bound to it and **no active Party here lists the number** (a first-time sender). `save_available`: the sender currently holds an own number here and no fresh profile exists. A lapsed/withdrawn number answers both false. |
+| `identity_exchange_subject_profile_save` | `POST /v1/identity-exchange/subject-profile` | `identity_exchange.subject_consent` | Body `{consent_text 1..2000, consent_message_id? 1..200, consented_at?}`, Idempotency-Key. Attests (E5); the sender must hold an own number here (`403 holder_contact_required`). Creates or refreshes the profile from that Party's display name (an S0d identity the Party is already bound to gains the alias; joining two identities → `409 identity_exchange_identity_conflict`). `201 {"status":"saved"}`. |
+| `identity_exchange_subject_profile_adopt` | `POST /v1/identity-exchange/subject-profile/adoptions` | `identity_exchange.subject_consent` | Same body. For a first-time sender with a reusable profile: registers a **new** local Party with the profile's name and the sender's number as its own (then channel-attested), binds it with `subject_channel_consent`, consented fields `display_name, phone`; insurance and every other local identifier stay at the other clinic. `201 {party_id, display_name, consented_fields}`. **Every** reason it cannot happen (no profile, revoked, stale, already reused or registered here, a concurrent winner) is the same `409 platform_profile_unavailable` with the same message. |
+| `identity_exchange_subject_profile_revoke` | `POST /v1/identity-exchange/subject-profile/revocations` | `identity_exchange.subject_consent` | Same body. Clears the name and marks the profile revoked: no future reuse anywhere. Always `200 {"status":"accepted"}`, whether or not a profile existed. Already reused local Parties stay (each clinic's own record with the consent of its time). |
+
+Each consent is an immutable tenant fact of the clinic where it was given
+(`subject_identity_consents`: kind `profile_save` / `profile_reuse` / `profile_revoke`,
+`consent_text` (exact text shown), `consent_message_id`, `consented_at`, the number,
+the local Party, the recording principal; SELECT/INSERT only for the runtime). Audit
+details carry the proof, the consented fields and the message id, never the other clinic.
+Silence: responses never name another clinic or the profile's contents before the «sí»;
+the agent never says it «found» the person.
+
+### T3 — one-time intake link for cédula and insurance
+
+| operationId | Method and path | Capability | Contract |
+| --- | --- | --- | --- |
+| `parties_intake_link_issue` | `POST /v1/party-intake-links` | `parties.issue_intake_link` | Header = the sender (required). Body `{fields: ["cedula"|"insurance"] 1..2, expires_in_minutes 15..4320 (1440), reservation_id? (an appointment of the sender's Party)}`, Idempotency-Key. Attests; the sender must hold an own number (`403 holder_contact_required`). Supersedes the Party's open link, stores only the SHA-256 of a 256-bit secret. `201 {intake_link_id, token, expires_at, fields}`; `token` = `<organization uuid hex>.<secret>`, returned **once** (a replay answers `token: null`: issue a new link). `no-store`. |
+| `parties_intake_links_list` | `GET /v1/parties/{party_id}/intake-links` | `parties.lookup` | The Party's last 20 links: `status` (`open`, `submitted`, `superseded`, `locked`, `expired`), `outcome` (`stored` / `needs_review`), `submitted_fields` (`cedula`, `insurance`, `no_insurance`), `review_reasons` (`cedula_differs`, `cedula_in_use`, `insurance_in_use`). Never values: staff read them with the ordinary Party reads (identity documents, administrative identifiers). |
+| `party_intake_link_read` | `POST /v1/party-intake-links:read` | — (token) | Public, no principal (`x-request-engine-authentication: intake-link-token`). Body `{token}`. `{business_display_name, fields, expires_at}`. Unknown, expired, used, superseded, locked or malformed → the same `404 intake_link_invalid`. |
+| `party_intake_link_submit` | `POST /v1/party-intake-links:submit` | — (token) | Body `{token, cedula?, insurance_issuer?, insurance_member_id?, without_insurance?}` (only requested fields). A malformed value → `422 intake_value_invalid` with `details.field` only (never the value) and counts against the link (10 lock it). Writes the cédula (`party_identity_documents`, full 11 digits, as the engine stores documents locally; the S0d global index stays a keyed fingerprint) and the insurance (`party_administrative_identifiers` `insurance_member`) on the issuing business's Party, `source_kind = subject`, `platform = intake_link`, audited under the issuer. A value another record of the business has, or a different cédula already on the Party, is **not written**: the link records `needs_review` and the answer is the same `200 {"status":"received"}`. Single use. |
+
+The token is a capability for exactly one write of the requested fields on that Party
+before it expires; it carries the organization id so the form resolves the tenant without
+any cross-tenant read; it never travels in an engine URL (body only). The public app page
+keeps it in the URL fragment (`/datos#<token>`), so it never reaches a server log or a
+`Referer`. Rate limiting: per link (10 rejected submissions) in the engine and per client
+address in the app BFF.
 
 ## Not in F1 (pending decisions or later phases)
 

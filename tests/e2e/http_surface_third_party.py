@@ -251,6 +251,27 @@ THIRD_PARTY_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
             },
         ),
     ),
+    # T3 (0021): one-time intake link (issue for the attested sender; staff list).
+    PublicHttpOperation(
+        "parties.intake_link_issue",
+        "POST",
+        "/v1/party-intake-links",
+        "parties.issue_intake_link",
+        True,
+        True,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe("/v1/party-intake-links", body={"fields": ["cedula"]}),
+    ),
+    PublicHttpOperation(
+        "parties.intake_links_list",
+        "GET",
+        "/v1/parties/{party_id}/intake-links",
+        "parties.lookup",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(f"/v1/parties/{PROBE_UUID}/intake-links"),
+    ),
     PublicHttpOperation(
         "parties.list_mine",
         "GET",

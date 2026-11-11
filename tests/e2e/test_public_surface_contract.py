@@ -19,6 +19,16 @@ from .http_surface_contract_support import (
 from .http_surface_current import PUBLIC_HTTP_OPERATIONS, operation_keys
 from .operational_http_surface import operational_keys
 
+# Public, principal-less operations authenticated by a one-time link token in the body (T3,
+# migration 0021). Not in PUBLIC_HTTP_OPERATIONS: they never answer 401; every unusable
+# token is one 404 (proved by tests/e2e/test_party_intake_links_http.py).
+_LINK_TOKEN_OPERATIONS = frozenset(
+    {
+        ("POST", "/v1/party-intake-links:read"),
+        ("POST", "/v1/party-intake-links:submit"),
+    }
+)
+
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "options", "head"})
 _SIGNING_KEY = b"request-engine-e2e-contract-signing-key"
 _DISCOVERY_OPERATIONS = frozenset(
@@ -70,8 +80,23 @@ async def test_public_http_surface_cannot_grow_without_e2e_classification(
     # The single-app composition mounts the business surface and the operational
     # configuration surface; each is classified by its own registry.
     assert _public_operations(_app(e2e_session_factory).openapi()) == (
-        operation_keys() | operational_keys()
+        operation_keys() | operational_keys() | _LINK_TOKEN_OPERATIONS
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.e2e
+@pytest.mark.postgres
+async def test_link_token_operations_declare_their_authentication_and_no_capability(
+    e2e_session_factory: SessionFactory,
+) -> None:
+    openapi = cast(dict[str, object], _app(e2e_session_factory).openapi())
+    for method, path in _LINK_TOKEN_OPERATIONS:
+        contract = operation_contract(openapi, path=path, method=method)
+        assert contract["x-request-engine-authentication"] == "intake-link-token"
+        assert contract["x-request-engine-owner"] == "tenancy"
+        assert "x-request-engine-capability" not in contract
+        assert "security" not in contract
 
 
 @pytest.mark.asyncio

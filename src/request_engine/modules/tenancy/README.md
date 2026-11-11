@@ -287,7 +287,8 @@ only through platform-approved controller policy adoption.
 Initial controller policy `tenant-controller-v10` (migration
 `0003_tenant_controller_v10`) is v9 plus delegable operational
 `appointments.annotate` (Booking appointment notes).
-Current initial controller policy `tenant-controller-v12` (migration
+Current initial controller policy `tenant-controller-v13` (migration `0022_tenant_controller_v13`) is v12 plus the T2/T3 grants `identity_exchange.subject_lookup`, `identity_exchange.subject_consent` (the patient's own platform profile, adapter `adapters/db/subject_profiles.py`) and `parties.issue_intake_link` (one-time cédula/insurance form, adapter `adapters/db/party_intake_links.py`); see `docs/architecture/third-party-identity.md` §T2+T3.
+Initial controller policy `tenant-controller-v12` (migration
 `0019_tenant_controller_v12`, owner decisions 2026-11-10) is v11 plus 6 delegable
 third-party authority capabilities: `channels.attest_inbound_contact` (the patient
 agent attests the sender instead of holding the operator override),

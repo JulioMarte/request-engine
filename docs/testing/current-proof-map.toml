@@ -1073,6 +1073,16 @@ path = "tests/e2e/test_patient_notice_hardening.py"
 evidence = ["invariant", "adversarial"]
 
 [[proofs]]
+guarantee = "INV-SUBJECT-PROFILE-001"
+path = "tests/e2e/test_subject_platform_profile_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-PARTY-INTAKE-LINK-001"
+path = "tests/e2e/test_party_intake_links_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
 guarantee = "INV-CHANNEL-POSSESSION-001"
 path = "tests/e2e/test_contact_possession_hardening_http.py"
 evidence = ["invariant", "adversarial"]

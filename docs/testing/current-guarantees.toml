@@ -781,6 +781,20 @@ required_evidence = ["invariant", "contract"]
 risk = ["availability", "temporal"]
 
 [[guarantees]]
+id = "INV-SUBJECT-PROFILE-001"
+statement = "A patient's platform profile (S0d identity with a keyed whatsapp/channel alias, never the raw number) holds only the consented display name and timestamps (no phone, no clinic, nothing clinical); it is saved, reused or revoked only through the subject_channel_consent proof asserted by a non-HUMAN channel adapter with the patient's attested own number; saving requires the sender to hold an own number in that business; reuse happens only for a sender no active Party of the business lists, creates a new local Party with the profile's name and the sender's number (channel-attested) bound with subject_channel_consent and consented fields display_name and phone, never copies insurance or any other local identifier, and answers one indistinguishable platform_profile_unavailable for every reason it cannot happen; a profile not re-attested for 180 days or revoked is never reused; revocation always answers the same and clears the name; every consent is an immutable tenant fact with the exact text, message id, date, number and Party, and no response or audit of the destination names the source business."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-PARTY-INTAKE-LINK-001"
+statement = "A one-time intake link is issued only for the attested sender's own possessed Party, stores only the SHA-256 of a 256-bit secret, supersedes the Party's previous open link, expires within 72 hours and returns the raw token once (never on replay); the public read and submit carry no principal, resolve the tenant from the token without cross-tenant reads and answer one indistinguishable 404 for unknown, expired, used, superseded, locked or malformed tokens; a submission writes only the requested fields on that Party (subject-attributed), never overwrites or claims a value another record of the business has (needs_review instead, with the same answer), closes the link, never stores or echoes values on the link, in responses or in the audit, and 10 rejected submissions lock the link."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-HOLDER-REQUEST-AUTHORITY-001"
 statement = "requests_submit with X-RE-Inbound-Contact (admitted only with channels.attest_inbound_contact) first records or refreshes channel possession of the sender (INV-CHANNEL-POSSESSION-001) and then accepts the named requester_party_id without requests.party_override only when the sender currently possesses that Party's own contact point (audited as holder_contact), locked FOR SHARE in the same transaction; client-to-client Representations never authorize Requests, another number gets 403 party_authority_required, and without the header the override and Principal Representation rules are unchanged."
 severity = "critical"

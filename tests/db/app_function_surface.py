@@ -197,6 +197,18 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "request_engine.contact_value_untrusted(p_organization_id uuid, p_channel text, "
         "p_normalized_value text)"
     ),
+    # 0021 (T2): the subject's own platform profile, narrow S0d-style definer bridge.
+    "request_engine.subject_profile_status_v1(p_fingerprint text, p_principal_id uuid)",
+    (
+        "request_engine.save_subject_profile_v1(p_party_id uuid, p_fingerprint text, "
+        "p_principal_id uuid)"
+    ),
+    "request_engine.claim_subject_profile_v1(p_fingerprint text, p_principal_id uuid)",
+    (
+        "request_engine.bind_subject_profile_v1(p_portable_party_id uuid, p_party_id uuid, "
+        "p_principal_id uuid)"
+    ),
+    "request_engine.revoke_subject_profile_v1(p_fingerprint text, p_principal_id uuid)",
     "request_engine.lookup_active_service_classification(p_key text)",
     "request_engine.lookup_service_classification(p_id uuid)",
     (

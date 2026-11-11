@@ -98,6 +98,35 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         CapabilityExposure.OPERATOR,
         "Adopt a consented portable identity into a new tenant-owned Party.",
     ),
+    query_capability(
+        "identity_exchange.subject_lookup",
+        CapabilityExposure.PUBLIC,
+        (
+            "Tell a trusted channel adapter whether the attested sender's own platform "
+            "profile can be offered here or saved (two booleans; reveals no clinic)."
+        ),
+    ),
+    command_capability(
+        "identity_exchange.subject_consent",
+        CapabilityExposure.PUBLIC,
+        (
+            "Record the attested sender's own consent from their number to save, reuse in "
+            "this business, or revoke their platform profile (name and number only)."
+        ),
+        # T2 (owner decision 2026-11-10): the patient's «sí» moves only identity and contact;
+        # reuse creates a normal local Party, revocation stops future reuse.
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    command_capability(
+        "parties.issue_intake_link",
+        CapabilityExposure.PUBLIC,
+        (
+            "Issue a one-time, expiring link to a platform form where the attested sender "
+            "gives their cédula and insurance for this business (never in chat)."
+        ),
+        # T3 (2026-11-10): WhatsApp policy forbids collecting full ID numbers in chat.
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
     command_capability(
         "parties.classify_contact_point",
         CapabilityExposure.OPERATOR,
