@@ -287,7 +287,18 @@ only through platform-approved controller policy adoption.
 Initial controller policy `tenant-controller-v10` (migration
 `0003_tenant_controller_v10`) is v9 plus delegable operational
 `appointments.annotate` (Booking appointment notes).
-Current initial controller policy `tenant-controller-v11` (migration
+Current initial controller policy `tenant-controller-v12` (migration
+`0019_tenant_controller_v12`, owner decisions 2026-11-10) is v11 plus 6 delegable
+third-party authority capabilities: `channels.attest_inbound_contact` (the patient
+agent attests the sender instead of holding the operator override),
+`parties.manage_representations` (staff register a minor's guardian, HUMAN-only),
+`parties.authorize_representative` / `parties.read_own_representations` (the holder
+authorizes another person from their own number, ≤ 90 days, revocable; adapter
+`adapters/db/holder_representations.py`) and the HUMAN-staff follow-up of unanswered
+third-party requests (Requests). New organizations select it; v1-v11 roots reach it
+only through platform-approved adoption. See `docs/architecture/third-party-identity.md`
+§T0+T1.
+Initial controller policy `tenant-controller-v11` (migration
 `0017_tenant_controller_v11`, owner decision 2026-11-10) is v10 plus 44 delegable
 routine-staff capabilities: Party corrections (`parties.rename`,
 `parties.rollback_identity`, contact/document corrections, revisions, relationships),

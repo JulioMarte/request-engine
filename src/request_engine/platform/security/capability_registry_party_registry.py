@@ -128,6 +128,22 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         ),
         risk_class=OperationRiskClass.AUTHORITY_CHANGE,
     ),
+    command_capability(
+        "parties.authorize_representative",
+        CapabilityExposure.PUBLIC,
+        (
+            "Let the holder, attested from their own verified number, authorize another "
+            "person to book or manage their appointments (at most 90 days) or revoke it."
+        ),
+        # Owner decision 2026-11-10: the holder's own authority, delegated from the
+        # holder's number with an explicit yes; expiring and revocable by the holder.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    query_capability(
+        "parties.read_own_representations",
+        CapabilityExposure.PUBLIC,
+        "Read whom the attested sender authorized, or is authorized by, for appointments.",
+    ),
     query_capability(
         "parties.read_relationships",
         CapabilityExposure.PUBLIC,

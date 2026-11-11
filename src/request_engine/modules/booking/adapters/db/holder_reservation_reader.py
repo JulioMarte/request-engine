@@ -57,7 +57,10 @@ _VISIBLE = """
      OR r.subject_party_id IN (SELECT party_id FROM represented)
      OR (r.booked_by_contact_channel = :channel
          AND r.booked_by_contact_value = :value
-         AND r.created_at > clock_timestamp() - interval '180 days'))
+         AND r.created_at > clock_timestamp() - interval '180 days'
+         -- Same rule as the commands: a patient with a number of their own decides;
+         -- the booker neither sees nor manages it through booked-by (owner 2026-11-10).
+         AND NOT request_engine.party_holds_own_contact(r.organization_id, r.subject_party_id)))
 """
 
 

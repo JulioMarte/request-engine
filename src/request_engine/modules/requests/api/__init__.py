@@ -15,6 +15,9 @@ from request_engine.modules.requests.adapters.db.request_reader import PostgresR
 from request_engine.modules.requests.adapters.db.third_party_consent_commands import (
     PostgresThirdPartyConsentCommands,
 )
+from request_engine.modules.requests.adapters.db.third_party_consent_review import (
+    PostgresThirdPartyConsentReview,
+)
 from request_engine.modules.requests.api.admin_router import create_administration_router
 from request_engine.modules.requests.api.errors import request_error_handler
 from request_engine.modules.requests.api.router import create_router
@@ -80,6 +83,7 @@ def install_third_party_consent_http(
             commands=PostgresThirdPartyConsentCommands(
                 session_factory, booking=booking, notification=notification
             ),
+            review=PostgresThirdPartyConsentReview(session_factory, booking=booking),
             actor_resolver=actor_resolver,
         )
     )

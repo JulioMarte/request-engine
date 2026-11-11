@@ -7,7 +7,8 @@ Shared by two independent proofs:
   authority (so it can be held and delegated) or in an explicit, reasoned exclusion;
   every command is classified for agents or in an explicit, reasoned exclusion.
 * ``tests/db/test_initial_controller_policy.py`` (PostgreSQL): the immutable
-  ``tenant-controller-v11`` manifest equals ``V11_ADDED`` on top of v10.
+  ``tenant-controller-v11`` manifest equals ``V11_ADDED`` on top of v10 and the
+  ``tenant-controller-v12`` manifest equals ``V12_ADDED`` on top of v11.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -15,7 +16,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v11"
+CURRENT_OWNER_POLICY = "tenant-controller-v12"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -151,7 +152,21 @@ V11_ADDED = frozenset(
     }
 )
 
-CURRENT_OWNER_AUTHORITY = V10_GRANTS | V11_ADDED | ROOT_CONTROL_GRANTS
+# v12 (migration 0019): third-party authority, owner decisions of 2026-11-10 (the clinic
+# registers a minor's guardian; the holder authorizes another adult from their own
+# number; unanswered requests go to staff; the agent attests the sender, not override).
+V12_ADDED = frozenset(
+    {
+        "channels.attest_inbound_contact",
+        "parties.manage_representations",
+        "parties.authorize_representative",
+        "parties.read_own_representations",
+        "requests.list_unanswered_third_party_consent",
+        "requests.review_third_party_consent",
+    }
+)
+
+CURRENT_OWNER_AUTHORITY = V10_GRANTS | V11_ADDED | V12_ADDED | ROOT_CONTROL_GRANTS
 
 # Runtime tenant capabilities deliberately NOT in the owner's default authority.
 OWNER_AUTHORITY_EXCLUSIONS: dict[str, str] = {
@@ -159,9 +174,6 @@ OWNER_AUTHORITY_EXCLUSIONS: dict[str, str] = {
     "identity.link_self": "links the caller's own login; self-service, never delegated",
     "parties.verify_contact_possession": (
         "AUTHORITY_CHANGE: a verified number may act for the client; owner decision pending"
-    ),
-    "parties.manage_representations": (
-        "AUTHORITY_CHANGE: client-to-client authority; owner decision pending"
     ),
     "identity_exchange.publish": "cross-tenant portable identity; privacy decision pending",
     "identity_exchange.match": "cross-tenant portable identity; privacy decision pending",
@@ -223,6 +235,9 @@ AGENT_UNCLASSIFIED_COMMANDS: dict[str, str] = {
     "operational_copilot.execute": "historical surface",
     "reminders.create_plan": "subject-only; not in owner authority",
     "reminders.cancel_plan": "subject-only; not in owner authority",
+    "requests.review_third_party_consent": (
+        "HUMAN staff follow-up of unanswered requests; the patient assistant never closes them"
+    ),
     "staff.manage_own_admin_contact": "a HUMAN staff member's own admin contact",
     "staff.confirm_own_admin_contact": "a HUMAN staff member's own admin contact",
 }

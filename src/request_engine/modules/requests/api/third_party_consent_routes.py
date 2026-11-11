@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from request_engine.modules.requests.api.consent_review_routes import add_consent_review_routes
 from request_engine.modules.requests.api.holder_consent_routes import add_holder_consent_routes
 from request_engine.modules.requests.api.router import IdempotencyKey
 from request_engine.modules.requests.application.commands.third_party_consent import (
@@ -17,6 +18,9 @@ from request_engine.modules.requests.application.commands.third_party_consent im
     ThirdPartyConsentCommands,
     request_third_party_consent,
     respond_third_party_consent,
+)
+from request_engine.modules.requests.application.commands.third_party_consent_review import (
+    ThirdPartyConsentReview,
 )
 from request_engine.modules.requests.application.errors import (
     ConsentHolderProofRequired,
@@ -98,7 +102,10 @@ _ERRORS: dict[int | str, dict[str, object]] = {
 
 
 def create_third_party_consent_router(
-    *, commands: ThirdPartyConsentCommands, actor_resolver: ActorResolver
+    *,
+    commands: ThirdPartyConsentCommands,
+    review: ThirdPartyConsentReview,
+    actor_resolver: ActorResolver,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1/third-party-consent-requests", tags=["requests"])
 
@@ -171,6 +178,7 @@ def create_third_party_consent_router(
 
     # Fixed paths before "/{consent_request_id}" so they are never parsed as an id.
     add_holder_consent_routes(router, commands=commands, authenticated_actor=authenticated_actor)
+    add_consent_review_routes(router, review=review, authenticated_actor=authenticated_actor)
     add_capability_route(
         router,
         "",

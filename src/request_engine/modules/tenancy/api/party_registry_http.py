@@ -2,6 +2,9 @@
 
 from fastapi import APIRouter, FastAPI, Request
 
+from request_engine.modules.tenancy.adapters.db.holder_representations import (
+    PostgresHolderRepresentations,
+)
 from request_engine.modules.tenancy.adapters.db.inbound_contact_attestation import (
     PostgresInboundContactAttestation,
 )
@@ -105,6 +108,8 @@ def install_party_registry_http(
         possession_handler=contact_authority,
         relationship_handler=link_commands,
         representation_handler=link_commands,
+        holder_handler=PostgresHolderRepresentations(session_factory),
+        register_handler=commands,
         links_reader=PostgresPartyLinkReader(session_factory),
         authenticated_actor=authenticated_actor,
     )

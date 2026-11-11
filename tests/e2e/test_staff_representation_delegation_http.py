@@ -81,7 +81,7 @@ def _provision_tenant_root(
             # grants and root Representations a real clinic owner holds.
             conn.execute(
                 "SELECT request_platform.select_initial_controller_policy(%s)",
-                ("tenant-controller-v11",),
+                ("tenant-controller-v12",),
             )
             conn.execute(
                 "SELECT * FROM request_platform.provision_native_organization_root("

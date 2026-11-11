@@ -176,3 +176,20 @@ class ConsentHolderProofRequired(ThirdPartyConsentError):
         super().__init__(
             "the answer must be attested from the holder's own possession-verified contact point"
         )
+
+
+class ConsentStaffOnly(ThirdPartyConsentError):
+    """Staff follow-up of unanswered requests is for HUMAN staff, never an agent."""
+
+    def __init__(self, principal_id: UUID) -> None:
+        super().__init__("only human staff follow up unanswered third-party requests")
+        self.principal_id = principal_id
+
+
+class ConsentRequestNotExpired(ThirdPartyConsentError):
+    """Only an unanswered (expired) request not yet reviewed takes a staff review."""
+
+    def __init__(self, consent_request_id: UUID, reason: str) -> None:
+        super().__init__(f"consent request {consent_request_id} cannot be reviewed: {reason}")
+        self.consent_request_id = consent_request_id
+        self.reason = reason

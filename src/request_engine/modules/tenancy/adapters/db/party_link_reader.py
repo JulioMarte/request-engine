@@ -1,5 +1,8 @@
 """PostgreSQL `parties.read_relationships` reader (both directions, all statuses)."""
 
+from typing import cast
+from uuid import UUID
+
 from sqlalchemy import text
 
 from request_engine.modules.tenancy.adapters.db.party_link_codec import (
@@ -30,6 +33,11 @@ _REPRESENTATIONS_SQL = text(
     " ORDER BY created_at, id"
 )
 
+_NAMES_SQL = text(
+    "SELECT id, display_name FROM request_engine.parties"
+    " WHERE organization_id = :organization_id AND id = ANY(:party_ids)"
+)
+
 
 class PostgresPartyLinkReader:
     def __init__(self, session_factory: SessionFactory) -> None:
@@ -42,8 +50,20 @@ class PostgresPartyLinkReader:
                 raise PartyNotFound(query.party_id)
             relationships = (await session.execute(_RELATIONSHIPS_SQL, params)).mappings().all()
             representations = (await session.execute(_REPRESENTATIONS_SQL, params)).mappings().all()
+            party_ids = {query.party_id}
+            for row in relationships:
+                party_ids.update((row["party_id"], row["related_party_id"]))
+            for row in representations:
+                party_ids.update((row["representative_party_id"], row["represented_party_id"]))
+            names = (
+                await session.execute(
+                    _NAMES_SQL,
+                    {"organization_id": query.organization_id, "party_ids": list(party_ids)},
+                )
+            ).all()
         return PartyLinks(
             party_id=query.party_id,
             relationships=tuple(relationship_from_row(row) for row in relationships),
             representations=tuple(representation_from_row(row) for row in representations),
+            display_names={cast(UUID, row[0]): cast(str, row[1]) for row in names},
         )

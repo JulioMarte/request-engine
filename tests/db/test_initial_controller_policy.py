@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient
-from owner_authority_oracle import V10_GRANTS, V11_ADDED
+from owner_authority_oracle import V10_GRANTS, V11_ADDED, V12_ADDED
 from platform_provisioning_support import platform_grant, platform_principal, principal_revision
 from psycopg import Connection, Error
 
@@ -148,6 +148,7 @@ def test_policy_catalog_is_not_runtime_table(admin_conn: Connection[Any], role: 
         "tenant-controller-v9",
         "tenant-controller-v10",
         "tenant-controller-v11",
+        "tenant-controller-v12",
     ],
 )
 def test_policy_is_immutable_and_unknown_selection_fails(
@@ -252,12 +253,12 @@ async def test_competing_creations_materialize_exactly_one_initial_policy(
     assert admin_conn.execute(
         "SELECT initial_controller_policy_key "
         "FROM request_engine.organization_root_provisioning_facts"
-    ).fetchall() == [("tenant-controller-v11",)]
+    ).fetchall() == [("tenant-controller-v12",)]
     assert admin_conn.execute(
         "SELECT count(*), count(DISTINCT capability_key) "
         "FROM request_engine.principal_authority_grants WHERE principal_id=%s AND status='active'",
         (result.controller_principal_id,),
-    ).fetchone() == (112, 112)
+    ).fetchone() == (118, 118)
     # The older staff-root trigger replaces seven non-delegable grants and
     # retains their revoked provenance; those are not duplicate active grants.
     assert admin_conn.execute(
@@ -268,10 +269,10 @@ async def test_competing_creations_materialize_exactly_one_initial_policy(
     assert admin_conn.execute(
         "SELECT count(*) FROM request_engine.principal_authority_grants "
         "WHERE principal_id=%s "
-        "AND provenance_reference LIKE 'policy:tenant-controller-v11;root:%%' "
+        "AND provenance_reference LIKE 'policy:tenant-controller-v12;root:%%' "
         "AND granted_by_principal_id=%s AND status='active'",
         (result.controller_principal_id, creator),
-    ).fetchone() == (104,)
+    ).fetchone() == (110,)
 
 
 def test_v2_adds_only_explicit_agent_read(admin_conn: Connection[Any]) -> None:
@@ -695,3 +696,37 @@ def test_v11_adds_exactly_the_reviewed_routine_staff_authority(
         "SELECT revision FROM request_engine.initial_controller_policies "
         "WHERE policy_key='tenant-controller-v11'"
     ).fetchone() == (11,)
+
+
+def test_v12_adds_exactly_the_reviewed_third_party_authority(
+    admin_conn: Connection[Any],
+) -> None:
+    # Catches: a missing/extra v12 key (e.g. the guardian registration or the sender
+    # attestation the agent needs instead of the override), a non-delegable grant, an
+    # edited v11 manifest, platform authority, and drift from the reviewed oracle.
+    policies = dict(
+        admin_conn.execute(
+            "SELECT policy_key,grants FROM request_engine.initial_controller_policies"
+        ).fetchall()
+    )
+    v11 = policies["tenant-controller-v11"]
+    v12 = policies["tenant-controller-v12"]
+    assert v12[: len(v11)] == v11
+    added = v12[len(v11) :]
+    assert {g["capability_key"] for g in added} == V12_ADDED
+    assert len(added) == len(V12_ADDED) == 6
+    assert {g["capability_key"] for g in v12} == V10_GRANTS | V11_ADDED | V12_ADDED
+    assert "appointments.subject_override" in {g["capability_key"] for g in v12}
+    for grant in added:
+        assert grant["delegable"] is True
+        definition = capability_definition(grant["capability_key"])
+        assert definition is not None
+        # channels.attest_inbound_contact is a header permission, not an HTTP operation.
+        assert definition.runtime_available or grant["capability_key"] == (
+            "channels.attest_inbound_contact"
+        )
+        assert definition.authority_plane.value == grant["authority_plane"] == "operational"
+    assert admin_conn.execute(
+        "SELECT revision FROM request_engine.initial_controller_policies "
+        "WHERE policy_key='tenant-controller-v12'"
+    ).fetchone() == (12,)

@@ -241,10 +241,31 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         # Operator-entered (verified=true) on a number two Parties list as their own: the
         # channel cannot tell who writes (E5), so possession is never proven.
         world.add_contact(world.add_party("Juan (hermano)"), JUAN)
+        # Since T0 (owner 2026-11-10) the shared family number may still *book* for a
+        # Party whose record lists it (``listed_contact``, book only, no possession and no
+        # holder authority); it may not manage anybody's appointment it did not book.
         unproven = await _book(
             client, slots[0]["option_id"], world.juan, token="agent", contact=JUAN
         )
-        assert unproven.status_code == 403, unproven.text
+        assert unproven.status_code in (200, 201), unproven.text
+        unproven_id = UUID(unproven.json()["id"])
+        listed = _audit(e2e_admin_conn, "booking.book_appointment", unproven_id)[0][
+            "subject_authority"
+        ]
+        assert listed["mode"] == "listed_contact"
+        assert listed["acting_party_id"] is None
+        assert e2e_admin_conn.execute(
+            "SELECT count(*) FROM request_engine.party_contact_points "
+            "WHERE normalized_value = %s AND possession_verified_at IS NOT NULL",
+            (JUAN,),
+        ).fetchone() == (0,)
+        # Free the slot again (booked-by: the same number booked it).
+        freed = await client.post(
+            f"/v1/appointments/{unproven_id}/cancel",
+            json={"expected_revision": unproven.json()["revision"]},
+            headers=_headers("agent", f"cancel-{uuid4().hex}", contact=JUAN),
+        )
+        assert freed.status_code == 200, freed.text
 
         # The agent can never prove possession (or grant authority) by itself.
         self_granted = await client.post(
@@ -292,8 +313,22 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         # Possession cannot be proven on the number that belongs to the mother.
         on_child = await _verify_possession(client, world.mia, world.mia_phone)
         assert on_child.status_code == 409, on_child.text
+        # Without a Representation the mother may only book (listed_contact, T0): the
+        # child's record lists her number. Freed again through booked-by.
         no_grant = await _book(client, slots[2]["option_id"], world.mia, token="agent", contact=ANA)
-        assert no_grant.status_code == 403, no_grant.text
+        assert no_grant.status_code in (200, 201), no_grant.text
+        assert (
+            _audit(e2e_admin_conn, "booking.book_appointment", UUID(no_grant.json()["id"]))[0][
+                "subject_authority"
+            ]["mode"]
+            == "listed_contact"
+        )
+        freed = await client.post(
+            f"/v1/appointments/{no_grant.json()['id']}/cancel",
+            json={"expected_revision": no_grant.json()["revision"]},
+            headers=_headers("agent", f"cancel-{uuid4().hex}", contact=ANA),
+        )
+        assert freed.status_code == 200, freed.text
 
         grant = await client.post(
             f"/v1/parties/{world.mia}/representations",
@@ -363,10 +398,19 @@ async def test_possession_verified_contact_is_holder_authority_and_representatio
         )
         assert listed.status_code == 200, listed.text
         assert [r["status"] for r in listed.json()["representations"]] == ["revoked"]
+        # The revoked grant no longer applies: the mother still books for the child only
+        # because the child's record lists her number (listed_contact), never as the
+        # representative.
         after = await _book(
             client, slots[3 % len(slots)]["option_id"], world.mia, token="agent", contact=ANA
         )
-        assert after.status_code == 403, after.text
+        assert after.status_code in (200, 201), after.text
+        assert (
+            _audit(e2e_admin_conn, "booking.book_appointment", UUID(after.json()["id"]))[0][
+                "subject_authority"
+            ]["mode"]
+            == "listed_contact"
+        )
 
 
 @pytest.mark.asyncio

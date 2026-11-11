@@ -430,6 +430,14 @@ for _destination, _reason, _ids in (
         ("communications_summary_read",),
     ),
     (
+        "staff-follow-up-runtime-api",
+        (
+            "Third-party requests the holder never answered, for staff to call and close "
+            "(the business app's Today screen), not business setup"
+        ),
+        ("third_party_consent_list_unanswered", "third_party_consent_staff_review"),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

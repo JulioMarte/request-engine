@@ -424,3 +424,21 @@ class PartyRepresentationExists(PartyRegistryError):
         )
         self.represented_party_id = represented_party_id
         self.representative_party_id = representative_party_id
+
+
+class HolderContactRequired(PartyRegistryError):
+    """Only the holder, attested from their own verified number, may authorize or revoke."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the sender does not currently hold a verified number of their own in this business"
+        )
+
+
+class RepresentativeAmbiguous(PartyRegistryError):
+    """Several people list the representative's number and none holds it as their own."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the representative's number is shared by several people; staff must decide who"
+        )

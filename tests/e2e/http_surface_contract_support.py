@@ -94,6 +94,11 @@ _OPERATION_ID_OVERRIDES = {
     "third_party_consent.list_mine": "third_party_consent_list_mine",
     "waitlist.list_mine": "waitlist_list_mine",
     "communications.summary_read": "communications_summary_read",
+    "parties.representation_grant_by_holder": "parties_representation_grant_by_holder",
+    "parties.representations_list_mine": "parties_representations_list_mine",
+    "parties.representation_revoke_by_holder": "parties_representation_revoke_by_holder",
+    "third_party_consent.list_unanswered": "third_party_consent_list_unanswered",
+    "third_party_consent.staff_review": "third_party_consent_staff_review",
 }
 
 

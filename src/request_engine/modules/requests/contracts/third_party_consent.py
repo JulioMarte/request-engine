@@ -70,3 +70,32 @@ class ThirdPartyConsentNotificationPort(Protocol):
         render_context: dict[str, object],
         expires_at: datetime,
     ) -> UUID: ...
+
+
+@dataclass(frozen=True, slots=True)
+class UnansweredThirdPartyConsent:
+    """A request the holder never answered, for staff follow-up (HUMAN staff only).
+
+    Shows staff who asked (name and attested number) so they can call; the requester
+    was only ever told that the holder would be asked.
+    """
+
+    id: UUID
+    revision: int
+    action: ThirdPartyConsentAction
+    requester_display_name: str | None
+    requester_contact_channel: str | None
+    requester_contact_value: str | None
+    holder_party_id: UUID
+    holder_display_name: str
+    reservation_id: UUID
+    appointment_start_at: datetime | None
+    appointment_status: str | None
+    offering_display_name: str | None
+    proposed_start_at: datetime | None
+    desired_local_date: str | None
+    desired_local_time: str | None
+    expires_at: datetime
+    created_at: datetime
+    staff_reviewed_at: datetime | None
+    staff_review_note: str | None

@@ -202,16 +202,20 @@ async def test_channel_possession_booked_by_and_holder_listing(
         ).fetchone()
         assert booked_by == ("whatsapp", JUAN, world.juan)
 
-        # A family number listed by two Parties proves nobody's identity.
-        shared = await _book(client, slots[1], world.mia, "agent", ANA)
-        assert shared.status_code == 403, shared.text
+        # A family number listed by two Parties proves nobody's identity: nobody becomes
+        # its holder. Since T0 (owner 2026-11-10) the mother may still *book* for the
+        # child, because the child's record lists the number that writes
+        # (``listed_contact``, book only), without the operator override.
+        mia_booked = await _book(client, slots[1], world.mia, "agent", ANA)
+        assert mia_booked.status_code in (200, 201), mia_booked.text
+        assert _mode(e2e_admin_conn, "booking.book_appointment", mia_booked.json()["id"]) == (
+            "listed_contact"
+        )
         assert world.possession(world.ana_phone) == (None, False)
         assert world.possession(world.mia_phone) == (None, False)
 
-        # E6: the mother books for the child (override still present), then manages that
-        # booking from the same number without the override; another number cannot.
-        mia_booked = await _book(client, slots[1], world.mia, "override", ANA)
-        assert mia_booked.status_code in (200, 201), mia_booked.text
+        # E6: the mother then manages that booking from the same number (the child has
+        # no number of her own); another number cannot.
         mia_reservation = mia_booked.json()
         row = e2e_admin_conn.execute(
             "SELECT booked_by_contact_value, booked_by_party_id FROM request_engine.reservations "

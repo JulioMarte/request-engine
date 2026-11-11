@@ -106,6 +106,20 @@ REQUEST_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         CapabilityExposure.PUBLIC,
         "Read the status and outcome of a third-party consent request.",
     ),
+    query_capability(
+        "requests.list_unanswered_third_party_consent",
+        CapabilityExposure.OPERATOR,
+        (
+            "List third-party requests the holder never answered (expired), with who "
+            "asked and the appointment, for staff follow-up. HUMAN staff only."
+        ),
+    ),
+    command_capability(
+        "requests.review_third_party_consent",
+        CapabilityExposure.OPERATOR,
+        "Record that staff followed up an unanswered third-party request. HUMAN staff only.",
+        revision=RevisionPolicy.REQUIRED,
+    ),
     command_capability(
         "requests.party_override",
         CapabilityExposure.OPERATOR,

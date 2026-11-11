@@ -207,7 +207,7 @@ async def test_invite_enroll_create_is_atomic_idempotent_and_bounded(
         "es-DO",
         "DOP",
     )
-    assert created.initial_controller_policy == "tenant-controller-v11"
+    assert created.initial_controller_policy == "tenant-controller-v12"
     again = await owner.create_organization(subject, command)
     assert again == replace(created, created=False)
     with pytest.raises(SelfServiceOrganizationIdempotencyConflict):
@@ -223,16 +223,16 @@ async def test_invite_enroll_create_is_atomic_idempotent_and_bounded(
     assert admin_conn.execute(
         "SELECT provisioned_by_principal_id, controller_principal_id, "
         "initial_controller_policy_key FROM request_engine.organization_root_provisioning_facts"
-    ).fetchone() == (issuer.principal_id, created.controller_principal_id, "tenant-controller-v11")
+    ).fetchone() == (issuer.principal_id, created.controller_principal_id, "tenant-controller-v12")
     assert admin_conn.execute(
         "SELECT organization_id, principal_plane, external_subject FROM request_engine.principals "
         "WHERE id=%s",
         (created.controller_principal_id,),
     ).fetchone() == (org, "tenant", f"native:{enrolled.native_identity_id}")
-    # Independent oracle: the immutable v11 manifest decides the policy grants.
+    # Independent oracle: the immutable v12 manifest decides the policy grants.
     policy_grants = admin_conn.execute(
         "SELECT jsonb_array_length(grants) FROM request_engine.initial_controller_policies "
-        "WHERE policy_key='tenant-controller-v11'"
+        "WHERE policy_key='tenant-controller-v12'"
     ).fetchone()
     policy_seeded = admin_conn.execute(
         "SELECT count(*) FROM request_engine.principal_authority_grants "

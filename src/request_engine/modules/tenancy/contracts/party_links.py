@@ -5,7 +5,8 @@ A `PartyRelationship` is informative only: it never grants authority. A
 with one exact scope until it expires or is revoked. Both are staff-recorded.
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -44,6 +45,8 @@ class PartyRepresentationAuthorityKind(StrEnum):
 class PartyRepresentationGrantSource(StrEnum):
     STAFF_VERIFIED_DOCUMENT = "staff_verified_document"
     HOLDER_IN_PERSON = "holder_in_person"
+    # Granted by the holder from their own verified number (never by staff input).
+    HOLDER_CHANNEL = "holder_channel"
 
 
 class PartyLinkStatus(StrEnum):
@@ -98,3 +101,33 @@ class PartyLinks:
     party_id: UUID
     relationships: tuple[PartyRelationship, ...]
     representations: tuple[PartyRepresentation, ...]
+    # Display names of every Party named above (tenant-scoped), so staff see who.
+    display_names: Mapping[UUID, str] = field(default_factory=dict[UUID, str])
+
+
+@dataclass(frozen=True, slots=True)
+class HolderRepresentationGrant:
+    """What a holder's own authorization created (one Representation per scope)."""
+
+    representative_party_id: UUID
+    representative_created: bool
+    representations: tuple[PartyRepresentation, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OwnRepresentation:
+    """A current Representation seen from the attested sender's own Party.
+
+    ``granted``: the sender is represented (people the sender authorized, or a guardian
+    the clinic registered); ``received``: the sender represents ``other_party_id``.
+    """
+
+    representation_id: UUID
+    direction: str
+    other_party_id: UUID
+    other_display_name: str
+    scope_key: str
+    authority_kind: str
+    grant_source: str
+    valid_until: datetime
+    revision: int

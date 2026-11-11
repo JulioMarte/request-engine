@@ -1,13 +1,17 @@
 """Transport DTOs for F1 contact classification/possession, relationships and
 client-to-client Representations."""
 
-from datetime import datetime
+from collections.abc import Mapping
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from request_engine.modules.tenancy.contracts.party_links import (
     ContactPointRole,
+    HolderRepresentationGrant,
+    OwnRepresentation,
     PartyLinks,
     PartyRelationship,
     PartyRelationshipKind,
@@ -53,8 +57,26 @@ class GrantPartyRepresentationBody(BaseModel):
     authority_kind: PartyRepresentationAuthorityKind
     grant_source: PartyRepresentationGrantSource
     provenance_reference: str = _TEXT
-    valid_until: AwareDatetime
+    # Exactly one of: an explicit end, or the minor's birth date for a guardian of a
+    # minor (the end is then the 18th birthday; the date itself is not stored).
+    valid_until: AwareDatetime | None = None
+    minor_birth_date: date | None = None
     relationship_id: UUID | None = None
+
+
+class GrantRepresentationByHolderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    representative_contact: str = Field(
+        min_length=3, max_length=320, examples=["whatsapp:+18095550123"]
+    )
+    representative_display_name: str = Field(min_length=1, max_length=120)
+    scopes: list[PartyRepresentationScope] = Field(min_length=1, max_length=2)
+    valid_days: int = Field(default=90, ge=1, le=90)
+
+
+class RevokeRepresentationByHolderBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str | None = Field(default=None, min_length=1, max_length=500)
 
 
 class PartyRelationshipView(BaseModel):
@@ -72,10 +94,18 @@ class PartyRelationshipView(BaseModel):
     revoked_by_principal_id: UUID | None
     revocation_reason: str | None
     created_at: datetime
+    # Filled in the list view (parties_relationships_list); null elsewhere.
+    party_display_name: str | None = None
+    related_party_display_name: str | None = None
 
     @classmethod
-    def from_contract(cls, item: PartyRelationship) -> "PartyRelationshipView":
+    def from_contract(
+        cls, item: PartyRelationship, names: Mapping[UUID, str] | None = None
+    ) -> "PartyRelationshipView":
+        names = names or {}
         return cls(
+            party_display_name=names.get(item.party_id),
+            related_party_display_name=names.get(item.related_party_id),
             relationship_id=item.relationship_id,
             party_id=item.party_id,
             related_party_id=item.related_party_id,
@@ -112,10 +142,18 @@ class PartyRepresentationView(BaseModel):
     revision: int
     created_at: datetime
     updated_at: datetime
+    # Filled in the list view (parties_relationships_list); null elsewhere.
+    representative_display_name: str | None = None
+    represented_display_name: str | None = None
 
     @classmethod
-    def from_contract(cls, item: PartyRepresentation) -> "PartyRepresentationView":
+    def from_contract(
+        cls, item: PartyRepresentation, names: Mapping[UUID, str] | None = None
+    ) -> "PartyRepresentationView":
+        names = names or {}
         return cls(
+            representative_display_name=names.get(item.representative_party_id),
+            represented_display_name=names.get(item.represented_party_id),
             representation_id=item.representation_id,
             representative_party_id=item.representative_party_id,
             represented_party_id=item.represented_party_id,
@@ -151,9 +189,57 @@ class PartyLinksView(BaseModel):
         return cls(
             party_id=links.party_id,
             relationships=tuple(
-                PartyRelationshipView.from_contract(r) for r in links.relationships
+                PartyRelationshipView.from_contract(r, links.display_names)
+                for r in links.relationships
             ),
             representations=tuple(
-                PartyRepresentationView.from_contract(r) for r in links.representations
+                PartyRepresentationView.from_contract(r, links.display_names)
+                for r in links.representations
             ),
         )
+
+
+class HolderRepresentationGrantView(BaseModel):
+    representative_party_id: UUID
+    representative_created: bool
+    representations: tuple[PartyRepresentationView, ...]
+
+    @classmethod
+    def from_contract(cls, grant: HolderRepresentationGrant) -> "HolderRepresentationGrantView":
+        return cls(
+            representative_party_id=grant.representative_party_id,
+            representative_created=grant.representative_created,
+            representations=tuple(
+                PartyRepresentationView.from_contract(r) for r in grant.representations
+            ),
+        )
+
+
+class OwnRepresentationView(BaseModel):
+    representation_id: UUID
+    direction: Literal["granted", "received"]
+    other_party_id: UUID
+    other_display_name: str
+    scope_key: str
+    authority_kind: str
+    grant_source: str
+    valid_until: datetime
+    revision: int
+
+    @classmethod
+    def from_contract(cls, item: OwnRepresentation) -> "OwnRepresentationView":
+        return cls(
+            representation_id=item.representation_id,
+            direction="granted" if item.direction == "granted" else "received",
+            other_party_id=item.other_party_id,
+            other_display_name=item.other_display_name,
+            scope_key=item.scope_key,
+            authority_kind=item.authority_kind,
+            grant_source=item.grant_source,
+            valid_until=item.valid_until,
+            revision=item.revision,
+        )
+
+
+class OwnRepresentationListView(BaseModel):
+    items: tuple[OwnRepresentationView, ...]

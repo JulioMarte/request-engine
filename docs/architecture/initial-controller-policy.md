@@ -2,11 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v11` for new organizations
-> (Alembic migration `0017_tenant_controller_v11`: v10 plus 44 delegable routine-staff
-> capabilities, owner decision 2026-11-10; see "v11 routine staff authority
-> (migration 0017)" below). Existing roots reach v11 only through dual-consent
-> adoption (apply accepts v1-v10→v11). v10 (migration `0003_tenant_controller_v10`)
+> Current application code selects `tenant-controller-v12` for new organizations
+> (Alembic migration `0019_tenant_controller_v12`: v11 plus 6 delegable third-party
+> authority capabilities, owner decisions 2026-11-10; see "v12 third-party authority
+> (migration 0019)" below). Existing roots reach v12 only through dual-consent
+> adoption (apply accepts v1-v11→v12). v11 (migration `0017_tenant_controller_v11`)
+> is v10 plus 44 delegable routine-staff capabilities (section below). v10 (migration `0003_tenant_controller_v10`)
 > is v9 plus delegable operational `appointments.annotate`.
 > v9 (provenance migration `0044_tenant_controller_v9`) is v8 plus fifteen
 > delegable operational front-desk capabilities; v8 (provenance migration
@@ -62,7 +63,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v11` only while creating a new native
+The application selects `tenant-controller-v12` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -371,3 +372,42 @@ tenant capability is neither owner authority nor a documented exclusion, or a
 runtime tenant command is neither agent-classified nor a documented exclusion — so
 this class of gap cannot silently return. Adding a new tenant capability therefore
 requires an explicit decision: a new policy version or a reasoned exclusion.
+
+
+## v12 third-party authority (migration 0019)
+
+Owner decisions of 2026-11-10 (`request-engine-app/docs/planes/
+datos-entre-clinicas-terceros-avisos-y-agente-de-equipo.md` §3, phases T0/T1): the
+authority over an appointment is the patient's; the clinic registers the parent or legal
+guardian of a minor (birth certificate and the parent's ID, or the court order) until the
+minor turns 18; another adult acts only with the holder's authorization given from the
+holder's own number (book/change/cancel, at most 90 days, revocable) or by a per-change
+request that expires (24 h or the appointment start) and then goes to staff; the patient
+agent loses the operator override (`appointments.subject_override`).
+
+`tenant-controller-v12` is immutable v11 plus exactly these 6 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `channels.attest_inbound_contact` | the WhatsApp agent sends the sender's number so the engine (not the agent's code) decides who may act; no policy contained it, so no agent could hold it |
+| `parties.manage_representations` | staff register a guardian of a minor (or an authorized contact) after seeing the documents; still AUTHORITY_CHANGE and HUMAN-only, never agent-executable |
+| `parties.authorize_representative` | the holder authorizes or revokes another person from their own number (agent risk `reversible_write`) |
+| `parties.read_own_representations` | the holder (or representative) reads their own current authorizations |
+| `requests.list_unanswered_third_party_consent` | HUMAN staff list requests the holder never answered |
+| `requests.review_third_party_consent` | HUMAN staff record their follow-up; unclassified for agents |
+
+`parties.manage_representations` left `OWNER_AUTHORITY_EXCLUSIONS`;
+`requests.review_third_party_consent` is in `AGENT_UNCLASSIFIED_COMMANDS`. v12 has 110
+policy grants; a fresh native root holds 118 active grants. Migration
+`0019_tenant_controller_v12` follows the 0017 pattern: one catalog row, adoption target
+constraints widened to v6-v12, consent targets v12 from v1-v11 sources, apply admits
+v1-v11→v12 (recorded consents keep their target), v12 self-adoption rejected (`55000`),
+no backfill, downgrade refused. A business on v10 or v11 obtains the delta only through
+the platform-approved adoption; until then the agent provisioning skips the grants the
+owner does not hold.
+
+Proof: `tests/db/test_initial_controller_policy.py` (exact v12 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8/v9/v10/v11→v12),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v11 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.

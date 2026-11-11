@@ -2,7 +2,8 @@
 
 Status: **implemented in the engine** (migrations `0009_party_third_party_authority`,
 `0010_third_party_consent`, `0011_holder_secretary_authority`,
-`0012_holder_request_authority`, `0013_holder_waitlist_authority`). Product direction:
+`0012_holder_request_authority`, `0013_holder_waitlist_authority`,
+`0018_holder_authorization`, `0019_tenant_controller_v12`; T0+T1 below). Product direction:
 `request-engine-app/docs/planes/identidad-terceros-y-contactos.md` (phase F1) and
 `request-engine-agent/docs/diseno-secretaria-y-cotizaciones.md` (E1–E7, see
 "Holder secretary contract" below). Guarantees: `INV-CONTACT-POSSESSION-001`,
@@ -34,10 +35,10 @@ executes the change with the holder's authority.
 
 1. **Grants.** Add `channels.attest_inbound_contact`, `requests.request_third_party_consent`,
    `requests.respond_third_party_consent`, `requests.read_third_party_consent`,
-   `appointments.read_own` and `parties.read_relationships` to the agent's authority and
-   policy. Keep
-   `appointments.subject_override` until the migration below is verified in production,
-   then remove it.
+   `appointments.read_own`, `parties.read_relationships`, `parties.authorize_representative`
+   and `parties.read_own_representations` to the agent's authority and policy. Since T0
+   (owner decision 2026-11-10) the patient agent does **not** hold
+   `appointments.subject_override` (all are delegable from owner policy v12).
 2. **Every appointment command for a customer** (`appointments_book`,
    `appointments_cancel`, `appointments_reschedule`): send
    `X-RE-Inbound-Contact: whatsapp:<sender E.164>`, copied from the `apps/channels`
@@ -132,7 +133,8 @@ reads the current revision with `appointments_read` (header) right before callin
 with the revision conflict instead of overwriting a newer state.
 
 Order of authority inside a Booking command with the header: attest (E5) → holder or
-client-to-client Representation → booked-by (existing Reservation, manage scope) →
+client-to-client Representation → listed contact (book only, T0) → booked-by (existing
+Reservation, manage scope, only while the patient holds no own verified number, T1) →
 operator override → Principal Representation.
 
 **Quotes (`request_quote`).** No new engine operation: `requests_submit` on
@@ -165,19 +167,82 @@ and sends the customer's header (E8); `requests.party_override` is then only nee
 the agent submits for somebody who is not the sender. The agent's `pnpm dev:provision`
 does not create the definition nor grant these today (agent repo, not changed here).
 
+## T0+T1: changes asked by another person (owner decisions 2026-11-10)
+
+Product design: `request-engine-app/docs/planes/datos-entre-clinicas-terceros-avisos-y-agente-de-equipo.md`
+§3. The authority over an appointment is the patient's (the subject). Guarantees amended:
+`INV-PARTY-REPRESENTATION-001`, `INV-RESERVATION-BOOKED-BY-001`, `INV-HOLDER-RESERVATIONS-001`,
+`INV-THIRD-PARTY-CONSENT-001`. Proof: `tests/e2e/test_holder_authorization_http.py`.
+
+* **Listed contact (book only).** With the header, `appointments_book` is allowed for a
+  subject Party whose own record lists the sender's number as an active contact point
+  (any role, also `belongs_to_party_id`), audited `listed_contact` (`contact_point_id` of
+  the subject's row, `acting_party_id` = the number's current possessor or null). This is
+  how «para mi hija Ana» works without the override: the agent registers Ana with the
+  sender's number and books. A number with a lapsed channel possession (recycled) books
+  for nobody. It never manages.
+* **Booked-by narrowed.** E6 manage authority (and the E1/E2 visibility it gives) applies
+  only while the patient holds no current possession-verified number of their own
+  (`request_engine.party_holds_own_contact`). An adult son or a teenager 13–17 with their
+  own WhatsApp decides: whoever booked asks with E3 and the patient answers in their chat.
+* **Holder authorization from the holder's own number.**
+  `parties_representation_grant_by_holder` — `POST /v1/parties/representations/by-holder-contact`,
+  capability `parties.authorize_representative` (agent risk `reversible_write`), header =
+  the holder (`400` without it), body `{representative_contact: "whatsapp:+E164",
+  representative_display_name, scopes: [appointments.book|appointments.manage] (1..2),
+  valid_days 1..90 (90)}`. The holder is the current possessor of the header number (the
+  command first attests it, E5), else `403 holder_contact_required`. The representative is
+  the current possessor of the named number, else the single active Party listing it as its
+  own, else a new person registered with it (`representative_created`); several listing it
+  and none holding it → `409 representative_ambiguous`; the holder's own number → `422`.
+  One row per scope: `authorized_contact`, `grant_source = holder_channel`, `valid_until =
+  now + valid_days` (DB CHECK ≤ 90 days; staff cannot submit `holder_channel`). Same active
+  scope → `409 party_representation_exists`. `201 {representative_party_id,
+  representative_created, representations[]}`.
+  `parties_representations_list_mine` — `GET /v1/parties/representations/mine`
+  (`parties.read_own_representations`, header): current rows of the sender's Party,
+  `direction` `granted` (people it authorized, or a registered guardian) or `received`.
+  `parties_representation_revoke_by_holder` — `POST
+  /v1/parties/representations/{id}/revoke-by-holder-contact` (`parties.authorize_representative`,
+  header, body `{reason?}`): only the represented holder's own `authorized_contact` rows,
+  otherwise opaque `404 party_representation_not_found`.
+* **Guardian of a minor (staff).** `parties_representation_grant` takes `minor_birth_date`
+  instead of `valid_until` (exactly one): only `authority_kind = guardian` with
+  `grant_source = staff_verified_document`, only for a minor today; `valid_until` = the 18th
+  birthday at 00:00 UTC (Feb 29 → Feb 28). The date is not stored on the Party.
+  `parties_relationships_list` now also returns `representative_display_name` /
+  `represented_display_name` and `party_display_name` / `related_party_display_name`.
+* **Requests expire and go to staff.** A consent request expires at
+  `min(now + expires_in_minutes, appointment start)`; none is created for an appointment
+  starting within a minute (`409 appointment_not_changeable`, reason `appointment_starting`).
+  `third_party_consent_list_unanswered` — `GET /v1/third-party-consent-requests/unanswered?limit`
+  (`requests.list_unanswered_third_party_consent`, HUMAN staff only, AGENT → `403
+  consent_staff_only`): expired (stored, or pending past `expires_at`; there is no sweeper)
+  and not yet reviewed requests of the last 30 days, most urgent appointment first, with
+  `requester_display_name`, `requester_contact`, `holder_party_id`, `holder_display_name`,
+  `appointment {reservation_id, start_at, status, offering_display_name}`, `desired`,
+  `proposed_start_at`, `expires_at`, `created_at`, `revision`.
+  `third_party_consent_staff_review` — `POST /v1/third-party-consent-requests/{id}/staff-review`
+  (`requests.review_third_party_consent`, HUMAN only, Idempotency-Key, body
+  `{expected_revision, note 1..500}`): expires a due pending row first, records the review
+  once (DB guard: expired → expired only), outbox `third_party_consent.staff_reviewed.v1`.
+  Errors `409 revision_conflict`, `409 consent_request_not_expired` (`still_pending`,
+  `already_reviewed`, or another status), `404 consent_target_not_found`. Staff change the
+  appointment with the normal panel commands. The requester is never told whether a
+  request existed (E3 stays `202`); the agent tells them a neutral text and hands off.
+
 ## Not in F1 (pending decisions or later phases)
 
 - Possession by one-time code or by a holder reply (case C) and the "verify identity"
   queue: F2/F3. Today possession is `staff_attested` or `channel_attested` (E5).
 - Holder-contact authority for `requests_read` / `requests_cancel` (E8 covers submit only).
-- A holder granting standing authority from WhatsApp ("sí, y que pueda hacerlo
-  siempre"): needs an owner decision, because it is an authority change and AGENT
-  actors are banned from `authority_change` operations.
-- Holder self-revocation from WhatsApp; revocation is staff-only today.
+- Standing authority beyond 90 days from WhatsApp, and a representative revoking
+  themselves (T1 covers the holder's grant of at most 90 days and the holder's revocation).
 - Email consent: there is no engine email transport for CommunicationTasks (all
   channels go through the webhook provider), so the consent message is WhatsApp only.
 - No date of birth or legal name on Party (doc 38 §7 anti-goal; undecided).
-- No sweeper expires pending consent requests; expiry is applied when someone answers
-  or a new request is made for the same Reservation, and reads show the stored status.
+- No sweeper expires pending consent requests; expiry is applied when someone answers,
+  a new request is made for the same Reservation or staff review it, and the staff list
+  treats overdue pending rows as expired. No outbox fact is emitted at the expiry moment.
 - Classification and possession changes are audited but do not append
   `party_identity_revisions` entries.

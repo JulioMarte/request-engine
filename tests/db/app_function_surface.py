@@ -190,6 +190,8 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "request_engine.lock_inbound_contact_party_authority(p_organization_id uuid, "
         "p_channel text, p_normalized_value text, p_subject_party_id uuid, p_scope_key text)"
     ),
+    # 0018: "the patient can confirm for themselves" (narrows booked-by); read-only, RLS.
+    "request_engine.party_holds_own_contact(p_organization_id uuid, p_party_id uuid)",
     "request_engine.lookup_active_service_classification(p_key text)",
     "request_engine.lookup_service_classification(p_id uuid)",
     (

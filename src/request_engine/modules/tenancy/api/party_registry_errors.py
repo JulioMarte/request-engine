@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
 from request_engine.modules.tenancy.application.errors import (
+    HolderContactRequired,
     PartyAuthorityInputInvalid,
     PartyAuthorityStaffOnly,
     PartyContactPointBelongsToOtherParty,
@@ -20,6 +21,7 @@ from request_engine.modules.tenancy.application.errors import (
     PartyRepresentationNotFound,
     PartyRevisionNotFound,
     PartyRevisionTargetInvalid,
+    RepresentativeAmbiguous,
 )
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 
@@ -89,6 +91,18 @@ def _third_party_authority_error(exc: PartyRegistryError) -> tuple[int, ErrorBod
             message=str(exc),
             resolution=ErrorResolution.OPERATOR_INTERVENTION,
             details={"principal_id": str(exc.principal_id)},
+        )
+    if isinstance(exc, HolderContactRequired):
+        return status.HTTP_403_FORBIDDEN, ErrorBody(
+            code="holder_contact_required",
+            message=str(exc),
+            resolution=ErrorResolution.REQUEST_AUTHORITY,
+        )
+    if isinstance(exc, RepresentativeAmbiguous):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="representative_ambiguous",
+            message=str(exc),
+            resolution=ErrorResolution.OPERATOR_INTERVENTION,
         )
     if isinstance(exc, PartyAuthorityInputInvalid):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(

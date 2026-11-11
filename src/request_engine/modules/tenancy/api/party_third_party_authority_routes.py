@@ -8,21 +8,30 @@ into application commands; organization and principal come from ActorContext.
 """
 
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
-from request_engine.modules.tenancy.api.party_registry_dependencies import IdempotencyKey
+from request_engine.modules.tenancy.api.party_registry_dependencies import (
+    IdempotencyKey,
+    source_kind,
+)
 from request_engine.modules.tenancy.api.party_registry_models import PartyContactPointView
 from request_engine.modules.tenancy.api.party_third_party_authority_models import (
     ClassifyContactPointBody,
     GrantPartyRepresentationBody,
+    GrantRepresentationByHolderBody,
+    HolderRepresentationGrantView,
+    OwnRepresentationListView,
+    OwnRepresentationView,
     PartyLinksView,
     PartyRelationshipView,
     PartyRepresentationGrantView,
     PartyRepresentationView,
     RecordPartyRelationshipBody,
+    RevokeRepresentationByHolderBody,
     VerifyContactPossessionBody,
     WithdrawalReasonBody,
 )
@@ -38,11 +47,27 @@ from request_engine.modules.tenancy.application.commands import (
 from request_engine.modules.tenancy.application.commands import (
     party_representations as representations,
 )
-from request_engine.modules.tenancy.application.errors import PartyAuthorityStaffOnly
+from request_engine.modules.tenancy.application.commands.register_party import (
+    RegisterPartyCommand,
+    RegisterPartyHandler,
+)
+from request_engine.modules.tenancy.application.errors import (
+    PartyAuthorityInputInvalid,
+    PartyAuthorityStaffOnly,
+)
 from request_engine.modules.tenancy.application.queries import party_links
+from request_engine.modules.tenancy.contracts.party_registry import PartyContactPointInput
 from request_engine.platform.http.capability_routes import add_capability_route
+from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.http import require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContact,
+    InboundContactHeader,
+    InboundContactInvalid,
+    admit_inbound_contact,
+    parse_inbound_contact,
+)
 
 ActorDependency = Callable[[Request], Awaitable[ActorContext]]
 
@@ -51,6 +76,42 @@ _POSSESSION = "parties.verify_contact_possession"
 _RELATIONSHIPS = "parties.manage_relationships"
 _REPRESENTATIONS = "parties.manage_representations"
 _READ = "parties.read_relationships"
+_HOLDER = "parties.authorize_representative"
+_READ_OWN = "parties.read_own_representations"
+# Only the owner-specific outcomes; 400/403/422 keep the platform's standard responses.
+_HOLDER_ERRORS: dict[str, dict[int | str, dict[str, object]]] = {
+    "parties_representation_grant_by_holder": {
+        409: {
+            "model": ErrorEnvelope,
+            "description": "party_representation_exists or representative_ambiguous",
+        },
+    },
+    "parties_representation_revoke_by_holder": {
+        404: {
+            "model": ErrorEnvelope,
+            "description": "Not one of the holder's own authorized_contact Representations",
+        },
+    },
+}
+
+
+def _contact(raw: str) -> InboundContact:
+    try:
+        return parse_inbound_contact(raw)
+    except InboundContactInvalid as exc:
+        raise PartyAuthorityInputInvalid(f"representative_contact: {exc}") from None
+
+
+def _require_sender(raw: str | None, actor: ActorContext) -> InboundContact:
+    """The holder (or sender) is the attested inbound contact, never a body field."""
+
+    sender = admit_inbound_contact(raw, actor)
+    if sender is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="inbound_contact_required: send X-RE-Inbound-Contact for the sender",
+        )
+    return sender
 
 
 def require_staff(actor: ActorContext, capability: str) -> None:
@@ -68,6 +129,8 @@ def add_party_third_party_authority_routes(
     possession_handler: possession.ContactPossessionHandler,
     relationship_handler: relationships.PartyRelationshipHandler,
     representation_handler: representations.PartyRepresentationHandler,
+    holder_handler: representations.HolderRepresentationHandler,
+    register_handler: RegisterPartyHandler,
     links_reader: party_links.PartyLinksReader,
     authenticated_actor: ActorDependency,
 ) -> None:
@@ -186,6 +249,13 @@ def add_party_third_party_authority_routes(
         idempotency_key: IdempotencyKey,
     ) -> PartyRepresentationGrantView:
         require_staff(actor, _REPRESENTATIONS)
+        valid_until = representations.resolve_grant_valid_until(
+            valid_until=body.valid_until,
+            minor_birth_date=body.minor_birth_date,
+            authority_kind=body.authority_kind,
+            grant_source=body.grant_source,
+            today=datetime.now(UTC).date(),
+        )
         granted = await representations.grant_party_representation(
             representation_handler,
             representations.GrantPartyRepresentationCommand(
@@ -197,7 +267,7 @@ def add_party_third_party_authority_routes(
                 authority_kind=body.authority_kind,
                 grant_source=body.grant_source,
                 provenance_reference=body.provenance_reference,
-                valid_until=body.valid_until,
+                valid_until=valid_until,
                 relationship_id=body.relationship_id,
                 idempotency_key=idempotency_key,
             ),
@@ -239,6 +309,134 @@ def add_party_third_party_authority_routes(
         )
         response.headers["Cache-Control"] = "no-store"
         return PartyLinksView.from_contract(links)
+
+    async def grant_by_holder_route(
+        body: GrantRepresentationByHolderBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
+    ) -> HolderRepresentationGrantView:
+        require_capability(actor, _HOLDER)
+        holder_contact = _require_sender(inbound_contact, actor)
+        representative_contact = _contact(body.representative_contact)
+        name = body.representative_display_name.strip()
+        grant = await representations.grant_representation_by_holder(
+            holder_handler,
+            register_handler,
+            representations.GrantRepresentationByHolderCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                holder_contact=holder_contact,
+                representative_contact=representative_contact,
+                representative_display_name=name,
+                scopes=tuple(body.scopes),
+                valid_days=body.valid_days,
+                idempotency_key=idempotency_key,
+            ),
+            RegisterPartyCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                display_name=name,
+                source_kind=source_kind(actor),
+                idempotency_key=f"holder-grant:{idempotency_key}:representative",
+                contact_points=(
+                    PartyContactPointInput(
+                        representative_contact.channel, representative_contact.normalized_value
+                    ),
+                ),
+                platform=actor.platform,
+                technical_principal_id=actor.technical_principal_id,
+            ),
+        )
+        return HolderRepresentationGrantView.from_contract(grant)
+
+    async def revoke_by_holder_route(
+        representation_id: UUID,
+        body: RevokeRepresentationByHolderBody,
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
+    ) -> PartyRepresentationView:
+        require_capability(actor, _HOLDER)
+        revoked = await representations.revoke_representation_by_holder(
+            holder_handler,
+            representations.RevokeRepresentationByHolderCommand(
+                organization_id=actor.organization_id,
+                principal_id=actor.principal_id,
+                holder_contact=_require_sender(inbound_contact, actor),
+                representation_id=representation_id,
+                reason=body.reason,
+                idempotency_key=idempotency_key,
+            ),
+        )
+        return PartyRepresentationView.from_contract(revoked)
+
+    async def list_mine_route(
+        actor: Annotated[ActorContext, Depends(authenticated_actor)],
+        response: Response,
+        inbound_contact: InboundContactHeader = None,
+    ) -> OwnRepresentationListView:
+        require_capability(actor, _READ_OWN)
+        response.headers["Cache-Control"] = "no-store"
+        items = await holder_handler.list_own(
+            actor.organization_id, _require_sender(inbound_contact, actor)
+        )
+        return OwnRepresentationListView(
+            items=tuple(OwnRepresentationView.from_contract(item) for item in items)
+        )
+
+    holder_routes: tuple[
+        tuple[str, Callable[..., Awaitable[object]], str, str, str, type, int], ...
+    ] = (
+        (
+            "/representations/by-holder-contact",
+            grant_by_holder_route,
+            _HOLDER,
+            "parties_representation_grant_by_holder",
+            "POST",
+            HolderRepresentationGrantView,
+            status.HTTP_201_CREATED,
+        ),
+        (
+            "/representations/mine",
+            list_mine_route,
+            _READ_OWN,
+            "parties_representations_list_mine",
+            "GET",
+            OwnRepresentationListView,
+            status.HTTP_200_OK,
+        ),
+        (
+            "/representations/{representation_id}/revoke-by-holder-contact",
+            revoke_by_holder_route,
+            _HOLDER,
+            "parties_representation_revoke_by_holder",
+            "POST",
+            PartyRepresentationView,
+            status.HTTP_200_OK,
+        ),
+    )
+    # Fixed paths first so "representations" is never parsed as a party_id.
+    for (
+        path,
+        endpoint,
+        capability,
+        operation_id,
+        method,
+        response_model,
+        status_code,
+    ) in holder_routes:
+        add_capability_route(
+            router,
+            path,
+            endpoint,
+            capability=capability,
+            methods=[method],
+            operation_id=operation_id,
+            response_model=response_model,
+            status_code=status_code,
+            responses=_HOLDER_ERRORS.get(operation_id, {}),
+        )
 
     contact_path = "/{party_id}/contact-points/{contact_point_id}"
     routes: tuple[tuple[str, Callable[..., Awaitable[object]], str, str, str, type, int], ...] = (

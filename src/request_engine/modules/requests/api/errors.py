@@ -7,9 +7,11 @@ from request_engine.modules.requests.application.errors import (
     ConsentNotRequired,
     ConsentRequestAlreadyLive,
     ConsentRequestInvalid,
+    ConsentRequestNotExpired,
     ConsentRequestNotFound,
     ConsentRequestNotPending,
     ConsentRevisionConflict,
+    ConsentStaffOnly,
     ConsentTargetNotChangeable,
     ExternalCorrelationConflict,
     RequestDefinitionConfigurationConflict,
@@ -227,6 +229,20 @@ def _consent_error(exc: ThirdPartyConsentError) -> tuple[int, ErrorBody]:
             message=str(exc),
             resolution=ErrorResolution.REFRESH_AND_RETRY,
             details={"status": exc.status},
+        )
+    if isinstance(exc, ConsentStaffOnly):
+        return status.HTTP_403_FORBIDDEN, ErrorBody(
+            code="consent_staff_only",
+            message=str(exc),
+            resolution=ErrorResolution.REQUEST_AUTHORITY,
+            details={"principal_id": str(exc.principal_id)},
+        )
+    if isinstance(exc, ConsentRequestNotExpired):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="consent_request_not_expired",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"reason": exc.reason},
         )
     if isinstance(exc, ConsentRevisionConflict):
         return status.HTTP_409_CONFLICT, ErrorBody(

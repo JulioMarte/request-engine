@@ -150,6 +150,11 @@ class PostgresThirdPartyConsentCommands:
                 session, command.organization_id, target.subject_party_id
             )
             await _expire_stale(session, command.organization_id, command.reservation_id)
+            # Owner 2026-11-10: a request nobody answers expires at min(24 h by default,
+            # the appointment start) and then goes to staff; one that would already be
+            # due (the appointment starts within a minute) is not created at all.
+            if not await _starts_later(session, target.start_at):
+                raise ConsentTargetNotChangeable("appointment_starting")
             consent_id = await _insert(
                 session,
                 command,
@@ -157,6 +162,7 @@ class PostgresThirdPartyConsentCommands:
                 holder_contact_point_id=holder_contact_point_id,
                 requester_party_id=requester_party_id,
                 parameters=parameters,
+                appointment_start_at=target.start_at,
             )
             row = cast(RowMapping, await _row(session, command.organization_id, consent_id))
             consent = _from_row(row)
@@ -379,7 +385,7 @@ class PostgresThirdPartyConsentCommands:
                 )
             if row["status"] != ThirdPartyConsentStatus.PENDING.value:
                 raise ConsentRequestNotPending(command.consent_request_id, str(row["status"]))
-            expired = await _expire_if_due(session, command.organization_id, row)
+            expired = await expire_if_due(session, command.organization_id, row)
             if expired:
                 status, outcome = ThirdPartyConsentStatus.EXPIRED, "expired"
                 authority: dict[str, object] = {}
@@ -649,6 +655,14 @@ async def _lock_holder_contact_point(
     return cast(UUID, contact_point_id)
 
 
+async def _starts_later(session: AsyncSession, start_at: datetime) -> bool:
+    result = await session.execute(
+        text("SELECT CAST(:start_at AS timestamptz) > clock_timestamp() + interval '1 minute'"),
+        {"start_at": start_at},
+    )
+    return bool(result.scalar_one())
+
+
 async def _expire_stale(session: AsyncSession, organization_id: UUID, reservation_id: UUID) -> None:
     await session.execute(
         text(
@@ -668,7 +682,7 @@ async def _expire_stale(session: AsyncSession, organization_id: UUID, reservatio
     )
 
 
-async def _expire_if_due(session: AsyncSession, organization_id: UUID, row: RowMapping) -> bool:
+async def expire_if_due(session: AsyncSession, organization_id: UUID, row: RowMapping) -> bool:
     result = await session.execute(
         text(
             """
@@ -733,6 +747,7 @@ async def _insert(
     holder_contact_point_id: UUID,
     requester_party_id: UUID | None,
     parameters: dict[str, object],
+    appointment_start_at: datetime,
 ) -> UUID:
     contact = command.requester_contact
     try:
@@ -751,7 +766,10 @@ async def _insert(
                         :holder_party_id, :holder_contact_point_id, :requester_party_id,
                         :contact_channel, :contact_value, :display_name, :action,
                         CAST(:parameters AS jsonb),
-                        clock_timestamp() + make_interval(mins => :expires_in_minutes),
+                        LEAST(
+                            clock_timestamp() + make_interval(mins => :expires_in_minutes),
+                            CAST(:appointment_start_at AS timestamptz)
+                        ),
                         :principal_id
                     )
                     RETURNING id
@@ -770,6 +788,7 @@ async def _insert(
                     "action": command.action.value,
                     "parameters": json.dumps(parameters, sort_keys=True, separators=(",", ":")),
                     "expires_in_minutes": command.expires_in_minutes,
+                    "appointment_start_at": appointment_start_at,
                     "principal_id": command.principal_id,
                 },
             )
