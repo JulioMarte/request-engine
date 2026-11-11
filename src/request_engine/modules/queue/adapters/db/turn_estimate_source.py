@@ -203,6 +203,7 @@ class QueueDayFacts:
     timezone: str
     opening_today: datetime | None
     first_call_today: datetime | None
+    last_call_today: datetime | None
     usual_lateness: timedelta | None
     usual_start: str | None
 
@@ -231,6 +232,7 @@ async def queue_day_facts(
         timezone=cast(str, day["tz"]),
         opening_today=_local_instant(service_date, opens, cast(str, day["tz"]), now),
         first_call_today=cast(datetime | None, day["first_call"]),
+        last_call_today=cast(datetime | None, day["last_call"]),
         usual_lateness=lateness,
         usual_start=usual_start_label(opens, lateness),
     )

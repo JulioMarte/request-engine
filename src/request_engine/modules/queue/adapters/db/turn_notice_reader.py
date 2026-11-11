@@ -8,8 +8,9 @@ logged only after Communications actually creates it (``record_told``).
 * ``queue_turn_next``: nobody ahead and the professional already started.
 * ``queue_turn_approaching`` (remote turns): at most ``approaching_ahead_present`` people
   ahead once the professional started, or the likely call within the client's own
-  arrival lead (else the policy's, 45 min) - by estimate only 5 minutes after the turn
-  was taken (it was just answered in the conversation).
+  arrival lead (else the policy's, 45 min).
+* ``queue_turn_next`` and ``queue_turn_approaching`` wait until a call moved the line or 5
+  minutes passed since the turn was taken (the conversation just told the same facts).
 * ``queue_turn_window_changed`` (remote, before «ya casi»): the likely call moved at least
   max(20 min, 25 % of the time left) from the last range told; 2 per turn.
 * ``queue_doctor_delayed``: nobody called yet at opening + max(20 min, usual lateness +
@@ -186,7 +187,8 @@ async def due_turn_notices(
         delayed = _doctor_delayed(facts)
         if delayed is not None:
             notices.append(notice("queue_doctor_delayed", timedelta(hours=2), delayed))
-        if facts.first_call_today is not None and ahead.total == 0:
+        settled = _line_moved_since_answer(facts, cast(datetime, row["admitted_at"]))
+        if facts.first_call_today is not None and ahead.total == 0 and settled:
             notices.append(notice("queue_turn_next", timedelta(hours=1), {}))
         if row["arrived_at"] is None:
             notices.extend(
@@ -240,11 +242,10 @@ async def _remote_notices(
     lead = timedelta(minutes=lead_minutes or policy.approaching_lead_minutes)
     started = facts.first_call_today is not None
     likely = estimate.likely_at
-    # A turn just taken was answered in the conversation: «ya casi» by estimate only after
-    # JUST_JOINED (a call that moves the line still triggers it).
-    settled = facts.now - admitted_at >= JUST_JOINED
+    if not _line_moved_since_answer(facts, admitted_at):
+        return []
     if (started and ahead.total <= policy.approaching_ahead_present) or (
-        settled and likely is not None and likely - facts.now <= lead
+        likely is not None and likely - facts.now <= lead
     ):
         return [
             build(
@@ -311,6 +312,16 @@ class _EntryNotices:
             estimate=estimate,
             ahead=ahead,
         )
+
+
+def _line_moved_since_answer(facts: QueueDayFacts, admitted_at: datetime) -> bool:
+    """A turn just taken was answered in the conversation with the same facts: «es el
+    próximo» / «ya casi» only after a call moved the line or JUST_JOINED passed (live check
+    2026-11-11: both arrived seconds after the agent's own answer)."""
+
+    if facts.now - admitted_at >= JUST_JOINED:
+        return True
+    return facts.last_call_today is not None and facts.last_call_today > admitted_at
 
 
 def _doctor_delayed(facts: QueueDayFacts) -> dict[str, object] | None:
