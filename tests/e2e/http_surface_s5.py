@@ -57,4 +57,31 @@ S5_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
             body={"hold_id": str(PROBE_UUID), "expected_revision": 1},
         ),
     ),
+    # F7g (migration 0031): desk placement and priority kinds.
+    PublicHttpOperation(
+        "queue.place",
+        "POST",
+        "/v1/queue-entries/{queue_entry_id}/place",
+        "queue.place",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            f"/v1/queue-entries/{PROBE_UUID}/place",
+            body={"before_queue_entry_id": None, "expected_revision": 1},
+        ),
+    ),
+    PublicHttpOperation(
+        "queue.set_priority",
+        "POST",
+        "/v1/queue-entries/{queue_entry_id}/priority",
+        "queue.set_priority",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            f"/v1/queue-entries/{PROBE_UUID}/priority",
+            body={"priority": "urgent", "expected_revision": 1},
+        ),
+    ),
 )

@@ -4,7 +4,7 @@ from uuid import UUID
 
 from request_engine.platform.security.platform_context import PlatformActorContext
 
-NATIVE_INITIAL_CONTROLLER_POLICY = "tenant-controller-v15"
+NATIVE_INITIAL_CONTROLLER_POLICY = "tenant-controller-v16"
 
 
 class NativePlatformProvisioningError(RuntimeError):

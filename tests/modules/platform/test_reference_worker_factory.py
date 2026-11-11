@@ -138,6 +138,11 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_joined.v1",
         "queue.entry_checked_in.v1",
         "queue.entry_cancelled.v1",
+        # F7g: the order or the set-aside turns changed.
+        "queue.entry_placed.v1",
+        "queue.entry_priority_set.v1",
+        "queue.entry_recall_held.v1",
+        "queue.entry_recall_released.v1",
     }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}

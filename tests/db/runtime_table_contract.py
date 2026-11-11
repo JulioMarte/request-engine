@@ -104,6 +104,9 @@ EXPECTED_TABLE_EXCEPTIONS = {
             "reservation_subject_changes",
             # 0028: ranges told to clients, advisory and append-only.
             "queue_estimate_log",
+            # 0031: desk order facts (placement, priority kind), append-only.
+            "queue_entry_placements",
+            "queue_entry_priorities",
         ),
         (True, True, False, False, False, False, False),
     ),

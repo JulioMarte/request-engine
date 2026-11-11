@@ -51,4 +51,18 @@ def foreign_request(
             },
             404,
         )
+    if operation.name == "queue.place":
+        return (
+            f"/v1/queue-entries/{objects.queue_entry_id}/place",
+            {},
+            {"before_queue_entry_id": None, "expected_revision": objects.queue_entry_revision},
+            404,
+        )
+    if operation.name == "queue.set_priority":
+        return (
+            f"/v1/queue-entries/{objects.queue_entry_id}/priority",
+            {},
+            {"priority": "urgent", "expected_revision": objects.queue_entry_revision},
+            404,
+        )
     raise AssertionError(f"unsupported S5 isolation probe for {operation.name}")

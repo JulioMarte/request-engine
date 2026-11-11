@@ -91,7 +91,7 @@ def _provision_tenant_root(
             # root (delegable) Representations of the business Party.
             conn.execute(
                 "SELECT request_platform.select_initial_controller_policy(%s)",
-                ("tenant-controller-v15",),
+                ("tenant-controller-v16",),
             )
             conn.execute(
                 "SELECT * FROM request_platform.provision_native_organization_root("

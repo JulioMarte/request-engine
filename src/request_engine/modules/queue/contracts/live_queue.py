@@ -53,6 +53,9 @@ class StaffQueueEntry:
     service_date: date | None = None
     passed_while_remote_at: datetime | None = None
     joined_via: str | None = None
+    priority: str = "none"
+    priority_reason: str | None = None
+    order_position: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,8 @@ cap are exact:
 
 * never twice: ``unless_sent`` and at most ``max_per_purpose`` per purpose (dedupe key
   ``queue-entry:{entry}:{purpose}:{n}:v1``; a replay finds the key and creates nothing);
+  a request with a ``dedupe_token`` (``queue_hold_return``: the recall hold id) is told
+  once per token instead (``queue-entry:{entry}:{purpose}:{token}:v1``);
 * at most ``max_auto_per_turn`` automatic notices per turn (``queue_day_cancelled`` is
   told regardless);
 * channels: an organization row for the purpose wins (``enabled = false`` creates
@@ -82,7 +84,7 @@ class PostgresQueueTurnNoticeIntent:
             if request.unless_sent is not None and sent.get(request.unless_sent):
                 return False
             already = sent.get(request.purpose, 0)
-            if already >= request.max_per_purpose:
+            if request.dedupe_token is None and already >= request.max_per_purpose:
                 return False
             automatic = sum(count for purpose, count in sent.items() if purpose != DAY_CANCELLED)
             if request.counts_against_cap and automatic >= request.max_auto_per_turn:
@@ -118,7 +120,7 @@ class PostgresQueueTurnNoticeIntent:
                         render_context=request.render_context,
                         dedupe_key=(
                             f"queue-entry:{request.queue_entry_id}:{request.purpose}:"
-                            f"{already + 1}:v1"
+                            f"{request.dedupe_token or already + 1}:v1"
                         ),
                         not_before=None,
                         expires_at=request.expires_at,

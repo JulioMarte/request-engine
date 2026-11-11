@@ -41,3 +41,6 @@ class TurnNotice:
     # The range this notice tells (logged as told once the notice is created).
     estimate: TurnEstimate | None = None
     ahead: TurnsAhead | None = None
+    # Dedupe per occurrence instead of per purpose count (``queue_hold_return``: once per
+    # recall hold, so a patient who steps out twice is told twice).
+    dedupe_token: str | None = None

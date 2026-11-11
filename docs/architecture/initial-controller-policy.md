@@ -2,10 +2,11 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v15` for new organizations
-> (Alembic migration `0027_tenant_controller_v15`: v14 plus 6 delegable Queue
-> capabilities, see "v15 queue turns (migration 0027)" below). Existing roots reach v15
-> only through dual-consent adoption (apply accepts v1-v14→v15). v14 (migration
+> Current application code selects `tenant-controller-v16` for new organizations
+> (Alembic migration `0032_tenant_controller_v16`: v15 plus 2 delegable Queue
+> capabilities, see "v16 queue order facts (migration 0032)" below). Existing roots reach
+> v16 only through dual-consent adoption (apply accepts v1-v15→v16). v15 (migration
+> `0027_tenant_controller_v15`) is v14 plus 6 delegable Queue capabilities. v14 (migration
 > `0025_tenant_controller_v14`) is v13 plus 4 delegable Booking capabilities. v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
 > T2/T3 capabilities (owner decisions 2026-11-10). v12 (migration `0019_tenant_controller_v12`) is
 > v11 plus 6 delegable third-party authority capabilities. v11 (migration `0017_tenant_controller_v11`)
@@ -65,7 +66,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v15` only while creating a new native
+The application selects `tenant-controller-v16` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -498,4 +499,34 @@ organization was moved v12→v15 on 2026-11-11 by the owner-approved dual-consen
 adoption, outside this migration. Proof: `tests/db/test_initial_controller_policy.py`
 (exact v15 delta), `tests/db/test_tenant_controller_v9_adoption.py` (v8…v14→v15),
 `tests/e2e/test_controller_policy_adoption_http.py` (v6-v14 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v16 queue order facts (migration 0032)
+
+Owner request of 2026-11-11 (F7g, `docs/v3/44-queue-order-facts.md`): the front desk
+moves a turn up/down or to a position and marks urgent, preferential (Ley 352-98,
+embarazadas, Ley 5-13) and visitor («visitador médico») turns; the patient may step out
+from WhatsApp and keep their place.
+
+`tenant-controller-v16` is immutable v15 plus exactly these 2 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `queue.place` | `queue_entry_place` (`reversible_write`): put a waiting turn just before another one of today, or last |
+| `queue.set_priority` | `queue_entry_set_priority` (`reversible_write`) and the optional `priority` of check-in / join |
+
+The patient's step-out reuses `queue.recall_hold` / `queue.release_recall_hold` (in the
+manifest since v9; now classified `low_impact_write` so the assistant can execute them
+when granted) with holder authority. v15 lacked nothing else for front-desk parity with
+these features (`queue.skip`, `queue.operator_select`, `queue.call_next`,
+`queue.check_in` and `queue.staff_read` are v9 grants; `queue.manage_intake` still has no
+HTTP operation). v16 has 125 policy grants; a fresh native root holds 133 active grants.
+Migration `0032_tenant_controller_v16` follows the 0027 pattern (adoption targets
+v6-v16, consent targets v16 from v1-v15 sources, apply admits v1-v15→v16, v16
+self-adoption rejected, no backfill). **The migration adopts no business.** Default staff
+role templates live in the business app (`request-engine-app/packages/roles`), not in
+this repository. Proof: `tests/db/test_initial_controller_policy.py` (exact v16 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v15→v16),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v15 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

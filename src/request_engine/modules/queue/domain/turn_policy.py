@@ -12,7 +12,9 @@ decisions of 2026-11-10 and 2026-11-11, configurable later per business through
   (``missed_turn = keep_place``);
 * «ya casi le toca» when 2 present patients remain ahead;
 * at most 4 automatic notices per turn and day;
-* at most 2 turns per WhatsApp number and day.
+* at most 2 turns per WhatsApp number and day;
+* a visitor (visitador médico) is seen after every 3 patients
+  (``visitor_every_n_patients``; 0 = after every patient), F7g.
 """
 
 from dataclasses import dataclass
@@ -42,6 +44,7 @@ class QueueTurnPolicy:
     approaching_ahead_present: int = 2
     approaching_lead_minutes: int = 45
     max_auto_notices_per_ticket: int = 4
+    visitor_every_n_patients: int = 3
 
     def __post_init__(self) -> None:
         if not 0 <= self.on_site_reserved_percent <= 100:
@@ -56,6 +59,8 @@ class QueueTurnPolicy:
             raise ValueError("approaching_lead_minutes must be between 5 and 240")
         if not 0 <= self.max_auto_notices_per_ticket <= 10:
             raise ValueError("max_auto_notices_per_ticket must be between 0 and 10")
+        if not 0 <= self.visitor_every_n_patients <= 20:
+            raise ValueError("visitor_every_n_patients must be between 0 and 20")
 
     def remote_cap(self) -> int | None:
         """Remote turns allowed per day: the daily cap minus the walk-in reserve."""

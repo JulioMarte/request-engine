@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,6 +13,15 @@ class CheckInBody(BaseModel):
     reservation_id: UUID | None = None
     offering_id: UUID | None = None
     expected_workload_classification_id: UUID | None = None
+    priority: Literal["none", "urgent", "preferential", "visitor"] | None = Field(
+        default=None,
+        description=(
+            "Optional closed priority kind of the new turn (F7g; e.g. visitor for a "
+            "visitador médico who arrived without an appointment). Requires "
+            "queue.set_priority; omitted = no priority fact."
+        ),
+    )
+    priority_reason: str | None = Field(default=None, min_length=1, max_length=250)
 
 
 class ClassifyExpectedWorkloadBody(BaseModel):
@@ -100,6 +110,18 @@ class StaffQueueEntryView(BaseModel):
         description="When a call passed over this remote turn; it keeps its place on arrival.",
     )
     joined_via: str | None = Field(default=None, description="staff, agent or self")
+    priority: Literal["none", "urgent", "preferential", "visitor"] = Field(
+        default="none", description="Closed priority kind (latest desk fact, F7g)."
+    )
+    priority_reason: str | None = None
+    order_position: int | None = Field(
+        default=None,
+        description=(
+            "1-based calling position of a waiting turn of today (the order call_next "
+            "uses: priority tiers, visitor spacing, then desk placements); null otherwise. "
+            "Rows are listed by admission: sort by this field to show the line."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: StaffQueueEntry) -> "StaffQueueEntryView":

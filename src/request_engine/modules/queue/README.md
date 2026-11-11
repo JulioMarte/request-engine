@@ -23,6 +23,11 @@ order (`adapters/db/turn_order.py`):
 (appointment whose hour has come, by start) then (admitted_at, stable id)
 ```
 
+With desk order facts (F7g, `docs/v3/44-queue-order-facts.md`) that base order is
+derived further by `domain/turn_ordering.py`: urgent first, preferential before the rest,
+visitors every `visitor_every_n_patients` patients, then the desk's manual placements.
+Without a fact the order is the base order.
+
 Turns (service day, readable number, remote presence, owner policy, estimate and notices)
 are specified in `docs/architecture/queue-turns.md`.
 
@@ -305,7 +310,7 @@ DeclineSlotOffer
 ExpireSlotOffer                  # ScheduledAction target
 ```
 
-Do not collapse ServiceQueue and Waitlist into one generic priority engine. No triage/scoring/auction or optimization DSL exists in the current contract.
+Do not collapse ServiceQueue and Waitlist into one generic priority engine. No scoring/auction or optimization DSL exists in the current contract: F7g priority is a closed kind (`none`, `urgent`, `preferential`, `visitor`) and placement an append-only «just before that turn» fact.
 
 ## Acceptance and concurrency evidence
 

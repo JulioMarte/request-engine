@@ -106,6 +106,14 @@ class JoinQueueBody(BaseModel):
     arrival_lead_minutes: int | None = Field(
         default=None, ge=0, le=600, description="How long the client needs to arrive."
     )
+    priority: Literal["none", "urgent", "preferential", "visitor"] | None = Field(
+        default=None,
+        description=(
+            "Optional closed priority kind of the new turn (F7g). Requires "
+            "queue.set_priority; omitted = no priority fact."
+        ),
+    )
+    priority_reason: str | None = Field(default=None, min_length=1, max_length=250)
 
 
 class LeaveQueueBody(BaseModel):

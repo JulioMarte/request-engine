@@ -91,6 +91,16 @@ class QueueTicketView(BaseModel):
     now_serving_number: int | None = Field(description="«Van por el …»")
     ahead: TurnsAheadView | None
     estimate: TurnEstimateView
+    on_hold: bool = Field(
+        default=False,
+        description=(
+            "The client stepped out (recall hold): the turn keeps its place and is not "
+            "called until released (queue_release_recall_hold with recall_hold_id)."
+        ),
+    )
+    recall_hold_id: UUID | None = None
+    hold_kind: Literal["until_time", "until_event", "until_customer_initiates"] | None = None
+    hold_until_at: datetime | None = None
 
     @classmethod
     def from_contract(cls, item: QueueTicket) -> "QueueTicketView":
@@ -129,6 +139,10 @@ class QueueTicketView(BaseModel):
                 doctor_usual_start=estimate.doctor_usual_start,
                 observed_at=estimate.observed_at,
             ),
+            on_hold=item.on_hold,
+            recall_hold_id=item.recall_hold_id,
+            hold_kind=item.hold_kind,  # type: ignore[arg-type]
+            hold_until_at=item.hold_until_at,
         )
 
 
@@ -151,6 +165,15 @@ class TurnPolicyBody(BaseModel):
     approaching_ahead_present: int = Field(ge=1, le=10)
     approaching_lead_minutes: int = Field(ge=5, le=240)
     max_auto_notices_per_ticket: int = Field(ge=0, le=10)
+    visitor_every_n_patients: int = Field(
+        default=3,
+        ge=0,
+        le=20,
+        description=(
+            "A visitor turn (visitador médico) is seen after every n patients; "
+            "0 = visitors after every patient. Omitted = 3 (owner default)."
+        ),
+    )
 
     def to_policy(self) -> QueueTurnPolicy:
         return QueueTurnPolicy(
@@ -164,6 +187,7 @@ class TurnPolicyBody(BaseModel):
             approaching_ahead_present=self.approaching_ahead_present,
             approaching_lead_minutes=self.approaching_lead_minutes,
             max_auto_notices_per_ticket=self.max_auto_notices_per_ticket,
+            visitor_every_n_patients=self.visitor_every_n_patients,
         )
 
 
@@ -193,6 +217,7 @@ class TurnPolicyView(TurnPolicyBody):
             approaching_ahead_present=policy.approaching_ahead_present,
             approaching_lead_minutes=policy.approaching_lead_minutes,
             max_auto_notices_per_ticket=policy.max_auto_notices_per_ticket,
+            visitor_every_n_patients=policy.visitor_every_n_patients,
         )
 
 

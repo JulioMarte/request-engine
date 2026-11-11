@@ -29,6 +29,11 @@ QUEUE_TURN_EVENT_TYPES = frozenset(
         "queue.entry_joined.v1",
         "queue.entry_checked_in.v1",
         "queue.entry_cancelled.v1",
+        # F7g: the order or the set-aside turns changed (who is next, who is almost next).
+        "queue.entry_placed.v1",
+        "queue.entry_priority_set.v1",
+        "queue.entry_recall_held.v1",
+        "queue.entry_recall_released.v1",
     }
 )
 
@@ -80,4 +85,5 @@ def _request(notice: TurnNotice) -> TurnNoticeRequest:
         render_context=notice.render_context,
         expires_at=notice.expires_at,
         unless_sent=notice.unless_sent,
+        dedupe_token=notice.dedupe_token,
     )

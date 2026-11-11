@@ -21,6 +21,7 @@ from request_engine.modules.queue.adapters.db.queue_entry_codec import (
     queue_entry_from_row,
     queue_entry_to_json,
 )
+from request_engine.modules.queue.adapters.db.queue_order_commands import insert_priority_fact
 from request_engine.modules.queue.adapters.db.subject_authority import require_subject_authority
 from request_engine.modules.queue.adapters.db.tenant_references import (
     require_active_subject_party,
@@ -71,6 +72,11 @@ class PostgresServiceQueueCommands:
                 "presence": command.presence,
                 "service_date": command.service_date,
                 "arrival_lead_minutes": command.arrival_lead_minutes,
+                **(
+                    {"priority": command.priority, "priority_reason": command.priority_reason}
+                    if command.priority is not None
+                    else {}
+                ),
             },
         )
 
@@ -183,6 +189,15 @@ class PostgresServiceQueueCommands:
                 .one()
             )
             entry = queue_entry_from_row(row)
+            if command.priority is not None:
+                await insert_priority_fact(
+                    session,
+                    organization_id=command.organization_id,
+                    entry_id=entry.id,
+                    principal_id=command.principal_id,
+                    priority=command.priority,
+                    reason=command.priority_reason,
+                )
             attendance_recorded = False
             if command.presence == "on_site":
                 attendance_recorded = await record_reservation_arrival(
@@ -205,6 +220,7 @@ class PostgresServiceQueueCommands:
                     "joined_via": command.joined_via,
                     "ticket_number": entry.ticket_number,
                     "attendance_recorded": attendance_recorded,
+                    "priority": command.priority,
                 },
             )
             await append_outbox(

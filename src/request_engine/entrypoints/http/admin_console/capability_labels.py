@@ -42,6 +42,8 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("queue.operator_select", "Llamar a un paciente específico"),
             ("queue.recall_hold", "Apartar a un paciente"),
             ("queue.release_recall_hold", "Devolver a la fila"),
+            ("queue.place", "Mover un turno en la fila"),
+            ("queue.set_priority", "Marcar urgencia, preferencia o visitador"),
             ("queue.classify_expected_workload", "Indicar duración esperada de la atención"),
             ("queue.subject_override", "Actuar por cualquier paciente en filas"),
             ("queue.configure", "Configurar filas de espera"),

@@ -40,4 +40,6 @@ def staff_entry_from_row(item: RowMapping) -> StaffQueueEntry:
         service_date=cast(date | None, item.get("service_date")),
         passed_while_remote_at=cast(datetime | None, item.get("passed_while_remote_at")),
         joined_via=cast(str | None, item.get("joined_via")),
+        priority=cast(str | None, item.get("priority")) or "none",
+        priority_reason=cast(str | None, item.get("priority_reason")),
     )

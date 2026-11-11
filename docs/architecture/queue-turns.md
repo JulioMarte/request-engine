@@ -2,7 +2,9 @@
 
 Status: implemented on 2026-11-11 (design `fila`, phases Q0, Q1 and Q2). Migrations
 `0026_queue_turns`, `0027_tenant_controller_v15`, `0028_queue_estimates_notices` and
-`0029_queue_day_scopes` and `0030_queue_arrival_guard`. Owner: Queue (turns, order, estimate), Communications (notice
+`0029_queue_day_scopes` and `0030_queue_arrival_guard`; desk order facts and the
+patient's step-out (F7g) in `0031_queue_order_facts` and `0032_tenant_controller_v16`,
+specified in `docs/v3/44-queue-order-facts.md`. Owner: Queue (turns, order, estimate), Communications (notice
 tasks), Booking (the attendance primitive).
 
 ## What the client gets
@@ -47,6 +49,7 @@ owner defaults apply.
 | `approaching_ahead_present` | 2 | «ya casi» when 2 remain ahead (professional started) |
 | `approaching_lead_minutes` | 45 | or the client's own `arrival_lead_minutes` |
 | `max_auto_notices_per_ticket` | 4 | a cancelled day is told regardless |
+| `visitor_every_n_patients` | 3 | a visitor turn (visitador médico) after every n patients; 0 = after all (F7g) |
 
 `queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
 `/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /
@@ -54,10 +57,13 @@ owner defaults apply.
 
 ## Order and «ahead» (`queue/adapters/db/turn_order.py`)
 
-One definition serves `call_next`, the skip head check, `queue.status`, the client ticket
-and the live-capacity customer read (B2). Waiting entries of today, ordered by
-(appointment whose hour came, by start) then (admission, id) — with `lose_place`, a passed
-remote turn by its arrival. «Ahead» excludes entries parked by an active recall hold and
+One definition serves `call_next`, the skip head check, `queue.status`, the client ticket,
+the staff read (`order_position`), the notices and the live-capacity customer read (B2).
+Base: waiting entries of today, ordered by (appointment whose hour came, by start) then
+(admission, id) — with `lose_place`, a passed remote turn by its arrival. F7g derives
+from that base the desk's priority tiers (urgent, preferential), the visitor spacing and
+the manual placements (`queue/domain/turn_ordering.py`, `docs/v3/44-queue-order-facts.md`);
+with no fact the base order is the order. «Ahead» excludes entries parked by an active recall hold and
 includes skipped ones (a skip defers one call). `call_next` takes the first **present**,
 unheld, unskipped entry and stamps `passed_while_remote_at` on the remote turns it passed;
 the professional never waits for someone at home.
@@ -70,11 +76,15 @@ the professional never waits for someone at home.
 | `queue_ticket_status` | GET `/v1/queue-entries/{id}/ticket` | `queue.status` |
 | `queue_tickets_list_mine` | GET `/v1/queue-tickets/mine` (header required) | `queue.read_own` |
 | `queue_ticket_arrive` | POST `/v1/queue-entries/{id}/arrive` | `queue.arrive` |
+| `queue_recall_hold` / `queue_release_recall_hold` | POST `/v1/queue-entries/{id}/recall-hold` (`/release`), header = holder mode (F7g) | `queue.recall_hold` / `queue.release_recall_hold` |
+| `queue_entry_place` / `queue_entry_set_priority` | POST `/v1/queue-entries/{id}/place` / `/priority` (desk, F7g) | `queue.place` / `queue.set_priority` |
 | `queue_leave` | POST `/v1/queues/{id}/entries/{entry}/leave` (header) | `queue.leave` |
 
 With `X-RE-Inbound-Contact` the subject must be the Party that currently possesses the
 sender's own number (`lock_inbound_contact_party_authority` accepts `queue.join` and
-`queue.manage` for the holder only; turns for another person are not supported yet).
+`queue.manage` for the holder only, and since F7g `queue.recall_hold` /
+`queue.release_recall_hold` for «salgo un momento» / «ya volví»; turns for another person
+are not supported yet).
 A remote `queue_join` checks, under the queue lock: intake not stopped (B3), remote turns
 on, opening time, daily cap, remote cap, turns per number; only today
 (`future_day_not_supported`). Desk check-in of a person who holds a remote turn marks that
@@ -123,7 +133,9 @@ only: the log never feeds order, policy or authority.
 with Communications' `PostgresQueueTurnNoticeIntent` (dedupe per turn and purpose, the
 per-turn cap under an advisory lock, WhatsApp only unless the owner configured the
 purpose, a cancelled day on every channel). Triggers: `queue.entry_called/arrived/joined/
-checked_in/cancelled.v1` and the `queue_day` stream every minute. Purposes, template keys
+checked_in/cancelled.v1` and the `queue_day` stream every minute. Since F7g also
+`queue_hold_return` (a client who stepped out is almost next, once per hold; its
+`render_context` is in `docs/v3/44-queue-order-facts.md` §6). Purposes, template keys
 and `render_context` are listed in the channels plan
 (`request-engine-app/docs/planes/fila-avisos-y-seguimiento.md`). Channels holds a notice
 while a person of the team has the chat or the patient wrote in the last two minutes.

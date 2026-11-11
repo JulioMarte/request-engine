@@ -6,7 +6,7 @@ holder is the Party that currently possesses the sender's own number (as the wai
 ``waitlist_list_mine``), and client-to-client Representations do not reach turns yet.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import cast
 from uuid import UUID
 
@@ -53,7 +53,8 @@ _TICKET_SELECT = """
     SELECT e.id, e.revision, e.service_queue_id, q.display_name AS queue_display_name,
            l.display_name AS location_name, e.subject_party_id,
            s.display_name AS subject_display_name, e.service_date, e.ticket_number,
-           e.status, e.arrived_at, e.passed_while_remote_at, e.arrival_lead_minutes
+           e.status, e.arrived_at, e.passed_while_remote_at, e.arrival_lead_minutes,
+           h.id AS recall_hold_id, h.condition_kind AS hold_kind, h.until_at AS hold_until_at
       FROM request_engine.queue_entries e
       JOIN request_engine.service_queues q
         ON q.organization_id = e.organization_id AND q.id = e.service_queue_id
@@ -61,6 +62,15 @@ _TICKET_SELECT = """
         ON l.organization_id = q.organization_id AND l.id = q.location_id
       JOIN request_engine.parties s
         ON s.organization_id = e.organization_id AND s.id = e.subject_party_id
+      LEFT JOIN LATERAL (
+          SELECT id, condition_kind, until_at
+            FROM request_engine.queue_entry_recall_holds
+           WHERE organization_id = e.organization_id AND queue_entry_id = e.id
+             AND released_at IS NULL
+             AND (condition_kind <> 'until_time' OR until_at > clock_timestamp())
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1
+      ) h ON e.status = 'waiting'
 """
 
 
@@ -127,6 +137,9 @@ async def build_ticket(
         ),
         ahead=ahead,
         estimate=estimate,
+        recall_hold_id=cast(UUID | None, row["recall_hold_id"]),
+        hold_kind=cast(str | None, row["hold_kind"]),
+        hold_until_at=cast(datetime | None, row["hold_until_at"]),
     )
 
 

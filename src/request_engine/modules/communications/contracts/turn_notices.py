@@ -22,6 +22,9 @@ class TurnNoticeRequest:
     render_context: dict[str, object]
     expires_at: datetime
     unless_sent: str | None = None
+    # When set, the notice is deduplicated by this token (dedupe key
+    # ``queue-entry:{entry}:{purpose}:{token}:v1``) instead of the purpose count.
+    dedupe_token: str | None = None
 
 
 class TurnNoticeIntent(Protocol):

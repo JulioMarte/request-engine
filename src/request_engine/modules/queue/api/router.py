@@ -131,6 +131,8 @@ def create_router(
         inbound_contact: InboundContactHeader = None,
     ) -> QueueEntryView:
         require_capability(actor, "queue.join")
+        if body.priority is not None:
+            require_capability(actor, "queue.set_priority")
         sender = admit_inbound_contact(inbound_contact, actor)
         override = actor.allows(SUBJECT_OVERRIDE_PERMISSION)
         entry = await join_queue(
@@ -155,6 +157,8 @@ def create_router(
                     else "self"
                 ),
                 inbound_contact=sender,
+                priority=body.priority,
+                priority_reason=body.priority_reason,
             ),
         )
         return QueueEntryView.from_contract(entry)

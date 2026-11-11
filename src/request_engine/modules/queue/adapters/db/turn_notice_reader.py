@@ -16,10 +16,16 @@ logged only after Communications actually creates it (``record_told``).
 * ``queue_doctor_delayed``: nobody called yet at opening + max(20 min, usual lateness +
   15 min) (and less than 4 h after opening); a generic text, never a private reason.
 * ``queue_day_cancelled``: the location is closed now by an active unavailable exception.
+* ``queue_hold_return`` (F7g): a turn set aside because the client stepped out
+  (``until_customer_initiates`` or ``until_time`` hold) would be within
+  ``approaching_ahead_present`` of the head if released, once a call moved the line or 5
+  minutes passed since the hold: «ya casi te toca; cuando vuelvas escríbeme "ya volví"».
+  Once per hold (dedupe token = hold id); not counted against the per-turn cap. While a
+  turn is set aside it gets no «es el próximo» / «ya casi» / range notices.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
@@ -37,7 +43,8 @@ from request_engine.modules.queue.adapters.db.turn_estimate_source import (
     queue_day_facts,
 )
 from request_engine.modules.queue.adapters.db.turn_order import (
-    entries_ahead,
+    ahead_of,
+    load_turn_order,
     now_serving_number,
     queue_service_day,
 )
@@ -139,6 +146,14 @@ async def due_turn_notices(
         "now_serving_number": serving,
     }
     closure = await _location_closed_now(session, organization_id, queue["location_id"])
+    order = await load_turn_order(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=today,
+        policy=policy,
+    )
+    holds = await _active_holds(session, organization_id, queue_id, today)
     notices: list[TurnNotice] = []
     for row in rows:
         entry_id = cast(UUID, row["id"])
@@ -171,14 +186,7 @@ async def due_turn_notices(
             if facts.now - called_at <= CALLED_RECENTLY:
                 notices.append(notice("queue_called", timedelta(minutes=30), {}))
             continue
-        ahead_counts = await entries_ahead(
-            session,
-            organization_id=organization_id,
-            queue_id=queue_id,
-            service_date=today,
-            entry_id=entry_id,
-            policy=policy,
-        )
+        ahead_counts = ahead_of(order, entry_id)
         ahead = TurnsAhead(
             total=ahead_counts.total, on_site=ahead_counts.on_site, remote=ahead_counts.remote
         )
@@ -187,6 +195,12 @@ async def due_turn_notices(
         delayed = _doctor_delayed(facts)
         if delayed is not None:
             notices.append(notice("queue_doctor_delayed", timedelta(hours=2), delayed))
+        hold = holds.get(entry_id)
+        if hold is not None:
+            returning = _hold_return(facts, policy, ahead, hold, notice)
+            if returning is not None:
+                notices.append(returning)
+            continue
         settled = _line_moved_since_answer(facts, cast(datetime, row["admitted_at"]))
         if facts.first_call_today is not None and ahead.total == 0 and settled:
             notices.append(notice("queue_turn_next", timedelta(hours=1), {}))
@@ -277,6 +291,78 @@ async def _remote_notices(
             ahead=ahead,
         )
     ]
+
+
+@dataclass(frozen=True, slots=True)
+class _ActiveHold:
+    hold_id: UUID
+    kind: str
+    until_at: datetime | None
+    created_at: datetime
+
+
+_STEP_OUT_KINDS = frozenset({"until_customer_initiates", "until_time"})
+
+
+async def _active_holds(
+    session: AsyncSession, organization_id: UUID, queue_id: UUID, service_date: date
+) -> dict[UUID, _ActiveHold]:
+    rows = (
+        await session.execute(
+            text(
+                """
+                SELECT h.queue_entry_id, h.id, h.condition_kind, h.until_at, h.created_at
+                  FROM request_engine.queue_entry_recall_holds h
+                  JOIN request_engine.queue_entries e
+                    ON e.organization_id = h.organization_id AND e.id = h.queue_entry_id
+                 WHERE h.organization_id = :organization_id
+                   AND e.service_queue_id = :queue_id AND e.service_date = :service_date
+                   AND e.status = 'waiting' AND h.released_at IS NULL
+                   AND (h.condition_kind <> 'until_time' OR h.until_at > clock_timestamp())
+                """
+            ),
+            {
+                "organization_id": organization_id,
+                "queue_id": queue_id,
+                "service_date": service_date,
+            },
+        )
+    ).all()
+    return {
+        cast(UUID, row[0]): _ActiveHold(
+            hold_id=cast(UUID, row[1]),
+            kind=cast(str, row[2]),
+            until_at=cast(datetime | None, row[3]),
+            created_at=cast(datetime, row[4]),
+        )
+        for row in rows
+    }
+
+
+def _hold_return(
+    facts: QueueDayFacts,
+    policy: QueueTurnPolicy,
+    ahead: TurnsAhead,
+    hold: _ActiveHold,
+    make: Callable[..., TurnNotice],
+) -> TurnNotice | None:
+    """«Ya casi te toca» for a client who stepped out (once per hold)."""
+
+    if hold.kind not in _STEP_OUT_KINDS or ahead.total > policy.approaching_ahead_present:
+        return None
+    if not _line_moved_since_answer(facts, hold.created_at):
+        return None
+    notice = make(
+        "queue_hold_return",
+        timedelta(minutes=90),
+        {
+            "recall_hold_id": str(hold.hold_id),
+            "hold_kind": hold.kind,
+            "hold_until_at": _iso(hold.until_at),
+            "return_phrase": "ya volví",
+        },
+    )
+    return replace(notice, dedupe_token=str(hold.hold_id))
 
 
 @dataclass(frozen=True, slots=True)

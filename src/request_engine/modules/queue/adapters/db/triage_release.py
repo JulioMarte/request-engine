@@ -16,6 +16,10 @@ from request_engine.modules.queue.adapters.db.triage_entry import (
     lock_waiting_entry,
     queue_id_for_entry,
 )
+from request_engine.modules.queue.adapters.db.triage_holder import (
+    require_entry_holder,
+    require_holder_releasable,
+)
 from request_engine.modules.queue.application.commands.triage import ReleaseRecallHoldCommand
 from request_engine.modules.queue.application.triage_errors import (
     QueueHoldNotActive,
@@ -40,6 +44,7 @@ async def release_recall_hold(
             "queue_entry_id": command.queue_entry_id,
             "hold_id": command.hold_id,
             "expected_revision": command.expected_revision,
+            **({"holder": True} if command.inbound_contact is not None else {}),
         },
     )
     async with tenant_transaction(session_factory, command.organization_id) as session:
@@ -64,14 +69,28 @@ async def release_recall_hold(
             command.queue_entry_id,
             command.expected_revision,
         )
+        authority: dict[str, object] | None = None
+        if command.inbound_contact is not None:
+            evidence = await require_entry_holder(
+                session,
+                organization_id=command.organization_id,
+                principal_id=command.principal_id,
+                entry_id=command.queue_entry_id,
+                scope_key="queue.release_recall_hold",
+                inbound_contact=command.inbound_contact,
+            )
+            authority = evidence.audit_details()
         await expire_time_hold(session, command.organization_id, command.queue_entry_id)
-        hold_id = await lock_active_recall_hold(
+        active = await lock_active_recall_hold(
             session, command.organization_id, command.queue_entry_id
         )
-        if hold_id is None:
+        if active is None:
             raise QueueHoldNotActive(command.queue_entry_id)
+        hold_id, condition_kind = active
         if hold_id != command.hold_id:
             raise RecallHoldConflict(command.queue_entry_id)
+        if command.inbound_contact is not None:
+            require_holder_releasable(command.queue_entry_id, condition_kind)
         await release_hold(session, command.organization_id, command.hold_id)
         revision = await bump_waiting_revision(
             session, command.organization_id, command.queue_entry_id
@@ -91,7 +110,11 @@ async def release_recall_hold(
             principal_id=command.principal_id,
             command_name="queue.release_recall_hold",
             entry_id=command.queue_entry_id,
-            details={"queue_id": str(queue_id), "hold_id": str(command.hold_id)},
+            details={
+                "queue_id": str(queue_id),
+                "hold_id": str(command.hold_id),
+                "subject_authority": authority,
+            },
             idempotency_id=idem_id,
         )
         await append_triage_event(
@@ -113,12 +136,12 @@ async def lock_active_recall_hold(
     session: AsyncSession,
     organization_id: UUID,
     entry_id: UUID,
-) -> UUID | None:
+) -> tuple[UUID, str] | None:
     row = (
         await session.execute(
             text(
                 """
-                SELECT id
+                SELECT id, condition_kind
                   FROM request_engine.queue_entry_recall_holds
                  WHERE organization_id = :organization_id
                    AND queue_entry_id = :entry_id AND released_at IS NULL
@@ -130,7 +153,7 @@ async def lock_active_recall_hold(
     ).first()
     if row is None:
         return None
-    return cast(UUID, row[0])
+    return cast(UUID, row[0]), cast(str, row[1])
 
 
 async def release_hold(

@@ -25,6 +25,9 @@ class JoinQueueCommand:
     arrival_lead_minutes: int | None = None
     joined_via: JoinedVia = "self"
     inbound_contact: InboundContact | None = None
+    # F7g: optional closed priority kind of the new turn (caller holds queue.set_priority).
+    priority: str | None = None
+    priority_reason: str | None = None
 
 
 class JoinQueueExecutor(Protocol):

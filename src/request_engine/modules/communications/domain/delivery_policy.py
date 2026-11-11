@@ -43,6 +43,8 @@ class ChannelPolicyPurpose(StrEnum):
     QUEUE_CALLED = "queue_called"
     QUEUE_DOCTOR_DELAYED = "queue_doctor_delayed"
     QUEUE_DAY_CANCELLED = "queue_day_cancelled"
+    # F7g (migration 0031): a patient who stepped out is almost next.
+    QUEUE_HOLD_RETURN = "queue_hold_return"
 
 
 ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)

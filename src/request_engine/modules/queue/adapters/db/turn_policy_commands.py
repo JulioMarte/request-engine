@@ -39,6 +39,7 @@ def _policy_json(policy: QueueTurnPolicy) -> dict[str, object]:
         "approaching_ahead_present": policy.approaching_ahead_present,
         "approaching_lead_minutes": policy.approaching_lead_minutes,
         "max_auto_notices_per_ticket": policy.max_auto_notices_per_ticket,
+        "visitor_every_n_patients": policy.visitor_every_n_patients,
     }
 
 

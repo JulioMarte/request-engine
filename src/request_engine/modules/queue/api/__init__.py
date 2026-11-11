@@ -18,6 +18,9 @@ from request_engine.modules.queue.adapters.db.live_queue_commands import (
     PostgresLiveQueueCommands,
 )
 from request_engine.modules.queue.adapters.db.live_queue_reader import PostgresLiveQueueReader
+from request_engine.modules.queue.adapters.db.queue_order_commands import (
+    PostgresQueueOrderCommands,
+)
 from request_engine.modules.queue.adapters.db.service_queue_activation_commands import (
     PostgresServiceQueueActivationCommands,
 )
@@ -46,6 +49,7 @@ from request_engine.modules.queue.api.configuration_router import create_configu
 from request_engine.modules.queue.api.errors import queue_error_handler
 from request_engine.modules.queue.api.intake_errors import queue_intake_stopped_handler
 from request_engine.modules.queue.api.live_router import create_live_router
+from request_engine.modules.queue.api.queue_order_router import create_queue_order_router
 from request_engine.modules.queue.api.router import create_router
 from request_engine.modules.queue.api.service_queue_activation_router import (
     create_service_queue_activation_router,
@@ -141,4 +145,7 @@ def install_http(
             PostgresQueueTriageCommands(session_factory),
             actor_resolver,
         )
+    )
+    app.include_router(
+        create_queue_order_router(PostgresQueueOrderCommands(session_factory), actor_resolver)
     )

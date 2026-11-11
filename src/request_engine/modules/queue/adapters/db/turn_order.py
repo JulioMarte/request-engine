@@ -4,13 +4,18 @@ Before this module, ``queue.status`` excluded held and skipped entries from «ah
 while the live-capacity customer read counted every waiting entry (B2), and calling was
 pure FIFO by admission even for a patient whose appointment hour had come (B11).
 
-Order of the waiting entries of one queue and service day:
+Base order of the waiting entries of one queue and service day (F7e/Q1):
 
 1. with ``ordering = appointment_first``: present patients whose Reservation start has
    come, by Reservation start;
 2. everybody else by admission (``admitted_at``, ``id``) - which is ticket-number order.
    With ``missed_turn = lose_place`` a remote turn that was passed while away is ordered
    by its arrival instead.
+
+F7g (``docs/v3/44-queue-order-facts.md``) derives the calling order from that base and
+the desk's append-only facts - priority kinds (urgent, preferential, visitor spacing)
+and manual placements - in ``queue.domain.turn_ordering``. Without a fact the derived
+order is the base order.
 
 «Ahead» of an entry counts the waiting entries before it in that order that are not
 parked by an active recall hold. A skipped entry still counts: a skip only defers it by
@@ -20,22 +25,36 @@ passed over (they keep their place: on arrival they are first again).
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.queue.domain.turn_ordering import (
+    TurnPlacement,
+    TurnPriority,
+    WaitingTurn,
+    derive_turn_order,
+)
 from request_engine.modules.queue.domain.turn_policy import (
     MissedTurn,
     QueueTurnPolicy,
     TurnOrdering,
 )
 
-_ORDERED = """
+_LATEST_PRIORITY = """
+    SELECT p.priority, p.reason, p.created_at
+      FROM request_engine.queue_entry_priorities p
+     WHERE p.organization_id = e.organization_id AND p.queue_entry_id = e.id
+     ORDER BY p.created_at DESC, p.id DESC
+     LIMIT 1
+"""
+
+_BASE = f"""
 WITH waiting AS (
-    SELECT e.id, e.ticket_number, e.arrived_at, e.admitted_at, e.passed_while_remote_at,
+    SELECT e.id, e.arrived_at, e.admitted_at, e.passed_while_remote_at,
            EXISTS (
                SELECT 1 FROM request_engine.queue_entry_recall_holds h
                 WHERE h.organization_id = e.organization_id
@@ -52,21 +71,50 @@ WITH waiting AS (
                 THEN lower(r.during) END AS priority_at,
            CASE WHEN :lose_place AND e.passed_while_remote_at IS NOT NULL
                 THEN COALESCE(e.arrived_at, clock_timestamp())
-                ELSE e.admitted_at END AS order_at
+                ELSE e.admitted_at END AS order_at,
+           pr.priority, pr.created_at AS priority_set_at
       FROM request_engine.queue_entries e
       LEFT JOIN request_engine.reservations r
         ON r.organization_id = e.organization_id AND r.id = e.reservation_id
+      LEFT JOIN LATERAL ({_LATEST_PRIORITY}) pr ON TRUE
      WHERE e.organization_id = :organization_id
        AND e.service_queue_id = :queue_id
        AND e.service_date = :service_date
        AND e.status = 'waiting'
-), ordered AS (
-    SELECT waiting.*,
-           row_number() OVER (
-               ORDER BY (priority_at IS NULL), priority_at, order_at, admitted_at, id
-           ) AS position
-      FROM waiting
 )
+SELECT id, arrived_at, passed_while_remote_at, held, skipped,
+       priority_at IS NOT NULL AS appointment_due, priority, priority_set_at
+  FROM waiting
+ ORDER BY (priority_at IS NULL), priority_at, order_at, admitted_at, id
+"""
+
+_PLACEMENTS = """
+SELECT DISTINCT ON (p.queue_entry_id) p.queue_entry_id, p.before_queue_entry_id, p.created_at
+  FROM request_engine.queue_entry_placements p
+  JOIN request_engine.queue_entries e
+    ON e.organization_id = p.organization_id AND e.id = p.queue_entry_id
+ WHERE p.organization_id = :organization_id
+   AND e.service_queue_id = :queue_id
+   AND e.service_date = :service_date
+   AND e.status = 'waiting'
+ ORDER BY p.queue_entry_id, p.created_at DESC, p.id DESC
+"""
+
+_PATIENTS_SINCE_LAST_VISITOR = f"""
+WITH calls AS (
+    SELECT e.called_at,
+           COALESCE((SELECT latest.priority FROM ({_LATEST_PRIORITY}) latest), 'none')
+               = 'visitor' AS visitor
+      FROM request_engine.queue_entries e
+     WHERE e.organization_id = :organization_id
+       AND e.service_queue_id = :queue_id
+       AND e.service_date = :service_date
+       AND e.called_at IS NOT NULL
+)
+SELECT count(*) FROM calls
+ WHERE NOT visitor
+   AND called_at > COALESCE(
+       (SELECT max(called_at) FROM calls WHERE visitor), '-infinity'::timestamptz)
 """
 
 
@@ -75,6 +123,16 @@ class EntriesAhead:
     total: int
     on_site: int
     remote: int
+
+
+@dataclass(frozen=True, slots=True)
+class OrderedTurn:
+    entry_id: UUID
+    position: int
+    present: bool
+    held: bool
+    skipped: bool
+    passed_while_remote: bool
 
 
 def _order_params(
@@ -106,6 +164,75 @@ async def queue_service_day(session: AsyncSession, organization_id: UUID, queue_
     )
 
 
+async def load_turn_order(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    queue_id: UUID,
+    service_date: date,
+    policy: QueueTurnPolicy,
+) -> tuple[OrderedTurn, ...]:
+    """Today's waiting entries in calling order (positions are 1-based)."""
+
+    params = _order_params(organization_id, queue_id, service_date, policy)
+    rows = (await session.execute(text(_BASE), params)).mappings().all()
+    base = tuple(
+        WaitingTurn(
+            entry_id=cast(UUID, row["id"]),
+            present=row["arrived_at"] is not None,
+            held=bool(row["held"]),
+            appointment_due=bool(row["appointment_due"]),
+            priority=TurnPriority(cast(str | None, row["priority"]) or "none"),
+            priority_set_at=cast(datetime | None, row["priority_set_at"]),
+        )
+        for row in rows
+    )
+    placements = tuple(
+        TurnPlacement(
+            entry_id=cast(UUID, row[0]),
+            before_entry_id=cast(UUID | None, row[1]),
+            created_at=cast(datetime, row[2]),
+        )
+        for row in (await session.execute(text(_PLACEMENTS), params)).all()
+    )
+    since_last = 0
+    if any(turn.priority is TurnPriority.VISITOR for turn in base):
+        since_last = int(
+            (await session.execute(text(_PATIENTS_SINCE_LAST_VISITOR), params)).scalar_one()
+        )
+    order = derive_turn_order(
+        base,
+        placements,
+        visitor_every_n_patients=policy.visitor_every_n_patients,
+        patients_since_last_visitor=since_last,
+    )
+    by_id = {cast(UUID, row["id"]): row for row in rows}
+    return tuple(
+        OrderedTurn(
+            entry_id=entry_id,
+            position=position,
+            present=by_id[entry_id]["arrived_at"] is not None,
+            held=bool(by_id[entry_id]["held"]),
+            skipped=bool(by_id[entry_id]["skipped"]),
+            passed_while_remote=by_id[entry_id]["passed_while_remote_at"] is not None,
+        )
+        for position, entry_id in enumerate(order, start=1)
+    )
+
+
+def ahead_of(order: tuple[OrderedTurn, ...], entry_id: UUID) -> EntriesAhead:
+    """Unheld waiting entries before ``entry_id`` (all zero when it is not waiting)."""
+
+    before: list[OrderedTurn] = []
+    for turn in order:
+        if turn.entry_id == entry_id:
+            counted = [item for item in before if not item.held]
+            on_site = sum(1 for item in counted if item.present)
+            return EntriesAhead(total=len(counted), on_site=on_site, remote=len(counted) - on_site)
+        before.append(turn)
+    return EntriesAhead(total=0, on_site=0, remote=0)
+
+
 async def entries_ahead(
     session: AsyncSession,
     *,
@@ -115,27 +242,14 @@ async def entries_ahead(
     entry_id: UUID,
     policy: QueueTurnPolicy,
 ) -> EntriesAhead:
-    row = (
-        await session.execute(
-            text(
-                _ORDERED
-                + """
-                SELECT count(*) AS total,
-                       count(*) FILTER (WHERE o.arrived_at IS NOT NULL) AS on_site,
-                       count(*) FILTER (WHERE o.arrived_at IS NULL) AS remote
-                  FROM ordered o, ordered me
-                 WHERE me.id = :entry_id
-                   AND o.position < me.position
-                   AND NOT o.held
-                """
-            ),
-            {
-                **_order_params(organization_id, queue_id, service_date, policy),
-                "entry_id": entry_id,
-            },
-        )
-    ).one()
-    return EntriesAhead(total=int(row[0]), on_site=int(row[1]), remote=int(row[2]))
+    order = await load_turn_order(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=service_date,
+        policy=policy,
+    )
+    return ahead_of(order, entry_id)
 
 
 async def select_next_present_entry(
@@ -149,59 +263,50 @@ async def select_next_present_entry(
 ) -> UUID | None:
     """First present, unheld, unskipped waiting entry; stamp remote turns passed over.
 
-    Runs under the service-queue row lock, so the waiting set cannot change between the
-    ordered read and the entry lock taken here.
+    Runs under the service-queue row lock, so the waiting set and the order facts cannot
+    change between the ordered read and the entry lock taken here (every order fact is
+    written under the same lock).
     """
 
-    params = _order_params(organization_id, queue_id, service_date, policy)
-    selected = (
-        await session.execute(
-            text(
-                _ORDERED
-                + """
-                SELECT id, position FROM ordered
-                 WHERE arrived_at IS NOT NULL AND NOT held AND NOT skipped
-                 ORDER BY position LIMIT 1
-                """
-            ),
-            params,
-        )
-    ).first()
+    order = await load_turn_order(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=service_date,
+        policy=policy,
+    )
+    selected = next(
+        (turn for turn in order if turn.present and not turn.held and not turn.skipped), None
+    )
     if selected is None:
         return None
-    entry_id = cast(UUID, selected[0])
     if stamp_passed:
-        await _stamp_passed_remote(session, params, int(selected[1]))
+        passed = [
+            turn.entry_id
+            for turn in order[: selected.position - 1]
+            if not turn.present and not turn.held and not turn.passed_while_remote
+        ]
+        if passed:
+            await session.execute(
+                text(
+                    """
+                    UPDATE request_engine.queue_entries
+                       SET passed_while_remote_at = clock_timestamp(), revision = revision + 1
+                     WHERE organization_id = :organization_id AND id = ANY(:ids)
+                       AND status = 'waiting' AND arrived_at IS NULL
+                       AND passed_while_remote_at IS NULL
+                    """
+                ),
+                {"organization_id": organization_id, "ids": passed},
+            )
     await session.execute(
         text(
             "SELECT 1 FROM request_engine.queue_entries "
             "WHERE organization_id = :organization_id AND id = :entry_id FOR UPDATE"
         ),
-        {"organization_id": organization_id, "entry_id": entry_id},
+        {"organization_id": organization_id, "entry_id": selected.entry_id},
     )
-    return entry_id
-
-
-async def _stamp_passed_remote(
-    session: AsyncSession, params: dict[str, object], position: int
-) -> None:
-    await session.execute(
-        text(
-            _ORDERED
-            + """
-            UPDATE request_engine.queue_entries e
-               SET passed_while_remote_at = clock_timestamp(), revision = e.revision + 1
-              FROM ordered o
-             WHERE e.organization_id = :organization_id
-               AND e.id = o.id
-               AND o.position < :position
-               AND o.arrived_at IS NULL
-               AND NOT o.held
-               AND o.passed_while_remote_at IS NULL
-            """
-        ),
-        {**params, "position": position},
-    )
+    return selected.entry_id
 
 
 async def now_serving_number(

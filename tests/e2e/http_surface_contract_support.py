@@ -99,6 +99,9 @@ _OPERATION_ID_OVERRIDES = {
     "queue.tickets_list_mine": "queue_tickets_list_mine",
     "queue.policy_read": "queue_service_policy_read",
     "queue.policy_update": "queue_service_policy_update",
+    # F7g (migration 0031).
+    "queue.place": "queue_entry_place",
+    "queue.set_priority": "queue_entry_set_priority",
     "communications.summary_read": "communications_summary_read",
     "parties.representation_grant_by_holder": "parties_representation_grant_by_holder",
     "parties.list_mine": "parties_list_mine",

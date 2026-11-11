@@ -879,6 +879,27 @@ required_evidence = ["invariant", "contract"]
 risk = ["availability"]
 
 [[guarantees]]
+id = "INV-QUEUE-ORDER-001"
+statement = "A queue's calling order is derived once (queue/adapters/db/turn_order.py over queue/domain/turn_ordering.py) and shared by call_next, the staff read (order_position), queue.status, the client ticket, live capacity and the estimator. Without an order fact it is the F7e/Q1 base order. Desk facts are closed and append-only (queue_entry_placements, queue_entry_priorities: no UPDATE/DELETE privilege plus an immutability trigger, FORCE RLS), revision-fenced, idempotent and written under the service-queue lock: urgent by when set, due appointments, preferential, the rest; visitors every visitor_every_n_patients callable patients (0 = last); placements last, latest per turn, an anchor that left degrades to nothing, a newer priority supersedes an older placement."
+severity = "high"
+required_evidence = ["invariant", "contract", "concurrency"]
+risk = ["capacity", "provenance"]
+
+[[guarantees]]
+id = "INV-QUEUE-ORDER-002"
+statement = "With X-RE-Inbound-Contact a recall hold or its release acts only on the turn of the Party that possesses the sender's own number (holder authority, never a Representation or operator override): only until_customer_initiates or until_time at most 180 minutes ahead, and only such holds can be released by the holder. A held turn keeps its place and returns to it on release; the client ticket exposes on_hold, recall_hold_id, hold_kind, hold_until_at and expected_revision."
+severity = "high"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security", "capacity"]
+
+[[guarantees]]
+id = "INV-QUEUE-NOTICE-002"
+statement = "queue_hold_return («ya casi te toca; cuando vuelvas escríbeme») is created once per recall hold (dedupe token = hold id) for a step-out hold whose turn would be within approaching_ahead_present of the head, only after a call moved the line or 5 minutes passed; a held turn gets no queue_turn_next / approaching / window notices."
+severity = "medium"
+required_evidence = ["invariant"]
+risk = ["availability"]
+
+[[guarantees]]
 id = "INV-QUEUE-ESTIMATE-001"
 statement = "Turn estimates are advisory ranges computed by the engine (never a single time, never by a model): unknown when nothing honest can be said; cold start widened; every range told to a client is logged in queue_estimate_log and a queue's ranges widen when fewer than 70 % of its recent calls fell inside; the log never feeds the order, the policy or any authority."
 severity = "medium"

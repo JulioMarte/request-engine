@@ -457,10 +457,17 @@ for _destination, _reason, _ids in (
         "business-app-queue-runtime-api",
         (
             "A queue's turn policy (ordering, remote turns by WhatsApp, caps, notice "
-            "thresholds): the business app and the owner's bot; owner defaults apply "
-            "until stored (design fila); not part of this admin panel yet"
+            "thresholds, visitor spacing) and the desk's order facts (move a turn, "
+            "urgent/preferential/visitor, F7g): the business app and the owner's bot; "
+            "owner defaults apply until stored (design fila); not part of this admin "
+            "panel yet"
         ),
-        ("queue_service_policy_read", "queue_service_policy_update"),
+        (
+            "queue_entry_place",
+            "queue_entry_set_priority",
+            "queue_service_policy_read",
+            "queue_service_policy_update",
+        ),
     ),
     (
         "legacy-copilot-runtime-api",

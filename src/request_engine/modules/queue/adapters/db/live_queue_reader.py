@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 from typing import cast
 from uuid import UUID
@@ -8,6 +9,8 @@ from request_engine.modules.queue.adapters.db.live_queue_history_reader import (
     read_staff_queue_history,
 )
 from request_engine.modules.queue.adapters.db.live_queue_mapping import staff_entry_from_row
+from request_engine.modules.queue.adapters.db.turn_order import load_turn_order, queue_service_day
+from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.contracts.live_queue import (
     StaffQueueEntry,
     StaffQueueHistoryPage,
@@ -51,7 +54,9 @@ class PostgresLiveQueueReader:
                                    s.reason AS active_skip_reason,
                                    v.queue_revision, v.service_revision,
                                    qe.ticket_number, qe.service_date,
-                                   qe.passed_while_remote_at, qe.joined_via
+                                   qe.passed_while_remote_at, qe.joined_via,
+                                   COALESCE(pr.priority, 'none') AS priority,
+                                   pr.reason AS priority_reason
                               FROM request_read.live_service_staff_v1 v
                               JOIN request_engine.queue_entries qe
                                 ON qe.organization_id = v.organization_id
@@ -78,6 +83,14 @@ class PostgresLiveQueueReader:
                                    ORDER BY created_at DESC, id DESC
                                    LIMIT 1
                               ) s ON TRUE
+                              LEFT JOIN LATERAL (
+                                  SELECT priority, reason
+                                    FROM request_engine.queue_entry_priorities
+                                   WHERE organization_id = v.organization_id
+                                     AND queue_entry_id = v.queue_entry_id
+                                   ORDER BY created_at DESC, id DESC
+                                   LIMIT 1
+                              ) pr ON TRUE
                              WHERE v.organization_id = :organization_id
                                AND v.queue_id = :queue_id
                                AND v.queue_entry_id IS NOT NULL
@@ -101,7 +114,22 @@ class PostgresLiveQueueReader:
                 .mappings()
                 .all()
             )
-        return tuple(staff_entry_from_row(row) for row in rows)
+            # F7g: the calling position of each waiting turn of today, from the one
+            # order definition (turn_order) that call_next uses.
+            today = await queue_service_day(session, organization_id, queue_id)
+            policy = (await load_turn_policy(session, organization_id, queue_id)).policy
+            order = await load_turn_order(
+                session,
+                organization_id=organization_id,
+                queue_id=queue_id,
+                service_date=today,
+                policy=policy,
+            )
+        positions = {turn.entry_id: turn.position for turn in order}
+        return tuple(
+            replace(entry, order_position=positions.get(entry.queue_entry_id))
+            for entry in (staff_entry_from_row(row) for row in rows)
+        )
 
     async def staff_queue_history(
         self,

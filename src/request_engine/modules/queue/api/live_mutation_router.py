@@ -41,6 +41,8 @@ def create_live_mutation_router(
         idempotency_key: IdempotencyKey,
     ) -> LiveQueueEntryView:
         require_capability(current, "queue.check_in")
+        if body.priority is not None:
+            require_capability(current, "queue.set_priority")
         item = await commands.check_in(
             CheckInCommand(
                 organization_id=current.organization_id,
@@ -51,6 +53,8 @@ def create_live_mutation_router(
                 offering_id=body.offering_id,
                 expected_workload_classification_id=(body.expected_workload_classification_id),
                 idempotency_key=idempotency_key,
+                priority=body.priority,
+                priority_reason=body.priority_reason,
             )
         )
         return LiveQueueEntryView.from_contract(item)

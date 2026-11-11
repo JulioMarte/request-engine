@@ -19,7 +19,7 @@ from request_engine.modules.queue.domain.turn_policy import (
 _COLUMNS = (
     "ordering, remote_tickets, remote_open_at, on_site_reserved_percent, daily_cap, "
     "max_tickets_per_contact_per_day, missed_turn, approaching_ahead_present, "
-    "approaching_lead_minutes, max_auto_notices_per_ticket, revision"
+    "approaching_lead_minutes, max_auto_notices_per_ticket, visitor_every_n_patients, revision"
 )
 
 
@@ -35,6 +35,7 @@ def policy_from_row(row: RowMapping) -> QueueTurnPolicy:
         approaching_ahead_present=int(row["approaching_ahead_present"]),
         approaching_lead_minutes=int(row["approaching_lead_minutes"]),
         max_auto_notices_per_ticket=int(row["max_auto_notices_per_ticket"]),
+        visitor_every_n_patients=int(row["visitor_every_n_patients"]),
     )
 
 
@@ -83,6 +84,7 @@ async def write_turn_policy(
         "ahead_present": policy.approaching_ahead_present,
         "lead": policy.approaching_lead_minutes,
         "notices": policy.max_auto_notices_per_ticket,
+        "visitor_every": policy.visitor_every_n_patients,
     }
     if current_revision == 0:
         statement = """
@@ -90,11 +92,11 @@ async def write_turn_policy(
                 organization_id, service_queue_id, ordering, remote_tickets, remote_open_at,
                 on_site_reserved_percent, daily_cap, max_tickets_per_contact_per_day,
                 missed_turn, approaching_ahead_present, approaching_lead_minutes,
-                max_auto_notices_per_ticket, updated_by_principal_id
+                max_auto_notices_per_ticket, visitor_every_n_patients, updated_by_principal_id
             ) VALUES (
                 :organization_id, :queue_id, :ordering, :remote_tickets, :remote_open_at,
                 :reserved, :daily_cap, :per_contact, :missed_turn, :ahead_present, :lead,
-                :notices, :principal_id
+                :notices, :visitor_every, :principal_id
             ) RETURNING revision
         """
     else:
@@ -105,6 +107,7 @@ async def write_turn_policy(
                    daily_cap = :daily_cap, max_tickets_per_contact_per_day = :per_contact,
                    missed_turn = :missed_turn, approaching_ahead_present = :ahead_present,
                    approaching_lead_minutes = :lead, max_auto_notices_per_ticket = :notices,
+                   visitor_every_n_patients = :visitor_every,
                    updated_by_principal_id = :principal_id, revision = revision + 1
              WHERE organization_id = :organization_id AND service_queue_id = :queue_id
             RETURNING revision

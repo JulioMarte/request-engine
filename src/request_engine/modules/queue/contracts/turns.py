@@ -55,3 +55,11 @@ class QueueTicket:
     now_serving_number: int | None
     ahead: TurnsAhead | None
     estimate: TurnEstimate
+    # F7g: the client stepped out (recall hold); the turn keeps its place meanwhile.
+    recall_hold_id: UUID | None = None
+    hold_kind: str | None = None
+    hold_until_at: datetime | None = None
+
+    @property
+    def on_hold(self) -> bool:
+        return self.recall_hold_id is not None

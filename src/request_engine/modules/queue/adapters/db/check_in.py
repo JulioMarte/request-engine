@@ -26,6 +26,7 @@ from request_engine.modules.queue.adapters.db.live_queue_validation import (
     require_offering,
     require_reservation_match,
 )
+from request_engine.modules.queue.adapters.db.queue_order_commands import insert_priority_fact
 from request_engine.modules.queue.adapters.db.turn_arrival import mark_turn_arrived
 from request_engine.modules.queue.adapters.db.turn_order import queue_service_day
 from request_engine.modules.queue.application.errors import TenantReferenceNotUsable
@@ -51,6 +52,12 @@ async def check_in(
             "reservation_id": command.reservation_id,
             "offering_id": command.offering_id,
             "expected_workload_classification_id": (command.expected_workload_classification_id),
+            # Only present when used, so earlier fingerprints stay valid across deploys.
+            **(
+                {"priority": command.priority, "priority_reason": command.priority_reason}
+                if command.priority is not None
+                else {}
+            ),
         },
     )
     async with tenant_transaction(session_factory, command.organization_id) as session:
@@ -120,6 +127,16 @@ async def check_in(
             attendance = await record_reservation_arrival(
                 session, command.organization_id, command.reservation_id
             )
+        if command.priority is not None:
+            # F7g: the desk's priority for this admission, an ordinary order fact.
+            await insert_priority_fact(
+                session,
+                organization_id=command.organization_id,
+                entry_id=result.id,
+                principal_id=command.principal_id,
+                priority=command.priority,
+                reason=command.priority_reason,
+            )
         details: dict[str, object] = {
             "queue_id": str(command.queue_id),
             "subject_party_id": str(command.subject_party_id),
@@ -128,6 +145,7 @@ async def check_in(
             "remote_turn_arrived": remote_entry_id is not None,
             "attendance_recorded": attendance,
             "ticket_number": result.ticket_number,
+            "priority": command.priority,
         }
         await record_queue_fact(
             session,
