@@ -102,6 +102,8 @@ EXPECTED_TABLE_EXCEPTIONS = {
             "subject_identity_consents",
             # 0023: who moved an appointment to another patient, history by privilege.
             "reservation_subject_changes",
+            # 0028: ranges told to clients, advisory and append-only.
+            "queue_estimate_log",
         ),
         (True, True, False, False, False, False, False),
     ),

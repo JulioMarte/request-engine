@@ -123,7 +123,12 @@ async def test_walk_in_join_and_triage_actions_produce_pii_free_change_events(
 
             # Reserved entry: every triage fact reaches day_board and queue.
             entry = await check_in(client, clinic, reservation["id"])
-            assert [e["kind"] for e in await _changes(sse, 2)] == ["queue.entry_checked_in.v1"] * 2
+            # B1 (migration 0026): the in-person check-in is also the attendance fact.
+            assert sorted(e["kind"] for e in await _changes(sse, 3)) == [
+                "queue.entry_checked_in.v1",
+                "queue.entry_checked_in.v1",
+                "reservation.checked_in.v1",
+            ]
             base = f"/v1/queue-entries/{entry['id']}"
             held = await _post(
                 client,

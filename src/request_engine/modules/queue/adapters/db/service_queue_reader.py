@@ -1,10 +1,15 @@
-from datetime import datetime
+from datetime import date
 from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
 
+from request_engine.modules.queue.adapters.db.queue_entry_codec import queue_entry_from_row
 from request_engine.modules.queue.adapters.db.subject_authority import require_subject_authority
+from request_engine.modules.queue.adapters.db.turn_order import (
+    entries_ahead as count_entries_ahead,
+)
+from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.application.errors import QueueNotFound
 from request_engine.modules.queue.contracts.service_queue import (
     QueueEntry,
@@ -63,13 +68,18 @@ class PostgresServiceQueueReader:
                         text(
                             """
                         SELECT id, service_queue_id, subject_party_id, status,
-                               admitted_at, called_at, revision
+                               admitted_at, called_at, revision, ticket_number,
+                               service_date, arrived_at
                         FROM request_engine.queue_entries
                         WHERE organization_id = :organization_id
                           AND service_queue_id = :queue_id
                           AND subject_party_id = :subject_party_id
                           AND status IN ('waiting', 'called', 'serving')
-                        ORDER BY admitted_at DESC, id DESC
+                          AND service_date >= (
+                              clock_timestamp() AT TIME ZONE
+                              request_engine.service_queue_timezone(organization_id, :queue_id)
+                          )::date
+                        ORDER BY service_date, admitted_at, id
                         LIMIT 1
                         """
                         ),
@@ -87,56 +97,20 @@ class PostgresServiceQueueReader:
             entry: QueueEntry | None = None
             entries_ahead: int | None = None
             if entry_row is not None:
-                entry = QueueEntry(
-                    id=cast(UUID, entry_row["id"]),
-                    queue_id=cast(UUID, entry_row["service_queue_id"]),
-                    subject_party_id=cast(UUID, entry_row["subject_party_id"]),
-                    status=QueueEntryStatus(cast(str, entry_row["status"])),
-                    admitted_at=cast(datetime, entry_row["admitted_at"]),
-                    called_at=cast(datetime | None, entry_row["called_at"]),
-                    revision=cast(int, entry_row["revision"]),
-                )
+                entry = queue_entry_from_row(entry_row)
 
                 if entry.status is QueueEntryStatus.WAITING:
-                    count_row = (
-                        await session.execute(
-                            text(
-                                """
-                                SELECT count(*)
-                                  FROM request_engine.queue_entries q
-                                 WHERE q.organization_id = :organization_id
-                                   AND q.service_queue_id = :queue_id
-                                   AND q.status = 'waiting'
-                                   AND (q.admitted_at, q.id) < (:admitted_at, :entry_id)
-                                   AND NOT EXISTS (
-                                       SELECT 1
-                                         FROM request_engine.queue_entry_recall_holds h
-                                        WHERE h.organization_id = q.organization_id
-                                          AND h.queue_entry_id = q.id
-                                          AND h.released_at IS NULL
-                                          AND (
-                                              h.condition_kind <> 'until_time'
-                                              OR h.until_at > clock_timestamp()
-                                          )
-                                   )
-                                   AND NOT EXISTS (
-                                       SELECT 1
-                                         FROM request_engine.queue_entry_skips s
-                                        WHERE s.organization_id = q.organization_id
-                                          AND s.queue_entry_id = q.id
-                                          AND s.consumed_at IS NULL
-                                   )
-                                """
-                            ),
-                            {
-                                "organization_id": organization_id,
-                                "queue_id": queue_id,
-                                "admitted_at": entry.admitted_at,
-                                "entry_id": entry.id,
-                            },
+                    policy = (await load_turn_policy(session, organization_id, queue_id)).policy
+                    entries_ahead = (
+                        await count_entries_ahead(
+                            session,
+                            organization_id=organization_id,
+                            queue_id=queue_id,
+                            service_date=cast(date, entry_row["service_date"]),
+                            entry_id=entry.id,
+                            policy=policy,
                         )
-                    ).one()
-                    entries_ahead = cast(int, count_row[0])
+                    ).total
                 elif entry.status in (QueueEntryStatus.CALLED, QueueEntryStatus.SERVING):
                     entries_ahead = 0
 

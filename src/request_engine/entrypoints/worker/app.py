@@ -21,6 +21,7 @@ class WorkerCycleReport:
     identity_recovery_delivery: tuple[WorkerItemOutcome, ...] = ()
     native_recovery_delivery: tuple[WorkerItemOutcome, ...] = ()
     platform_configuration_invalidation: tuple[WorkerItemOutcome, ...] = ()
+    queue_day: tuple[WorkerItemOutcome, ...] = ()
 
 
 class WorkerProcess:
@@ -38,6 +39,7 @@ class WorkerProcess:
         identity_recovery_delivery: WorkerRuntime | None = None,
         native_recovery_delivery: WorkerRuntime | None = None,
         platform_configuration_invalidation: WorkerRuntime | None = None,
+        queue_day: WorkerRuntime | None = None,
     ) -> None:
         self._runtimes: dict[str, WorkerRuntime] = {
             "scheduled_actions": scheduled_actions,
@@ -46,6 +48,8 @@ class WorkerProcess:
         }
         if recovery_sweep is not None:
             self._runtimes["recovery_sweep"] = recovery_sweep
+        if queue_day is not None:
+            self._runtimes["queue_day"] = queue_day
         if identity_recovery_delivery is not None:
             self._runtimes["identity_recovery_delivery"] = identity_recovery_delivery
         if native_recovery_delivery is not None:
@@ -73,6 +77,7 @@ class WorkerProcess:
             platform_configuration_invalidation=outcomes.get(
                 "platform_configuration_invalidation", ()
             ),
+            queue_day=outcomes.get("queue_day", ()),
         )
 
     async def run(self, stop_event: asyncio.Event) -> None:

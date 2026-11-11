@@ -2,11 +2,11 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v14` for new organizations
-> (Alembic migration `0025_tenant_controller_v14`: v13 plus 4 delegable Booking
-> capabilities, see "v14 subject change and closure offers (migration 0025)" below).
-> Existing roots reach v14 only through dual-consent adoption (apply accepts
-> v1-v13→v14). v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
+> Current application code selects `tenant-controller-v15` for new organizations
+> (Alembic migration `0027_tenant_controller_v15`: v14 plus 6 delegable Queue
+> capabilities, see "v15 queue turns (migration 0027)" below). Existing roots reach v15
+> only through dual-consent adoption (apply accepts v1-v14→v15). v14 (migration
+> `0025_tenant_controller_v14`) is v13 plus 4 delegable Booking capabilities. v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
 > T2/T3 capabilities (owner decisions 2026-11-10). v12 (migration `0019_tenant_controller_v12`) is
 > v11 plus 6 delegable third-party authority capabilities. v11 (migration `0017_tenant_controller_v11`)
 > is v10 plus 44 delegable routine-staff capabilities (section below). v10 (migration `0003_tenant_controller_v10`)
@@ -65,7 +65,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v14` only while creating a new native
+The application selects `tenant-controller-v15` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -469,4 +469,33 @@ v1-v13→v14, v14 self-adoption rejected, no backfill). **No business is adopted
 migration.** Proof: `tests/db/test_initial_controller_policy.py` (exact v14 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v13→v14),
 `tests/e2e/test_controller_policy_adoption_http.py` (v6-v13 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v15 queue turns (migration 0027)
+
+Owner request of 2026-11-11 (design `fila`, phases Q0-Q2; see
+`docs/architecture/queue-turns.md`): the WhatsApp assistant gives the client a turn
+number for today, how many are ahead and a range, takes «ya llegué» and «ya no voy»
+from the client's own number, and the owner configures each queue's turn policy.
+
+`tenant-controller-v15` is immutable v14 plus exactly these 6 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `queue.join` | the assistant takes a remote turn for the holder of the sender's number (was a subject-only exclusion) |
+| `queue.status` | the client's own ticket (`queue_ticket_status`) and the staff status read |
+| `queue.leave` | «ya no voy» (was a subject-only exclusion) |
+| `queue.read_own` | the holder's turns (`queue_tickets_list_mine`, new) |
+| `queue.arrive` | «ya llegué» (`queue_ticket_arrive`, new, `low_impact_write`) |
+| `queue.configure_policy` | the queue's turn policy (`queue_service_policy_update`, new, `reversible_write`; panel or the owner's bot) |
+
+v15 has 123 policy grants; a fresh native root holds 131 active grants. Migration
+`0027_tenant_controller_v15` follows the 0019/0022/0025 pattern (adoption targets
+v6-v15, consent targets v15 from v1-v14 sources, apply admits v1-v14→v15, v15
+self-adoption rejected, no backfill). **The migration adopts no business.** The dev
+organization was moved v12→v15 on 2026-11-11 by the owner-approved dual-consent
+adoption, outside this migration. Proof: `tests/db/test_initial_controller_policy.py`
+(exact v15 delta), `tests/db/test_tenant_controller_v9_adoption.py` (v8…v14→v15),
+`tests/e2e/test_controller_policy_adoption_http.py` (v6-v14 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

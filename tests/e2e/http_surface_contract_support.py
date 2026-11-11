@@ -93,6 +93,12 @@ _OPERATION_ID_OVERRIDES = {
     ),
     "third_party_consent.list_mine": "third_party_consent_list_mine",
     "waitlist.list_mine": "waitlist_list_mine",
+    # Queue turns (migration 0026, design fila).
+    "queue.ticket_status": "queue_ticket_status",
+    "queue.ticket_arrive": "queue_ticket_arrive",
+    "queue.tickets_list_mine": "queue_tickets_list_mine",
+    "queue.policy_read": "queue_service_policy_read",
+    "queue.policy_update": "queue_service_policy_update",
     "communications.summary_read": "communications_summary_read",
     "parties.representation_grant_by_holder": "parties_representation_grant_by_holder",
     "parties.list_mine": "parties_list_mine",

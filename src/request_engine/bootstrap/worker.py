@@ -19,6 +19,7 @@ from request_engine.entrypoints.worker.provider_event_router import (
     ProviderEventKey,
     ProviderEventRouter,
 )
+from request_engine.entrypoints.worker.queue_turn_events import QueueTurnNoticeHandler
 from request_engine.modules.booking.adapters.db.notice_reader import PostgresFollowUpRecallGuard
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
 from request_engine.modules.communications.adapters.db.reminder_occurrences import (
@@ -31,6 +32,7 @@ from request_engine.modules.communications.adapters.worker.staff_invitation_deli
     StaffInvitationDeliveryScheduledHandler,
 )
 from request_engine.modules.communications.contracts.delivery import CommunicationDeliveryProvider
+from request_engine.modules.queue.adapters.worker.queue_day import QueueDayRuntime
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
 )
@@ -46,6 +48,7 @@ NoShowHandlerFactory = Callable[[SessionFactory], NoShowScheduledHandler]
 SlotOfferExpiryHandlerFactory = Callable[[SessionFactory], SlotOfferExpiryScheduledHandler]
 ReservationLifecycleHandlerFactory = Callable[[SessionFactory], ReservationLifecycleOutboxHandler]
 ClosureOfferHandlerFactory = Callable[[SessionFactory], ClosureOfferScheduledHandler]
+QueueTurnNoticeHandlerFactory = Callable[[SessionFactory], QueueTurnNoticeHandler]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +75,7 @@ def build_worker_process(
     staff_invitation_secret_delivery: RecoverySecretDelivery | None = None,
     platform_configuration_invalidation: WorkerRuntime | None = None,
     closure_offer_factory: ClosureOfferHandlerFactory | None = None,
+    queue_turn_notices_factory: QueueTurnNoticeHandlerFactory | None = None,
 ) -> WorkerProcess:
     """Assemble production workers without crossing runtime credential boundaries."""
 
@@ -119,6 +123,15 @@ def build_worker_process(
         ),
     )
 
+    internal_handlers = dict(outbox_internal_handlers)
+    turn_notices = (
+        queue_turn_notices_factory(domain_session_factory)
+        if queue_turn_notices_factory is not None
+        else None
+    )
+    if turn_notices is not None:
+        internal_handlers.update(turn_notices.handlers())
+
     fenced_internal_handlers: dict[str, FencedOutboxInternalHandler] = {}
     if reservation_lifecycle_factory is not None:
         lifecycle = reservation_lifecycle_factory(domain_session_factory)
@@ -135,7 +148,7 @@ def build_worker_process(
             outbox_store,
             OutboxPipelineProcessor(
                 publisher=outbox_publisher,
-                internal_handlers=outbox_internal_handlers,
+                internal_handlers=internal_handlers,
                 fenced_internal_handlers=fenced_internal_handlers,
             ),
             config=runtime_config.outbox_messages,
@@ -155,4 +168,10 @@ def build_worker_process(
         identity_recovery_delivery=identity_recovery_delivery,
         native_recovery_delivery=native_recovery_delivery,
         platform_configuration_invalidation=platform_configuration_invalidation,
+        # B4 and time-based turn notices: close past service days, evaluate notices.
+        queue_day=QueueDayRuntime(
+            worker_session_factory,
+            domain_session_factory,
+            on_scope=(turn_notices.notify_queue if turn_notices is not None else None),
+        ),
     )

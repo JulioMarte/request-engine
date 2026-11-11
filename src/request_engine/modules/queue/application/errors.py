@@ -62,7 +62,7 @@ class ActiveQueueEntryNotFound(QueueError):
 
 
 class QueueEntryNotFound(QueueError):
-    def __init__(self, queue_id: UUID, entry_id: UUID) -> None:
+    def __init__(self, queue_id: UUID | None, entry_id: UUID) -> None:
         super().__init__(f"QueueEntry {entry_id} was not found in ServiceQueue {queue_id}")
         self.queue_id = queue_id
         self.entry_id = entry_id
@@ -203,3 +203,44 @@ class ServiceQueueHasActiveEntries(QueueError):
         self.waiting = waiting
         self.called = called
         self.serving = serving
+
+
+class QueueTurnNotAdmissible(QueueError):
+    """A remote turn cannot be issued now (policy, opening time, caps or day)."""
+
+    REASONS = frozenset(
+        {
+            "remote_turns_disabled",
+            "remote_turns_not_open_yet",
+            "remote_turns_closed_for_today",
+            "daily_cap_reached",
+            "remote_cap_reached",
+            "contact_ticket_cap_reached",
+            "future_day_not_supported",
+        }
+    )
+
+    def __init__(self, queue_id: UUID, reason: str, *, opens_at: str | None = None) -> None:
+        if reason not in self.REASONS:
+            raise ValueError(f"unknown turn admission reason {reason}")
+        super().__init__(f"queue {queue_id} cannot issue a remote turn now: {reason}")
+        self.queue_id = queue_id
+        self.reason = reason
+        self.opens_at = opens_at
+
+
+class QueueEntryNotArrivable(QueueError):
+    """Only a waiting or called remote turn of today can record the client's arrival."""
+
+    def __init__(self, entry_id: UUID, status: str) -> None:
+        super().__init__(f"QueueEntry {entry_id} cannot record an arrival in status {status}")
+        self.entry_id = entry_id
+        self.status = status
+
+
+class QueuePolicyRevisionConflict(QueueError):
+    def __init__(self, queue_id: UUID, expected: int, actual: int) -> None:
+        super().__init__(f"queue {queue_id} policy changed since it was read")
+        self.queue_id = queue_id
+        self.expected = expected
+        self.actual = actual

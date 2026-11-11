@@ -1,8 +1,13 @@
 from dataclasses import dataclass
-from typing import Protocol
+from datetime import date
+from typing import Literal, Protocol
 from uuid import UUID
 
 from request_engine.modules.queue.contracts.service_queue import QueueEntry
+from request_engine.platform.security.inbound_contact import InboundContact
+
+TurnPresence = Literal["remote", "on_site"]
+JoinedVia = Literal["staff", "agent", "self"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +20,11 @@ class JoinQueueCommand:
     reservation_id: UUID | None = None
     offering_id: UUID | None = None
     allow_subject_override: bool = False
+    presence: TurnPresence = "on_site"
+    service_date: date | None = None
+    arrival_lead_minutes: int | None = None
+    joined_via: JoinedVia = "self"
+    inbound_contact: InboundContact | None = None
 
 
 class JoinQueueExecutor(Protocol):

@@ -131,12 +131,13 @@ async def test_day_board_reports_the_served_visit_after_completion(
     assert after["served_queue_entry_id"] == entry_id
     assert _instant(after["served_at"]) == completed_at
     assert _instant(after["visit_arrived_at"]) == arrived_at
-    # Existing columns keep their meaning: no active entry remains and the
-    # reservation's own attendance check-in was never written by queue.check_in.
+    # Existing columns keep their meaning: no active entry remains, and since B1
+    # (migration 0026) the in-person check-in recorded the reservation's attendance;
+    # completing the visit does not change the Reservation (same status and revision).
     assert after["active_queue_entry_count"] == 0
     assert after["queue_entry_id"] is None and after["queue_entry_status"] is None
     assert after["recall_eligible"] is None
-    assert after["checked_in_at"] is None and after["attendance_outcome"] == "pending"
+    assert after["checked_in_at"] is not None and after["attendance_outcome"] == "checked_in"
     assert (after["status"], after["revision"]) == (before["status"], before["revision"])
     # The other organization sees neither the row nor any served value of it.
     assert all(item["reservation_id"] != reservation_id for item in foreign_items)

@@ -57,6 +57,37 @@ def foreign_request(
             {"expected_revision": objects.queue_entry_revision, "reason": "cross tenant"},
             404,
         )
+    if name == "queue.ticket_status":
+        return f"/v1/queue-entries/{objects.queue_entry_id}/ticket", {}, None, 404
+    if name == "queue.ticket_arrive":
+        return (
+            f"/v1/queue-entries/{objects.queue_entry_id}/arrive",
+            {},
+            {"expected_revision": objects.queue_entry_revision},
+            404,
+        )
+    if name == "queue.tickets_list_mine":
+        # Contextual: without the sender attestation nothing is listed (400).
+        return "/v1/queue-tickets/mine", {}, None, 400
+    if name == "queue.policy_read":
+        return f"/v1/queues/{foreign.queue_id}/policy", {}, None, 404
+    if name == "queue.policy_update":
+        return (
+            f"/v1/queues/{foreign.queue_id}/policy",
+            {},
+            {
+                "ordering": "arrival",
+                "remote_tickets": True,
+                "on_site_reserved_percent": 30,
+                "max_tickets_per_contact_per_day": 2,
+                "missed_turn": "keep_place",
+                "approaching_ahead_present": 2,
+                "approaching_lead_minutes": 45,
+                "max_auto_notices_per_ticket": 4,
+                "expected_revision": 0,
+            },
+            404,
+        )
     if name == "queue.call_next":
         return f"/v1/queues/{foreign.queue_id}/call-next", {}, None, 404
     if name == "waitlist.join":

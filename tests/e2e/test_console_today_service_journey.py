@@ -5,7 +5,7 @@ set up the clinic -> register a customer -> book -> check in -> call next ->
 start service with the doctor offered for the queue's location -> finish.
 
 The owner is a real native identity of an organization provisioned with the
-current fresh-organization controller policy (tenant-controller-v14), so the
+current fresh-organization controller policy (tenant-controller-v15), so the
 grants and Party representations used are the ones a real owner holds.
 
 Oracles: queue entry and service session rows read with the admin connection,
@@ -29,7 +29,7 @@ from .console_owner_support import csrf, owner_console
 from .native_provisioning_support import PgConnection
 
 pytestmark = [pytest.mark.postgres, pytest.mark.e2e]
-_POLICY = "tenant-controller-v14"
+_POLICY = "tenant-controller-v15"
 _DAY = "2030-01-07"
 _HOURS = {f"day{day}_{part}": value for day in range(5) for part, value in (
     ("open", "on"), ("start", "08:00"), ("end", "17:00"))}  # fmt: skip
@@ -174,8 +174,9 @@ async def test_owner_calls_starts_and_finishes_a_booked_customer_from_today(
         assert called.status_code == 303, called.text
         assert called.headers["location"] == f"/tenants/{org}/today?done=called"
 
-        # The owner day board reports arrival as the active queue entry; the
-        # reservation's own attendance check-in stays empty (why Today counts both).
+        # The owner day board reports arrival as the active queue entry, and since the
+        # queue-turn fix B1 (migration 0026) the in-person check-in is also the
+        # reservation's attendance, so the automatic no-show cannot mark this patient.
         headers = {"Authorization": f"Bearer {owner.token}", "X-RE-Organization-ID": str(org)}
         board = await owner.runtime.get(
             "/v1/appointments/day-board",
@@ -184,7 +185,7 @@ async def test_owner_calls_starts_and_finishes_a_booked_customer_from_today(
         )
         assert board.status_code == 200, board.text
         (row,) = [item for item in board.json() if item["reservation_id"] == str(reservation_id)]
-        assert row["checked_in_at"] is None
+        assert row["checked_in_at"] is not None
         assert (row["active_queue_entry_count"], row["queue_entry_status"]) == (1, "called")
 
         # Today offers Start service with the doctor assigned to the queue location.

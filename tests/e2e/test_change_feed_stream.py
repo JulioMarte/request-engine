@@ -110,6 +110,9 @@ async def test_day_board_stream_is_commit_only_pii_free_tenant_isolated_and_repl
 
             entry = await check_in(client, clinic, reservation["id"])
             checked_in = event_data(await sse.event())
+            if checked_in["kind"] == "reservation.checked_in.v1":
+                # B1 (migration 0026): the in-person check-in is also the attendance.
+                checked_in = event_data(await sse.event())
             assert (checked_in["kind"], checked_in["resource_type"]) == (
                 "queue.entry_checked_in.v1",
                 "queue_entry",

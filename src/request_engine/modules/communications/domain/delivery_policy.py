@@ -36,6 +36,13 @@ class ChannelPolicyPurpose(StrEnum):
     RESERVATION_CHANGED = "reservation_changed"
     RESERVATION_CANCELLED = "reservation_cancelled"
     FOLLOW_UP_DUE = "follow_up_due"
+    # Queue turns (migration 0028, design ``fila``): only today's turn holders.
+    QUEUE_TURN_APPROACHING = "queue_turn_approaching"
+    QUEUE_TURN_WINDOW_CHANGED = "queue_turn_window_changed"
+    QUEUE_TURN_NEXT = "queue_turn_next"
+    QUEUE_CALLED = "queue_called"
+    QUEUE_DOCTOR_DELAYED = "queue_doctor_delayed"
+    QUEUE_DAY_CANCELLED = "queue_day_cancelled"
 
 
 ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)

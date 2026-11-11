@@ -45,6 +45,29 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         # The subject's own exit from a queue it joined (queue.join is low_impact_write).
         risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
+    query_capability(
+        "queue.read_own",
+        CapabilityExposure.PUBLIC,
+        "List the active turns of the channel-attested holder (number, ahead, range).",
+    ),
+    command_capability(
+        "queue.arrive",
+        CapabilityExposure.PUBLIC,
+        "Record that the client of a remote turn arrived («ya llegué»), keeping its place.",
+        revision=RevisionPolicy.REQUIRED,
+        party_scope="queue.manage",
+        override_capability="queue.subject_override",
+        # Reversible in effect (the client can leave); low impact: it only makes the turn
+        # callable and marks the appointment's attendance.
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    command_capability(
+        "queue.configure_policy",
+        CapabilityExposure.OPERATOR,
+        "Replace a queue's turn policy (ordering, remote turns, caps, notice thresholds).",
+        revision=RevisionPolicy.REQUIRED,
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
     command_capability(
         "queue.call_next",
         CapabilityExposure.OPERATOR,

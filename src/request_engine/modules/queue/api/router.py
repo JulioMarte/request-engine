@@ -17,16 +17,21 @@ from request_engine.modules.queue.api.models import (
     SlotOfferView,
     WaitlistEntryView,
 )
+from request_engine.modules.queue.api.turn_routes import add_turn_routes
 from request_engine.modules.queue.application.authority import WAITLIST_SUBJECT_OVERRIDE_PERMISSION
 from request_engine.modules.queue.application.commands.accept_slot_offer import (
     AcceptSlotOfferCommand,
     AcceptSlotOfferExecutor,
     accept_slot_offer,
 )
+from request_engine.modules.queue.application.commands.arrive_turn import ArriveTurnExecutor
 from request_engine.modules.queue.application.commands.call_next import (
     CallNextCommand,
     CallNextExecutor,
     call_next,
+)
+from request_engine.modules.queue.application.commands.configure_turn_policy import (
+    TurnPolicyExecutor,
 )
 from request_engine.modules.queue.application.commands.decline_slot_offer import (
     DeclineSlotOfferCommand,
@@ -67,8 +72,9 @@ from request_engine.modules.queue.application.queries.list_service_queues import
     ServiceQueueCatalogReader,
     list_service_queues,
 )
+from request_engine.modules.queue.application.queries.turn_tickets import TurnTicketReader
 from request_engine.platform.http.capability_routes import add_capability_route
-from request_engine.platform.security.context import ActorContext
+from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.http import ActorResolver, require_capability
 from request_engine.platform.security.inbound_contact import (
     InboundContactHeader,
@@ -97,6 +103,9 @@ def create_router(
     slot_offer_accept_executor: AcceptSlotOfferExecutor | None = None,
     slot_offer_decline_executor: DeclineSlotOfferExecutor | None = None,
     holder_waitlist_reader: HolderWaitlistReader | None = None,
+    ticket_reader: TurnTicketReader | None = None,
+    arrival_executor: ArriveTurnExecutor | None = None,
+    policy_executor: TurnPolicyExecutor | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/v1", tags=["queues"])
 
@@ -119,8 +128,11 @@ def create_router(
         body: JoinQueueBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> QueueEntryView:
         require_capability(actor, "queue.join")
+        sender = admit_inbound_contact(inbound_contact, actor)
+        override = actor.allows(SUBJECT_OVERRIDE_PERMISSION)
         entry = await join_queue(
             join_executor,
             JoinQueueCommand(
@@ -131,7 +143,18 @@ def create_router(
                 reservation_id=body.reservation_id,
                 offering_id=body.offering_id,
                 idempotency_key=idempotency_key,
-                allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+                allow_subject_override=override,
+                presence=body.presence,
+                service_date=body.service_date,
+                arrival_lead_minutes=body.arrival_lead_minutes,
+                joined_via=(
+                    "agent"
+                    if actor.principal_kind is PrincipalKind.AGENT
+                    else "staff"
+                    if override
+                    else "self"
+                ),
+                inbound_contact=sender,
             ),
         )
         return QueueEntryView.from_contract(entry)
@@ -158,8 +181,10 @@ def create_router(
         body: LeaveQueueBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> QueueEntryView:
         require_capability(actor, "queue.leave")
+        sender = admit_inbound_contact(inbound_contact, actor)
         entry = await leave_queue(
             leave_executor,
             LeaveQueueCommand(
@@ -171,6 +196,7 @@ def create_router(
                 reason=body.reason,
                 idempotency_key=idempotency_key,
                 allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+                inbound_contact=sender,
             ),
         )
         return QueueEntryView.from_contract(entry)
@@ -277,6 +303,14 @@ def create_router(
         join,
         capability="queue.join",
         methods=["POST"],
+        operation_id="queue_join",
+        summary="Take a turn in a service queue",
+        description=(
+            "presence=remote issues a turn from outside (WhatsApp): it respects the queue's "
+            "intake stop, opening time, daily cap, walk-in reserve and turns per number, "
+            "and is called only after queue_ticket_arrive. With X-RE-Inbound-Contact the "
+            "subject must be the sender's own Party. Returns the readable ticket_number."
+        ),
         response_model=QueueEntryView,
         status_code=status.HTTP_201_CREATED,
     )
@@ -299,6 +333,12 @@ def create_router(
         leave,
         capability="queue.leave",
         methods=["POST"],
+        operation_id="queue_leave",
+        summary="Give up a turn («ya no voy»)",
+        description=(
+            "Cancels a waiting or called turn by identity and expected_revision. The number "
+            "is not reused and nobody is renumbered."
+        ),
         response_model=QueueEntryView,
     )
     add_capability_route(
@@ -319,6 +359,14 @@ def create_router(
         response_model=WaitlistEntryView,
         status_code=status.HTTP_201_CREATED,
     )
+    if ticket_reader is not None and arrival_executor is not None and policy_executor is not None:
+        add_turn_routes(
+            router,
+            tickets=ticket_reader,
+            arrival=arrival_executor,
+            policies=policy_executor,
+            authenticated_actor=authenticated_actor,
+        )
     if holder_waitlist_reader is not None:
         # Before "/waitlist/{waitlist_entry_id}" so "mine" is never parsed as an id.
         add_holder_waitlist_routes(

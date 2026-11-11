@@ -68,18 +68,20 @@ def create_entry(
     organization_id: UUID,
     queue_id: UUID,
     subject_id: UUID,
-    admitted_at: str,
+    minutes_ago: int,
 ) -> UUID:
+    # Today's service day (migration 0026): admissions relative to the database clock.
     return uuid_row(
         conn,
         """
         INSERT INTO request_engine.queue_entries (
             organization_id, service_queue_id, subject_party_id,
             arrived_at, admitted_at
-        ) VALUES (%s, %s, %s, %s::timestamptz, %s::timestamptz)
+        ) SELECT %s, %s, %s, at, at
+            FROM (SELECT clock_timestamp() - make_interval(mins => %s) AS at) AS t
         RETURNING id
         """,
-        (organization_id, queue_id, subject_id, admitted_at, admitted_at),
+        (organization_id, queue_id, subject_id, minutes_ago),
     )
 
 
@@ -93,7 +95,7 @@ def create_world(conn: PgConnection, count: int = 3) -> tuple[UUID, UUID, UUID, 
             organization_id,
             queue_id,
             create_party(conn, organization_id, f"Patient {index}"),
-            f"2026-09-02 1{index}:00:00+00",
+            count - index,
         )
         for index in range(count)
     )

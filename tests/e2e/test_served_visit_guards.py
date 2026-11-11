@@ -245,6 +245,10 @@ async def test_served_reservation_cannot_be_readmitted_cancelled_or_rescheduled(
         assert completed.status_code == 200, completed.text
         served_state = _reservation_state(e2e_admin_conn, reservation["id"])
         served_entries = _entries(e2e_admin_conn, reservation["id"])
+        # Check-ins recorded attendance (B1, migration 0026), which steps the
+        # Reservation revision: the refusals below are about the served visit, not a
+        # stale revision.
+        reservation["revision"] = served_state[1]
         assert served_state[0] == "confirmed" and served_state[2] > 0
         assert [status for _, status in served_entries] == ["cancelled", "completed"]
 
@@ -344,6 +348,8 @@ async def test_cancel_racing_an_in_flight_completion_waits_and_refuses_the_serve
         assert entry.status_code == 201, entry.text
         session = await _start_service(client, clinic, entry.json()["id"])
         before = _reservation_state(e2e_admin_conn, reservation["id"])
+        # The check-in recorded attendance (B1), stepping the revision the cancel uses.
+        reservation["revision"] = before[1]
 
         # Barrier on the Resource: completion locks queue -> entry -> resource,
         # so it stops holding the QueueEntry lock with the visit still serving.
@@ -410,11 +416,16 @@ async def test_cancel_waits_for_an_in_flight_admission_of_the_same_reservation(
         admitted, cancelled = await asyncio.gather(admitting, cancelling)
 
     assert admitted.status_code == 201, admitted.text
-    assert cancelled.status_code == 200, cancelled.text
+    # Since B1 (migration 0026) the in-person admission also records attendance and
+    # steps the Reservation revision, so the cancel that waited behind it no longer
+    # matches the revision it read: it is refused instead of cancelling an appointment
+    # whose patient is already in the room. Either way no admitted entry is left for a
+    # Reservation cancelled before the admission committed.
+    _assert_conflict(cancelled, "revision_conflict")
     order = e2e_admin_conn.execute(
         "SELECT event_type FROM request_engine.outbox_messages WHERE organization_id = %s "
         "AND event_type IN ('queue.entry_checked_in.v1', 'reservation.cancelled.v1') "
         "ORDER BY change_xid::text::bigint",
         (clinic.organization_id,),
     ).fetchall()
-    assert [row[0] for row in order] == ["queue.entry_checked_in.v1", "reservation.cancelled.v1"]
+    assert [row[0] for row in order] == ["queue.entry_checked_in.v1"]

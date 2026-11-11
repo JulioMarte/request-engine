@@ -429,6 +429,13 @@ class PostgresAttendanceCommands:
                 session, command.organization_id, command.reservation_id
             )
             current = AttendanceOutcomeStatus(cast(str, attendance["status"]))
+            if current is AttendanceOutcomeStatus.PENDING and await _present_in_a_queue(
+                session, command.organization_id, command.reservation_id
+            ):
+                # B1 backstop: the patient was physically admitted to a queue (arrival
+                # predating the attendance primitive, or a race with it). Being in the
+                # room is attendance, never a no-show.
+                current = AttendanceOutcomeStatus.CHECKED_IN
             if current is AttendanceOutcomeStatus.PENDING:
                 await session.execute(
                     text(
@@ -575,6 +582,29 @@ async def _active_resource_ids(
         )
     ).all()
     return tuple(cast(UUID, row[0]) for row in rows)
+
+
+async def _present_in_a_queue(
+    session: AsyncSession, organization_id: UUID, reservation_id: UUID
+) -> bool:
+    return bool(
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM request_engine.queue_entries
+                         WHERE organization_id = :organization_id
+                           AND reservation_id = :reservation_id
+                           AND arrived_at IS NOT NULL
+                           AND status IN ('waiting', 'called', 'serving', 'completed')
+                    )
+                    """
+                ),
+                {"organization_id": organization_id, "reservation_id": reservation_id},
+            )
+        ).scalar_one()
+    )
 
 
 async def _cancel_booking_lifecycle_actions(

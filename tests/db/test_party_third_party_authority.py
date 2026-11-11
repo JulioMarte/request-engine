@@ -206,13 +206,20 @@ def test_inbound_contact_authority_holder_and_representative_paths(
     assert _authority(app_role_conn, organization_id, mother, "appointments.manage") == [
         (mother_phone, mother, None, "self")
     ]
-    # Holder authority covers the exact appointment, requests.submit (E8) and waitlist
-    # (E9) scopes, and nothing else.
-    for scope in ("requests.submit", "waitlist.join", "waitlist.manage"):
+    # Holder authority covers the exact appointment, requests.submit (E8), waitlist
+    # (E9) and the holder's own queue turn (0026: queue.join/queue.manage) scopes, and
+    # nothing else.
+    for scope in (
+        "requests.submit",
+        "waitlist.join",
+        "waitlist.manage",
+        "queue.join",
+        "queue.manage",
+    ):
         assert _authority(app_role_conn, organization_id, mother, scope) == [
             (mother_phone, mother, None, "self")
         ], scope
-    for scope in ("requests.manage", "queue.join", "operations.manage_profile"):
+    for scope in ("requests.manage", "queue.status", "operations.manage_profile"):
         assert _authority(app_role_conn, organization_id, mother, scope) == [], scope
     # The shared family number on the child's record grants nothing on its own,
     # and neither does an informative relationship.
@@ -230,8 +237,8 @@ def test_inbound_contact_authority_holder_and_representative_paths(
     ]
     # Exact scope: a book grant is not a manage grant.
     assert _authority(app_role_conn, organization_id, child, "appointments.manage") == []
-    # A client-to-client Representation never reaches Requests or the waitlist.
-    for scope in ("requests.submit", "waitlist.join", "waitlist.manage"):
+    # A client-to-client Representation never reaches Requests, the waitlist or turns.
+    for scope in ("requests.submit", "waitlist.join", "waitlist.manage", "queue.join"):
         assert _authority(app_role_conn, organization_id, child, scope) == [], scope
     # The grant names one represented Party only.
     assert _authority(app_role_conn, organization_id, stranger) == []

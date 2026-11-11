@@ -1,0 +1,138 @@
+# Queue turns: number, presence, honest range and notices
+
+Status: implemented on 2026-11-11 (design `fila`, phases Q0, Q1 and Q2). Migrations
+`0026_queue_turns`, `0027_tenant_controller_v15`, `0028_queue_estimates_notices` and
+`0029_queue_day_scopes` and `0030_queue_arrival_guard`. Owner: Queue (turns, order, estimate), Communications (notice
+tasks), Booking (the attendance primitive).
+
+## What the client gets
+
+From WhatsApp (the agent, with `X-RE-Inbound-Contact`) or the desk:
+
+- a **readable number** per queue and service day (`ticket_number`, 1..n, never reused,
+  nobody renumbered);
+- **how many are ahead**, split into present (`on_site`) and remote;
+- «**van por el …**» (`now_serving_number`, the last called number of the day);
+- an **advisory range**, never an exact time, with the recommended arrival time;
+- notices: «ya casi le toca», «cambió la hora estimada», «es el próximo», «le están
+  llamando», «la consulta aún no ha empezado» and «hoy no habrá consulta».
+
+## Model (migration 0026)
+
+`queue_entries` gains `service_date` (local day of the queue's location, else the
+organization default timezone, else UTC), `ticket_number`, `joined_presence`
+(`remote` | `on_site`), `joined_via` (`staff` | `agent` | `self`),
+`joined_contact_point_id`, `arrival_lead_minutes`, `passed_while_remote_at` and
+`day_closed_at`. Presence is derived: `arrived_at IS NULL` means the client is not in the
+room; the transition guard keeps service day, number and joined presence/via/contact
+immutable and forbids erasing a recorded arrival (0030; 0026 froze the arrival instant
+itself, which over-constrained re-timed fixtures). A BEFORE INSERT trigger takes the number from `queue_day_counters` with
+`INSERT .. ON CONFLICT DO UPDATE` (a row lock: concurrent admissions get consecutive
+distinct numbers; a rolled-back admission rolls its number back). One active entry per
+subject, queue **and day**. `service_queues.resource_id` names the professional of the
+queue (optional). `service_queue_policies` stores an owner policy; without a row the
+owner defaults apply.
+
+## Owner defaults (2026-11-10/11; `queue/domain/turn_policy.py`)
+
+| key | default | meaning |
+|---|---|---|
+| `ordering` | `appointment_first` | a present patient whose appointment hour has come goes first (by appointment start); everyone else by number |
+| `remote_tickets` | on | turns from WhatsApp |
+| `remote_open_at` | null | remote turns open at the clinic's opening time (location hours of the day); not after the last closing |
+| `on_site_reserved_percent` | 30 | of `daily_cap`, kept for walk-ins (no cap = nothing to reserve; see limits) |
+| `daily_cap` | none | |
+| `max_tickets_per_contact_per_day` | 2 | across the business's queues |
+| `missed_turn` | `keep_place` | a remote turn passed while away is first again on arrival |
+| `approaching_ahead_present` | 2 | «ya casi» when 2 remain ahead (professional started) |
+| `approaching_lead_minutes` | 45 | or the client's own `arrival_lead_minutes` |
+| `max_auto_notices_per_ticket` | 4 | a cancelled day is told regardless |
+
+`queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
+`/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /
+`queue.configure_policy`, `expected_revision` 0 stores the first row).
+
+## Order and «ahead» (`queue/adapters/db/turn_order.py`)
+
+One definition serves `call_next`, the skip head check, `queue.status`, the client ticket
+and the live-capacity customer read (B2). Waiting entries of today, ordered by
+(appointment whose hour came, by start) then (admission, id) — with `lose_place`, a passed
+remote turn by its arrival. «Ahead» excludes entries parked by an active recall hold and
+includes skipped ones (a skip defers one call). `call_next` takes the first **present**,
+unheld, unskipped entry and stamps `passed_while_remote_at` on the remote turns it passed;
+the professional never waits for someone at home.
+
+## Operations (Q1)
+
+| operationId | route | capability |
+|---|---|---|
+| `queue_join` | POST `/v1/queues/{id}/join` (`presence`, `arrival_lead_minutes`, header) | `queue.join` |
+| `queue_ticket_status` | GET `/v1/queue-entries/{id}/ticket` | `queue.status` |
+| `queue_tickets_list_mine` | GET `/v1/queue-tickets/mine` (header required) | `queue.read_own` |
+| `queue_ticket_arrive` | POST `/v1/queue-entries/{id}/arrive` | `queue.arrive` |
+| `queue_leave` | POST `/v1/queues/{id}/entries/{entry}/leave` (header) | `queue.leave` |
+
+With `X-RE-Inbound-Contact` the subject must be the Party that currently possesses the
+sender's own number (`lock_inbound_contact_party_authority` accepts `queue.join` and
+`queue.manage` for the holder only; turns for another person are not supported yet).
+A remote `queue_join` checks, under the queue lock: intake not stopped (B3), remote turns
+on, opening time, daily cap, remote cap, turns per number; only today
+(`future_day_not_supported`). Desk check-in of a person who holds a remote turn marks that
+same turn present (even with intake stopped: it is not a new admission).
+
+## Service day (B4)
+
+Admissions and calls close the queue's past days under the queue lock, and the worker's
+`queue_day` stream does it every minute for queues nobody touches
+(`request_cmd.find_queue_day_scopes`, identities only): never arrived → `no_show`,
+present but not served → `cancelled` (`queue.day_closed.v1` carries both counts),
+`serving` is left to staff.
+
+## Attendance (B1)
+
+Physical admission with a Reservation (check-in, on-site join, arrival of a remote turn)
+calls Booking's `request_cmd.record_reservation_queue_arrival`: attendance `checked_in`
+(`source_key = queue:arrival`; an automatic `scheduled:no_show` is reverted), Reservation
+revision bump, pending Booking lifecycle actions cancelled (the no-show evaluation),
+`reservation.checked_in.v1`. `evaluate_no_show` also refuses to mark a patient who is
+present in a queue (backstop).
+
+## Estimator v2 (Q2; `queue/domain/turn_estimate.py`)
+
+Observation: interval between consecutive calls of the queue on the same day, when the
+later patient was already present at the earlier call and the earlier one was not a
+no-show (60 s – 3 h, last 200 in 60 days). Center = mean clipped at Q3+3·IQR (a wait is a
+sum: the median under-estimates it), sigma = max(IQR/1.35, clipped deviation). Shrinkage
+to the configured service duration ×1.15 with weight 8; with fewer than 8 observations
+the basis is `configured_duration` (or `few_samples`) and the range widens to ±40 %.
+Professional's usual lateness (median first call − opening, same weekday, ≥ 3 days);
+remote no-show rate (prior 0.15, weight 20). Range: likely ± sigma·√(k+1), 1.28 early and
+1.645 late (85 % nominal; the design's 1.0/1.28 reached only 72 % in the seeded
+simulation), rounded to 5 minutes, at least 20 minutes wide. Recommended arrival: when
+`approaching_ahead_present` remain, minus 10 minutes, never before opening or now.
+Every range told to a client (ticket read through the channel, notice) is logged in
+`queue_estimate_log`; when fewer than 70 % of a queue's last-14-day calls fell inside the
+last range told (≥ 20 calls), sigma is widened by 0.85/coverage (at most ×2). Advisory
+only: the log never feeds order, policy or authority.
+
+## Notices (Q2)
+
+`queue/adapters/db/turn_notice_reader.py` decides what is due; the worker composes it
+with Communications' `PostgresQueueTurnNoticeIntent` (dedupe per turn and purpose, the
+per-turn cap under an advisory lock, WhatsApp only unless the owner configured the
+purpose, a cancelled day on every channel). Triggers: `queue.entry_called/arrived/joined/
+checked_in/cancelled.v1` and the `queue_day` stream every minute. Purposes, template keys
+and `render_context` are listed in the channels plan
+(`request-engine-app/docs/planes/fila-avisos-y-seguimiento.md`). Channels holds a notice
+while a person of the team has the chat or the patient wrote in the last two minutes.
+
+## Not done / limits
+
+- Turns for another day (Q3), owner metrics and arrival windows (Q4), the room screen.
+- Turns for another person (holder only).
+- The walk-in reserve applies only with a `daily_cap` (the estimator's day capacity is not
+  used for it yet).
+- Pace is per queue, not per professional across queues; resource activities are not
+  excluded from intervals yet.
+- `queue_day_cancelled` is detected from an active location closure only (not a resource
+  schedule exception).

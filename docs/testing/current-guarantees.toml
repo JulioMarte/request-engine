@@ -828,3 +828,59 @@ statement = "communications_summary_read (communications.read_summary) counts on
 severity = "medium"
 required_evidence = ["invariant", "contract"]
 risk = []
+
+[[guarantees]]
+id = "INV-QUEUE-TURN-001"
+statement = "Every QueueEntry has a service day (local day of the queue's location, else the organization default timezone, else UTC) and a readable ticket_number 1..n per (queue, day) taken from queue_day_counters inside the admission INSERT: concurrent admissions get distinct consecutive numbers, a released number is never reused and nobody is renumbered; service_date, ticket_number, joined presence/via/contact and a recorded arrival are immutable."
+severity = "high"
+required_evidence = ["invariant", "adversarial"]
+risk = ["capacity", "temporal"]
+
+[[guarantees]]
+id = "INV-QUEUE-TURN-002"
+statement = "A remote turn (arrived_at null) is never called by call_next; the remote turns a call passes over are stamped passed_while_remote_at and, with keep_place, the turn is first again when the client arrives (queue_ticket_arrive or desk check-in of the same turn, which keeps its number even with intake stopped)."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["capacity"]
+
+[[guarantees]]
+id = "INV-QUEUE-TURN-003"
+statement = "A remote queue_join respects the intake stop, remote_tickets, the opening time (remote_open_at or the location's opening of the day), the daily cap, the remote cap (daily cap minus the walk-in reserve) and the turns per sender number per day, under the service-queue lock; only today is accepted; with X-RE-Inbound-Contact only the Party that currently possesses the sender's own number can take, read, arrive or leave its turn."
+severity = "high"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security", "capacity"]
+
+[[guarantees]]
+id = "INV-QUEUE-TURN-004"
+statement = "A past service day never blocks or inflates today: admissions, calls and the worker's queue-day stream close its waiting/called entries (never arrived -> no_show, present not served -> cancelled, day_closed_at set, queue.day_closed.v1 with both counts); serving entries are left to staff; uniqueness of the active entry is per subject, queue and day."
+severity = "high"
+required_evidence = ["invariant"]
+risk = ["provenance", "temporal"]
+
+[[guarantees]]
+id = "INV-QUEUE-TURN-005"
+statement = "There is one definition of the calling order and of «ahead» (turn_order): call_next, the skip head check, queue.status, the client ticket and the live-capacity customer read agree; held entries are parked (not ahead), skipped entries are still ahead; with ordering appointment_first a present patient whose appointment start has come goes first by start."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["capacity"]
+
+[[guarantees]]
+id = "INV-QUEUE-ATTENDANCE-001"
+statement = "Physical admission to a queue with a Reservation (check-in, on-site join, arrival of a remote turn) marks the Reservation's attendance checked_in in the same transaction (source queue:arrival, reverting an automatic no-show), cancels the pending booking lifecycle actions and emits reservation.checked_in.v1; evaluate_no_show never marks no-show a Reservation whose patient is present in a queue."
+severity = "critical"
+required_evidence = ["invariant", "contract"]
+risk = ["provenance", "temporal"]
+
+[[guarantees]]
+id = "INV-QUEUE-NOTICE-001"
+statement = "Turn notices (queue_called, queue_turn_next, queue_turn_approaching, queue_turn_window_changed, queue_doctor_delayed, queue_day_cancelled) are created at most once per turn and purpose (window changes at most twice), never on replay, within the owner's per-turn cap of automatic notices under a per-turn lock, WhatsApp-only unless the owner configured the purpose; the range a notice tells is logged only after its task exists."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["availability"]
+
+[[guarantees]]
+id = "INV-QUEUE-ESTIMATE-001"
+statement = "Turn estimates are advisory ranges computed by the engine (never a single time, never by a model): unknown when nothing honest can be said; cold start widened; every range told to a client is logged in queue_estimate_log and a queue's ranges widen when fewer than 70 % of its recent calls fell inside; the log never feeds the order, the policy or any authority."
+severity = "medium"
+required_evidence = ["contract"]
+risk = ["provenance"]

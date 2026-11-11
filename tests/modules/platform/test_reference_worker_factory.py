@@ -123,13 +123,21 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         isinstance(getattr(handler, "__self__", None), ReservationLifecycleOutboxHandler)
         for handler in fenced.values()
     )
-    # Patient notices: attendance facts schedule the recall, closures notify.
+    # Patient notices: attendance facts schedule the recall, closures notify; closure
+    # offers follow their notice deliveries; queue turn facts re-evaluate turn notices.
     assert set(internal[0]) == {
         "reservation.checked_in.v1",
         "service_session.completed.v1",
         "catalog.location_closed.v1",
         "booking.resource_unavailable.v1",
         "reservation.no_show_recorded.v1",
+        "communication.task_completed.v1",
+        "communication.task_failed.v1",
+        "queue.entry_called.v1",
+        "queue.entry_arrived.v1",
+        "queue.entry_joined.v1",
+        "queue.entry_checked_in.v1",
+        "queue.entry_cancelled.v1",
     }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}

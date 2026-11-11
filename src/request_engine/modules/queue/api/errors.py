@@ -7,12 +7,15 @@ from request_engine.modules.queue.application.errors import (
     ActiveQueueEntryNotFound,
     AlreadyInQueue,
     QueueConfigurationConflict,
+    QueueEntryNotArrivable,
     QueueEntryNotCancellable,
     QueueEntryNotFound,
     QueueEntryRevisionConflict,
     QueueError,
     QueueInactive,
     QueueNotFound,
+    QueuePolicyRevisionConflict,
+    QueueTurnNotAdmissible,
     ReservationAlreadyServed,
     ServiceQueueHasActiveEntries,
     ServiceQueueRevisionConflict,
@@ -93,6 +96,9 @@ def _queue_error(exc: QueueError) -> tuple[int, ErrorBody]:
                 "current_revision": exc.actual,
             },
         )
+    mapped_turn = _turn_error(exc)
+    if mapped_turn is not None:
+        return mapped_turn
     mapped_configuration = _service_queue_configuration_error(exc)
     if mapped_configuration is not None:
         return mapped_configuration
@@ -175,6 +181,39 @@ def _service_queue_configuration_error(exc: QueueError) -> tuple[int, ErrorBody]
                 "waiting": exc.waiting,
                 "called": exc.called,
                 "serving": exc.serving,
+            },
+        )
+    return None
+
+
+def _turn_error(exc: QueueError) -> tuple[int, ErrorBody] | None:
+    if isinstance(exc, QueueTurnNotAdmissible):
+        details: dict[str, object] = {"queue_id": str(exc.queue_id), "reason": exc.reason}
+        if exc.opens_at is not None:
+            details["opens_at_local"] = exc.opens_at
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="queue_turn_not_admissible",
+            message=str(exc),
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details=details,
+        )
+    if isinstance(exc, QueueEntryNotArrivable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="queue_entry_not_arrivable",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"entry_id": str(exc.entry_id), "status": exc.status},
+        )
+    if isinstance(exc, QueuePolicyRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="revision_conflict",
+            message="the queue policy changed since it was read",
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={
+                "aggregate_kind": "ServiceQueuePolicy",
+                "aggregate_id": str(exc.queue_id),
+                "expected_revision": exc.expected,
+                "current_revision": exc.actual,
             },
         )
     return None

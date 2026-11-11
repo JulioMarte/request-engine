@@ -22,6 +22,7 @@ CANONICAL_STREAM_NAMES = (
     "outbox_messages",
     "provider_events",
     "recovery_sweep",
+    "queue_day",
     "platform_configuration_invalidation",
 )
 

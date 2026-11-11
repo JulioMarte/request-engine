@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -22,6 +22,9 @@ class QueueEntry:
     admitted_at: datetime
     called_at: datetime | None
     revision: int
+    ticket_number: int | None = None
+    service_date: date | None = None
+    present: bool = True
 
 
 @dataclass(frozen=True, slots=True)

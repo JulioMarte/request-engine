@@ -10,7 +10,8 @@ Shared by two independent proofs:
   ``tenant-controller-v11`` manifest equals ``V11_ADDED`` on top of v10 and the
   ``tenant-controller-v12`` manifest equals ``V12_ADDED`` on top of v11 and the
   ``tenant-controller-v13`` manifest equals ``V13_ADDED`` on top of v12 and the
-  ``tenant-controller-v14`` manifest equals ``V14_ADDED`` on top of v13.
+  ``tenant-controller-v14`` manifest equals ``V14_ADDED`` on top of v13 and the
+  ``tenant-controller-v15`` manifest equals ``V15_ADDED`` on top of v14.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -18,7 +19,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v14"
+CURRENT_OWNER_POLICY = "tenant-controller-v15"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -191,8 +192,22 @@ V14_ADDED = frozenset(
     }
 )
 
+# v15 (migration 0027): owner request 2026-11-11 (design ``fila``): the assistant takes,
+# reads, arrives and gives up the client's turn from the client's own number, and the
+# owner configures a queue's turn policy.
+V15_ADDED = frozenset(
+    {
+        "queue.join",
+        "queue.status",
+        "queue.leave",
+        "queue.read_own",
+        "queue.arrive",
+        "queue.configure_policy",
+    }
+)
+
 CURRENT_OWNER_AUTHORITY = (
-    V10_GRANTS | V11_ADDED | V12_ADDED | V13_ADDED | V14_ADDED | ROOT_CONTROL_GRANTS
+    V10_GRANTS | V11_ADDED | V12_ADDED | V13_ADDED | V14_ADDED | V15_ADDED | ROOT_CONTROL_GRANTS
 )
 
 # Runtime tenant capabilities deliberately NOT in the owner's default authority.
@@ -216,9 +231,6 @@ OWNER_AUTHORITY_EXCLUSIONS: dict[str, str] = {
     "operational_copilot.read": "historical surface, being replaced by the operation gateway",
     "operational_copilot.interpret": "historical surface, being replaced",
     "operational_copilot.execute": "historical surface, being replaced",
-    "queue.join": "subject-only; staff admit walk-ins with queue.check_in",
-    "queue.leave": "subject-only; no staff or holder-contact path",
-    "queue.status": "subject-only; staff read queue.staff_read",
     "queue.manage_intake": "no HTTP operation exposes it",
     "reminders.create_plan": "subject-only; staff override is not runtime available",
     "reminders.cancel_plan": "subject-only; staff override is not runtime available",

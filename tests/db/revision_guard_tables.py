@@ -29,4 +29,6 @@ REVISION_GUARD_TABLES = {
     "third_party_consent_requests",
     # 0016: organization quiet hours for patient notices (optimistic revision).
     "organization_quiet_hours",
+    # 0026: a queue's owner turn policy (optimistic revision).
+    "service_queue_policies",
 }

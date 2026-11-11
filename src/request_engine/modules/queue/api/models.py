@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,6 +41,13 @@ class QueueEntryView(BaseModel):
     admitted_at: datetime
     called_at: datetime | None
     revision: int
+    ticket_number: int | None = Field(
+        default=None, description="Readable turn number of the service day (1..n, never reused)."
+    )
+    service_date: date | None = None
+    present: bool = Field(
+        default=True, description="False while a remote turn has not arrived («ya llegué»)."
+    )
 
     @classmethod
     def from_contract(cls, entry: QueueEntry) -> "QueueEntryView":
@@ -51,6 +59,9 @@ class QueueEntryView(BaseModel):
             admitted_at=entry.admitted_at,
             called_at=entry.called_at,
             revision=entry.revision,
+            ticket_number=entry.ticket_number,
+            service_date=entry.service_date,
+            present=entry.present,
         )
 
 
@@ -81,6 +92,20 @@ class JoinQueueBody(BaseModel):
     subject_party_id: UUID
     reservation_id: UUID | None = None
     offering_id: UUID | None = None
+    presence: Literal["remote", "on_site"] = Field(
+        default="on_site",
+        description=(
+            "remote: a turn taken from outside (WhatsApp); it keeps its place and is called "
+            "only after the client arrives (queue_ticket_arrive). on_site: the client is in "
+            "the room now."
+        ),
+    )
+    service_date: date | None = Field(
+        default=None, description="Only today is supported; omit for today."
+    )
+    arrival_lead_minutes: int | None = Field(
+        default=None, ge=0, le=600, description="How long the client needs to arrive."
+    )
 
 
 class LeaveQueueBody(BaseModel):

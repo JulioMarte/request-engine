@@ -42,7 +42,11 @@ def seed_walk_in_subject(conn: Any, sandbox: Any) -> UUID:
 
 def reservation_snapshot(conn: Any, reservation_id: UUID) -> object:
     row = conn.execute(
-        "SELECT to_jsonb(r) FROM request_engine.reservations r WHERE id=%s",
+        # Planning only: physical arrival records attendance (B1, migration 0026), which
+        # bumps the Reservation's revision like booking check-in; time, resources, status
+        # and commercial facts must not change.
+        "SELECT to_jsonb(r) - 'revision' - 'updated_at' "
+        "FROM request_engine.reservations r WHERE id = %s",
         (reservation_id,),
     ).fetchone()
     assert row is not None

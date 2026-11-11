@@ -9,6 +9,12 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         "onboarding.read",
         "organization.bootstrap",
         "queue.configure",
+        # Queue turns (0026): read, arrive, list own turns and the turn policy.
+        "queue.arrive",
+        "queue.read_own",
+        "queue.read_configuration",
+        "queue.configure_policy",
+        "queue.status",
         "parties.register",
         "parties.add_contact_point",
         "parties.confirm_contact_point",

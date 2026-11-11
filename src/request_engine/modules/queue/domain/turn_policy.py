@@ -1,0 +1,74 @@
+"""Owner policy of a service queue's turns (design ``fila`` §3.6).
+
+A queue without a stored policy row uses ``OWNER_DEFAULT_TURN_POLICY``: the owner's
+decisions of 2026-11-10 and 2026-11-11, configurable later per business through
+``queue_service_policy_update`` (capability ``queue.configure_policy``):
+
+* remote turns open at the clinic's opening time (``remote_open_at = None``);
+* 30 % of the day's turns are reserved for walk-ins (applies against ``daily_cap``);
+* patients with an appointment go first once their hour has come, the rest by number
+  (``ordering = appointment_first``);
+* a patient absent when called keeps their place and enters on arrival
+  (``missed_turn = keep_place``);
+* «ya casi le toca» when 2 present patients remain ahead;
+* at most 4 automatic notices per turn and day;
+* at most 2 turns per WhatsApp number and day.
+"""
+
+from dataclasses import dataclass
+from datetime import time
+from enum import StrEnum
+
+
+class TurnOrdering(StrEnum):
+    ARRIVAL = "arrival"
+    APPOINTMENT_FIRST = "appointment_first"
+
+
+class MissedTurn(StrEnum):
+    KEEP_PLACE = "keep_place"
+    LOSE_PLACE = "lose_place"
+
+
+@dataclass(frozen=True, slots=True)
+class QueueTurnPolicy:
+    ordering: TurnOrdering = TurnOrdering.APPOINTMENT_FIRST
+    remote_tickets: bool = True
+    remote_open_at: time | None = None
+    on_site_reserved_percent: int = 30
+    daily_cap: int | None = None
+    max_tickets_per_contact_per_day: int = 2
+    missed_turn: MissedTurn = MissedTurn.KEEP_PLACE
+    approaching_ahead_present: int = 2
+    approaching_lead_minutes: int = 45
+    max_auto_notices_per_ticket: int = 4
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.on_site_reserved_percent <= 100:
+            raise ValueError("on_site_reserved_percent must be between 0 and 100")
+        if self.daily_cap is not None and self.daily_cap <= 0:
+            raise ValueError("daily_cap must be positive")
+        if not 1 <= self.max_tickets_per_contact_per_day <= 10:
+            raise ValueError("max_tickets_per_contact_per_day must be between 1 and 10")
+        if not 1 <= self.approaching_ahead_present <= 10:
+            raise ValueError("approaching_ahead_present must be between 1 and 10")
+        if not 5 <= self.approaching_lead_minutes <= 240:
+            raise ValueError("approaching_lead_minutes must be between 5 and 240")
+        if not 0 <= self.max_auto_notices_per_ticket <= 10:
+            raise ValueError("max_auto_notices_per_ticket must be between 0 and 10")
+
+    def remote_cap(self) -> int | None:
+        """Remote turns allowed per day: the daily cap minus the walk-in reserve."""
+
+        if self.daily_cap is None:
+            return None
+        return (self.daily_cap * (100 - self.on_site_reserved_percent)) // 100
+
+
+OWNER_DEFAULT_TURN_POLICY = QueueTurnPolicy()
+
+
+@dataclass(frozen=True, slots=True)
+class StoredTurnPolicy:
+    policy: QueueTurnPolicy
+    revision: int  # 0 = no stored row: the owner defaults apply

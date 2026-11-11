@@ -3,6 +3,7 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.queue.contracts.service_queue import QueueEntry
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +16,7 @@ class LeaveQueueCommand:
     idempotency_key: str
     reason: str | None = None
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class LeaveQueueExecutor(Protocol):

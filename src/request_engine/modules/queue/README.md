@@ -15,11 +15,16 @@ Queue owns two related but distinct operational capabilities:
 
 ## ServiceQueue
 
-ServiceQueue serializes `CallNext` through the stable queue row and selects the earliest eligible `waiting` entry by:
+ServiceQueue serializes `CallNext` through the stable queue row and selects, among
+**today's present** `waiting` entries that are not held or skipped, the first in the turn
+order (`adapters/db/turn_order.py`):
 
 ```text
-(admitted_at, stable id)
+(appointment whose hour has come, by start) then (admitted_at, stable id)
 ```
+
+Turns (service day, readable number, remote presence, owner policy, estimate and notices)
+are specified in `docs/architecture/queue-turns.md`.
 
 Queue position is derived, never an authoritative mutable counter.
 

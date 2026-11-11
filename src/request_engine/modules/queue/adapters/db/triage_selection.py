@@ -1,8 +1,13 @@
-from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from request_engine.modules.queue.adapters.db.turn_order import (
+    queue_service_day,
+    select_next_present_entry,
+)
+from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 
 
 async def expire_queue_time_holds(
@@ -34,35 +39,26 @@ async def lock_next_eligible_entry(
     session: AsyncSession,
     organization_id: UUID,
     queue_id: UUID,
+    *,
+    stamp_passed: bool = False,
 ) -> UUID | None:
+    """Lock today's next callable entry under the queue's turn order (``turn_order``).
+
+    The caller holds the service-queue row lock. ``stamp_passed`` marks the remote turns
+    the selection passes over (only ``call_next`` does it; the skip head check reads).
+    """
+
     await expire_queue_time_holds(session, organization_id, queue_id)
-    row = (
-        await session.execute(
-            text(
-                """
-                SELECT e.id
-                  FROM request_engine.queue_entries e
-                 WHERE e.organization_id = :organization_id
-                   AND e.service_queue_id = :queue_id AND e.status = 'waiting'
-                   AND NOT EXISTS (
-                       SELECT 1 FROM request_engine.queue_entry_recall_holds h
-                        WHERE h.organization_id = e.organization_id
-                          AND h.queue_entry_id = e.id AND h.released_at IS NULL
-                   )
-                   AND NOT EXISTS (
-                       SELECT 1 FROM request_engine.queue_entry_skips s
-                        WHERE s.organization_id = e.organization_id
-                          AND s.queue_entry_id = e.id AND s.consumed_at IS NULL
-                   )
-                 ORDER BY e.admitted_at, e.id
-                 LIMIT 1
-                 FOR UPDATE OF e
-                """
-            ),
-            {"organization_id": organization_id, "queue_id": queue_id},
-        )
-    ).first()
-    return None if row is None else cast(UUID, row[0])
+    today = await queue_service_day(session, organization_id, queue_id)
+    policy = (await load_turn_policy(session, organization_id, queue_id)).policy
+    return await select_next_present_entry(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=today,
+        policy=policy,
+        stamp_passed=stamp_passed,
+    )
 
 
 async def consume_active_skips(

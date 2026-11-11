@@ -1,0 +1,57 @@
+"""What a client may see of their own turn (design ``fila`` §3.2 ``QueueTicketView``).
+
+Nothing here identifies another patient: the number being served, counts and the
+client's own range only (``docs/v3/29-*`` §16).
+"""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from uuid import UUID
+
+
+@dataclass(frozen=True, slots=True)
+class TurnsAhead:
+    total: int
+    on_site: int
+    remote: int
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEstimate:
+    """Advisory range for the client's call; never an exact time.
+
+    ``state``: ``known`` (learned pace), ``cold_start`` (configured service duration,
+    wide range), ``doctor_not_started`` (range starts at the professional's usual start),
+    ``unknown`` (only «N ahead»: no range is given).
+    """
+
+    state: str
+    earliest_at: datetime | None = None
+    likely_at: datetime | None = None
+    latest_at: datetime | None = None
+    recommended_arrival_at: datetime | None = None
+    basis: str | None = None
+    sample_count: int = 0
+    pace_minutes: float | None = None
+    doctor_started_at: datetime | None = None
+    doctor_usual_start: str | None = None
+    observed_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class QueueTicket:
+    queue_entry_id: UUID
+    revision: int
+    queue_id: UUID
+    queue_display_name: str
+    location_name: str | None
+    subject_party_id: UUID
+    subject_display_name: str
+    service_date: date
+    ticket_number: int
+    status: str
+    present: bool
+    passed_while_remote: bool
+    now_serving_number: int | None
+    ahead: TurnsAhead | None
+    estimate: TurnEstimate

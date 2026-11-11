@@ -36,7 +36,8 @@ class PostgresQueueProjectionSource:
                                service_queue_id AS queue_id,
                                reservation_id,
                                status,
-                               arrived_at,
+                               -- a remote turn not yet arrived holds its admission place
+                               COALESCE(arrived_at, admitted_at) AS arrived_at,
                                admitted_at,
                                called_at,
                                expected_workload_classification_id
@@ -44,6 +45,14 @@ class PostgresQueueProjectionSource:
                         WHERE organization_id = :organization_id
                           AND service_queue_id = :queue_id
                           AND status IN ('waiting','called','serving')
+                          AND (
+                              service_date >= (
+                                  clock_timestamp() AT TIME ZONE
+                                  request_engine.service_queue_timezone(
+                                      organization_id, :queue_id)
+                              )::date
+                              OR status = 'serving'
+                          )
                         ORDER BY admitted_at, id
                         """
                     ),

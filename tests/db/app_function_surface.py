@@ -125,6 +125,8 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "request_cmd.mark_queue_entry_service_started(p_organization_id uuid, "
         "p_queue_entry_id uuid, p_started_at timestamp with time zone)"
     ),
+    # 0026: Booking's attendance primitive for a physical queue admission (B1).
+    "request_cmd.record_reservation_queue_arrival(p_organization_id uuid, p_reservation_id uuid)",
     (
         "request_cmd.schedule_recovery_reassessment(p_organization_id uuid, "
         "p_service_queue_id uuid, p_revision bigint)"
@@ -151,6 +153,8 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
     "request_engine.current_authenticated_principal_id()",
     "request_engine.current_correlation_id()",
     "request_engine.current_organization_id()",
+    # 0026: a queue's service-day timezone (location, else organization default, else UTC).
+    "request_engine.service_queue_timezone(p_organization_id uuid, p_queue_id uuid)",
     (
         "request_engine.confirm_identity_link_intent(p_intent_id uuid, "
         "p_expected_actor_binding_revision bigint, p_native_identity_id uuid, "

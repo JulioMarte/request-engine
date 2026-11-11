@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -32,11 +32,13 @@ class LiveQueueEntryView(BaseModel):
     reservation_id: UUID | None
     offering_id: UUID | None
     status: str
-    arrived_at: datetime
+    arrived_at: datetime | None
     admitted_at: datetime
     called_at: datetime | None
     expected_workload_classification_id: UUID | None
     revision: int
+    ticket_number: int | None = None
+    service_date: date | None = None
 
     @classmethod
     def from_contract(cls, item: LiveQueueEntry) -> "LiveQueueEntryView":
@@ -52,6 +54,8 @@ class LiveQueueEntryView(BaseModel):
             called_at=item.called_at,
             expected_workload_classification_id=item.expected_workload_classification_id,
             revision=item.revision,
+            ticket_number=item.ticket_number,
+            service_date=item.service_date,
         )
 
 
@@ -63,7 +67,7 @@ class StaffQueueEntryView(BaseModel):
     reservation_id: UUID | None
     status: str
     scheduled_at: datetime | None
-    arrived_at: datetime
+    arrived_at: datetime | None
     admitted_at: datetime
     called_at: datetime | None
     expected_workload_key: str | None
@@ -83,7 +87,21 @@ class StaffQueueEntryView(BaseModel):
     active_skip_reason: str | None
     queue_revision: int
     service_revision: int | None
+    ticket_number: int | None = Field(
+        default=None, description="Readable turn number of the service day (1..n)."
+    )
+    service_date: date | None = None
+    present: bool = Field(
+        default=True,
+        description="False while a remote turn (taken by WhatsApp) has not arrived.",
+    )
+    passed_while_remote_at: datetime | None = Field(
+        default=None,
+        description="When a call passed over this remote turn; it keeps its place on arrival.",
+    )
+    joined_via: str | None = Field(default=None, description="staff, agent or self")
 
     @classmethod
     def from_contract(cls, item: StaffQueueEntry) -> "StaffQueueEntryView":
-        return cls(**{name: getattr(item, name) for name in cls.model_fields})
+        values = {name: getattr(item, name) for name in cls.model_fields if name != "present"}
+        return cls(**values, present=item.arrived_at is not None)

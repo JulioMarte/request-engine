@@ -49,8 +49,13 @@ class PostgresLiveQueueReader:
                                    h.event_key AS recall_hold_event_key,
                                    h.reason AS recall_hold_reason,
                                    s.reason AS active_skip_reason,
-                                   v.queue_revision, v.service_revision
+                                   v.queue_revision, v.service_revision,
+                                   qe.ticket_number, qe.service_date,
+                                   qe.passed_while_remote_at, qe.joined_via
                               FROM request_read.live_service_staff_v1 v
+                              JOIN request_engine.queue_entries qe
+                                ON qe.organization_id = v.organization_id
+                               AND qe.id = v.queue_entry_id
                               LEFT JOIN LATERAL (
                                   SELECT id, condition_kind, until_at, event_key, reason
                                     FROM request_engine.queue_entry_recall_holds
@@ -77,6 +82,16 @@ class PostgresLiveQueueReader:
                                AND v.queue_id = :queue_id
                                AND v.queue_entry_id IS NOT NULL
                                AND v.status IN ('waiting','called','serving')
+                               -- Today's turns; a past day's serving visit stays visible
+                               -- until staff finish it (the day close leaves it).
+                               AND (
+                                   qe.service_date = (
+                                       clock_timestamp() AT TIME ZONE
+                                       request_engine.service_queue_timezone(
+                                           v.organization_id, v.queue_id)
+                                   )::date
+                                   OR v.status = 'serving'
+                               )
                              ORDER BY v.admitted_at, v.queue_entry_id
                             """
                         ),

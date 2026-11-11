@@ -33,6 +33,7 @@ from request_engine.entrypoints.worker.outbox_runtime import (
     ReservationLifecycleOutboxHandler,
 )
 from request_engine.entrypoints.worker.patient_notice_events import PatientNoticeOutboxHandler
+from request_engine.entrypoints.worker.queue_turn_events import QueueTurnNoticeHandler
 from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
 from request_engine.modules.booking.adapters.db.appointment_availability_reader import (
     PostgresAppointmentAvailabilityReader,
@@ -64,6 +65,9 @@ from request_engine.modules.communications.adapters.db.closure_offer_intent impo
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
 )
+from request_engine.modules.communications.adapters.db.queue_turn_notice_intent import (
+    PostgresQueueTurnNoticeIntent,
+)
 from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
     PostgresReservationLifecycleNotificationIntent,
 )
@@ -88,6 +92,7 @@ from request_engine.modules.queue.adapters.db.released_slot_recovery import (
 from request_engine.modules.queue.adapters.db.slot_offer_commands import (
     PostgresSlotOfferCommands,
 )
+from request_engine.modules.queue.adapters.db.turn_notice_reader import PostgresTurnNoticeReader
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
 )
@@ -263,6 +268,9 @@ def create_worker() -> WorkerProcess:
                 reader=PostgresReservationNoticeReader(factory),
                 notices=PostgresClosureOfferNoticeIntent(factory),
             )
+        ),
+        queue_turn_notices_factory=lambda factory: QueueTurnNoticeHandler(
+            PostgresTurnNoticeReader(factory), PostgresQueueTurnNoticeIntent(factory)
         ),
         provider_event_handlers=build_communication_provider_event_handlers(domain_sessions),
         reservation_lifecycle_factory=lambda factory: ReservationLifecycleOutboxHandler(

@@ -4,7 +4,7 @@ The organization is created through the real platform provisioning HTTP command
 (the application selects the initial controller policy; only the platform actor
 resolver is supplied by the test). Every tenant call then goes through the native
 HTTP application with password sessions. No controller grant is seeded by SQL:
-the committed current manifest (``tenant-controller-v14``, which retains the v9
+the committed current manifest (``tenant-controller-v15``, which retains the v9
 front-desk delta) alone must allow the owner to
 create a service queue, see it live, update the business profile and delegate a
 bounded front-desk capability set to a receptionist, but nothing beyond the
@@ -142,7 +142,7 @@ async def test_fresh_v9_owner_runs_and_delegates_front_desk_within_ceiling(
         "SELECT initial_controller_policy_key FROM "
         "request_engine.organization_root_provisioning_facts WHERE organization_id=%s",
         (organization_id,),
-    ).fetchone() == ("tenant-controller-v14",)
+    ).fetchone() == ("tenant-controller-v15",)
 
     app = create_native_app(
         session_factory=e2e_session_factory,
@@ -230,8 +230,9 @@ async def test_fresh_v9_owner_runs_and_delegates_front_desk_within_ceiling(
         delegated = await replace(_RECEPTIONIST)
         assert delegated.status_code == 200, delegated.text
         assert _active_grants(e2e_admin_conn, desk_id) == {(key, False) for key in _RECEPTIONIST}
-        # Catches: v9 silently including queue.join or a widened ceiling check.
-        beyond = await replace([*_RECEPTIONIST, "queue.join"])
+        # Catches: a widened ceiling check (reminders.create_plan stays outside the owner's
+        # authority in every policy; queue.join joined it in v15).
+        beyond = await replace([*_RECEPTIONIST, "reminders.create_plan"])
         assert beyond.status_code == 403, beyond.text
         assert _active_grants(e2e_admin_conn, desk_id) == {(key, False) for key in _RECEPTIONIST}
 

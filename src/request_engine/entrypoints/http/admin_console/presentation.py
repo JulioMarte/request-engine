@@ -454,6 +454,15 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "business-app-queue-runtime-api",
+        (
+            "A queue's turn policy (ordering, remote turns by WhatsApp, caps, notice "
+            "thresholds): the business app and the owner's bot; owner defaults apply "
+            "until stored (design fila); not part of this admin panel yet"
+        ),
+        ("queue_service_policy_read", "queue_service_policy_update"),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

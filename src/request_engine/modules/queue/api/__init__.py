@@ -34,7 +34,12 @@ from request_engine.modules.queue.adapters.db.service_queue_reader import (
     PostgresServiceQueueReader,
 )
 from request_engine.modules.queue.adapters.db.slot_offer_commands import PostgresSlotOfferCommands
+from request_engine.modules.queue.adapters.db.ticket_reader import PostgresTicketReader
 from request_engine.modules.queue.adapters.db.triage_commands import PostgresQueueTriageCommands
+from request_engine.modules.queue.adapters.db.turn_arrival import PostgresTurnArrivalCommands
+from request_engine.modules.queue.adapters.db.turn_policy_commands import (
+    PostgresTurnPolicyCommands,
+)
 from request_engine.modules.queue.adapters.db.waitlist_commands import PostgresWaitlistCommands
 from request_engine.modules.queue.adapters.db.waitlist_reader import PostgresWaitlistEntryReader
 from request_engine.modules.queue.api.configuration_router import create_configuration_router
@@ -119,6 +124,9 @@ def install_http(
             slot_offer_decline_executor=slot_offer_commands,
             actor_resolver=actor_resolver,
             holder_waitlist_reader=PostgresHolderWaitlistReader(session_factory),
+            ticket_reader=PostgresTicketReader(session_factory),
+            arrival_executor=PostgresTurnArrivalCommands(session_factory),
+            policy_executor=PostgresTurnPolicyCommands(session_factory),
         )
     )
     app.include_router(
