@@ -10,6 +10,7 @@ from request_engine.modules.communications.application.errors import (
     ReminderPlanNotFound,
     ReminderPlanRevisionConflict,
     ReminderSubjectAuthorityRequired,
+    SettingsRevisionConflict,
 )
 from request_engine.modules.communications.domain.errors import (
     ChannelPurposeDisabled,
@@ -102,6 +103,17 @@ def resolve_communications_error(exc: CommunicationsError) -> tuple[int, ErrorBo
             resolution=ErrorResolution.REFRESH_AND_RETRY,
             details={
                 "aggregate_kind": "OrganizationQuietHours",
+                "expected_revision": exc.expected,
+                "current_revision": exc.actual,
+            },
+        )
+    if isinstance(exc, SettingsRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="revision_conflict",
+            message=f"the {exc.aggregate_kind} changed since it was read",
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={
+                "aggregate_kind": exc.aggregate_kind,
                 "expected_revision": exc.expected,
                 "current_revision": exc.actual,
             },

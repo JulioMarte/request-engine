@@ -27,14 +27,19 @@ from request_engine.modules.booking.contracts.patient_notices import (
     FollowUpSource,
     ReservationNotice,
 )
-from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
-    read_purpose_row,
+from request_engine.modules.communications.adapters.db.appointment_due_checks import (
+    FOLLOW_UP_PROGRAM,
+    FOLLOW_UP_SOURCE_KIND,
 )
-from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
-    cancel_pending_tasks,
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    PostgresNotificationScheduler,
+)
+from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
+    notice_channel_policy,
 )
 from request_engine.modules.communications.adapters.db.task_store import (
     CommunicationTaskIntent,
+    cancel_pending_tasks,
     insert_or_reuse_communication_task,
     validate_recipient_and_contact_point,
 )
@@ -42,15 +47,17 @@ from request_engine.modules.communications.application.errors import (
     CommunicationDedupeConflict,
     RecipientNotFound,
 )
+from request_engine.modules.communications.contracts.notification_programs import (
+    OccurrenceRequest,
+    ProgramStep,
+)
 from request_engine.modules.communications.contracts.patient_notices import (
     ClosureNotice,
     FollowUpRecallGuard,
     PreviousSlot,
 )
-from request_engine.modules.communications.domain.delivery_policy import (
-    patient_transactional_channel_policy,
-)
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
+from request_engine.modules.communications.domain.quiet_hours import valid_timezone
 from request_engine.modules.communications.domain.send_spreading import (
     BUSINESS_CHANGE_SPREAD,
     DAY_CLOSED_SPREAD,
@@ -59,6 +66,12 @@ from request_engine.modules.communications.domain.send_spreading import (
 )
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
+
+_SCHEDULER = PostgresNotificationScheduler()
+
+
+def _zone(value: object) -> str:
+    return value if isinstance(value, str) and valid_timezone(value) else "UTC"
 
 
 def notice_render_context(notice: ReservationNotice) -> dict[str, object]:
@@ -235,26 +248,70 @@ class PostgresPatientNoticeIntent:
         context = notice_render_context(source.notice)
         for key in ("revision", "start_at", "end_at"):
             del context[key]
-        await self._create(
-            source.notice,
-            purpose="follow_up_due",
-            template_key="follow_up_due",
-            dedupe_key=dedupe_key,
-            render_context={
-                **context,
-                "last_visit_at": source.attended_at.isoformat(),
-                "follow_up_after_days": days,
-                "due_at": due_at.isoformat(),
-                "restored": restored_by is not None,
-            },
-            # A restored recall whose due date already passed dispatches now.
-            not_before=due_at,
-            expires_at=None,
-            spread=FOLLOW_UP_SPREAD,
-            past_start_allowed=True,
+        snapshot = source.notice.snapshot
+        org = snapshot.organization_id
+        visit = snapshot.reservation_id
+        async with tenant_transaction(self._session_factory, org) as session:
+            if await _dedupe_key_exists(session, org, dedupe_key):
+                return
             # Original and restored generations never coexist live for one visit.
-            only_without_live_recall=True,
-        )
+            if await _live_recall_exists(session, org, visit):
+                return
+            channel_policy = await notice_channel_policy(
+                session,
+                organization_id=org,
+                purpose="follow_up_due",
+                service_policy=snapshot.notification_plan.channel_policy,
+            )
+            if channel_policy is None:
+                return
+            try:
+                await validate_recipient_and_contact_point(
+                    session,
+                    organization_id=org,
+                    recipient_party_id=snapshot.subject_party_id,
+                    contact_point_id=None,
+                )
+            except RecipientNotFound:
+                return  # an inactive patient is not contacted
+            # The recall is a step of the scheduler (N1): fired at the due instant (a
+            # restored recall already due fires now), re-checked against Booking's
+            # "return visit pending" definition, then spread 0-60 min (anti-ban).
+            await _SCHEDULER.open_occurrence(
+                session,
+                OccurrenceRequest(
+                    organization_id=org,
+                    program_key=FOLLOW_UP_PROGRAM,
+                    source_kind=FOLLOW_UP_SOURCE_KIND,
+                    source_id=visit,
+                    generation="original" if restored_by is None else f"restored:{restored_by}",
+                    anchor_at=source.attended_at,
+                    timezone=_zone(context.get("timezone")),
+                    recipient_party_id=snapshot.subject_party_id,
+                    steps=(
+                        ProgramStep(
+                            "follow_up_due",
+                            offset_days=days,
+                            catch_up=True,
+                            open_ended=True,
+                            dispatch_spread=FOLLOW_UP_SPREAD,
+                            dedupe_key=dedupe_key,
+                        ),
+                    ),
+                    task_source_kind="Reservation",
+                    task_dedupe_prefix="follow-up-step",
+                    render_context={
+                        **context,
+                        "last_visit_at": source.attended_at.isoformat(),
+                        "follow_up_after_days": days,
+                        "due_at": due_at.isoformat(),
+                        "restored": restored_by is not None,
+                    },
+                    task_source_id=visit,
+                    task_not_before=True,
+                    channel_policy=channel_policy,
+                ),
+            )
 
     async def withdraw_superseded_follow_ups(self, notice: ReservationNotice) -> None:
         """Cancel the subject's pending recalls of this Offering that now have a pending
@@ -306,6 +363,43 @@ class PostgresPatientNoticeIntent:
                 ):
                     stale.append(cast(UUID, task_id))
             await cancel_pending_tasks(session, snapshot.organization_id, tuple(stale))
+            # Recalls not yet fired are active scheduler occurrences: stop them the same
+            # way (planned step and its fire action cancelled).
+            visits = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT source_id FROM request_engine.notification_occurrences
+                        WHERE organization_id = :organization_id
+                          AND source_kind = :kind AND status = 'active'
+                          AND recipient_party_id = :subject_party_id
+                          AND render_context->>'offering_id' = :offering_id
+                          AND source_id <> :reservation_id
+                        ORDER BY source_id
+                        """
+                    ),
+                    {
+                        "organization_id": snapshot.organization_id,
+                        "kind": FOLLOW_UP_SOURCE_KIND,
+                        "subject_party_id": snapshot.subject_party_id,
+                        "offering_id": str(notice.context.offering_id),
+                        "reservation_id": snapshot.reservation_id,
+                    },
+                )
+            ).all()
+            for (visit_reservation_id,) in visits:
+                if await self._follow_up_guard.return_visit_pending(
+                    session,
+                    organization_id=snapshot.organization_id,
+                    visit_reservation_id=cast(UUID, visit_reservation_id),
+                ):
+                    await _SCHEDULER.stop_occurrences(
+                        session,
+                        organization_id=snapshot.organization_id,
+                        source_kind=FOLLOW_UP_SOURCE_KIND,
+                        source_id=cast(UUID, visit_reservation_id),
+                        reason="follow_up_superseded",
+                    )
 
     async def _create(
         self,
@@ -318,8 +412,6 @@ class PostgresPatientNoticeIntent:
         not_before: datetime | None,
         expires_at: datetime | None,
         spread: timedelta,
-        past_start_allowed: bool = False,
-        only_without_live_recall: bool = False,
     ) -> None:
         snapshot = notice.snapshot
         async with tenant_transaction(self._session_factory, snapshot.organization_id) as session:
@@ -327,13 +419,9 @@ class PostgresPatientNoticeIntent:
                 datetime,
                 (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
             )
-            if not past_start_allowed and snapshot.start_at <= db_now:
+            if snapshot.start_at <= db_now:
                 return
             if await _dedupe_key_exists(session, snapshot.organization_id, dedupe_key):
-                return
-            if only_without_live_recall and await _live_recall_exists(
-                session, snapshot.organization_id, snapshot.reservation_id
-            ):
                 return
             channel_policy = await notice_channel_policy(
                 session,
@@ -434,25 +522,12 @@ async def _live_recall_exists(
                     "SELECT EXISTS (SELECT 1 FROM request_engine.communication_tasks "
                     "WHERE organization_id = :organization_id AND purpose = 'follow_up_due' "
                     "AND source_kind = 'Reservation' AND source_id = :visit_reservation_id "
-                    "AND status <> 'cancelled')"
+                    "AND status <> 'cancelled') OR EXISTS (SELECT 1 FROM "
+                    "request_engine.notification_occurrences WHERE organization_id = "
+                    ":organization_id AND source_kind = 'ReservationFollowUp' "
+                    "AND source_id = :visit_reservation_id AND status = 'active')"
                 ),
                 {"organization_id": organization_id, "visit_reservation_id": visit_reservation_id},
             )
         ).scalar_one(),
     )
-
-
-async def notice_channel_policy(
-    session: AsyncSession,
-    *,
-    organization_id: UUID,
-    purpose: str,
-    service_policy: dict[str, object],
-) -> dict[str, object] | None:
-    row = await read_purpose_row(session, organization_id=organization_id, purpose=purpose)
-    if row is not None:
-        return patient_transactional_channel_policy() if row["enabled"] is True else None
-    channels = service_policy.get("channels")
-    if isinstance(channels, list) and channels:
-        return service_policy
-    return patient_transactional_channel_policy()

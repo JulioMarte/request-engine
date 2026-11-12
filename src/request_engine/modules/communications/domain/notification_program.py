@@ -23,7 +23,10 @@ from request_engine.modules.communications.contracts.notification_programs impor
     ProgramInvalid,
     ProgramStep,
 )
-from request_engine.modules.communications.domain.purpose_catalog import CATALOG_PURPOSE_KEYS
+from request_engine.modules.communications.domain.purpose_catalog import (
+    CATALOG_PURPOSE_KEYS,
+    PURPOSES_BY_KEY,
+)
 
 # The design asks for "about six" steps; the hard cap is 12 so the receivables policy
 # range (1 before + due date + up to 10 overdue) keeps fitting one program.
@@ -38,6 +41,9 @@ def validate_program(steps: tuple[ProgramStep, ...]) -> tuple[ProgramStep, ...]:
     for step in steps:
         if step.purpose not in CATALOG_PURPOSE_KEYS:
             raise ProgramInvalid(f"unknown notification purpose: {step.purpose}")
+        allowed = PURPOSES_BY_KEY[step.purpose].allowed_channels
+        if step.channel is not None and step.channel not in allowed:
+            raise ProgramInvalid(f"{step.purpose} does not allow channel {step.channel}")
     return steps
 
 
@@ -46,7 +52,7 @@ class PlannedStep:
     ordinal: int
     step: ProgramStep
     due_at: datetime
-    expires_at: datetime
+    expires_at: datetime | None
 
 
 def expand_program(
@@ -77,7 +83,13 @@ def expand_program(
             due_at = datetime.combine(day, step.local_time, tzinfo=zone).astimezone(UTC)
         else:
             due_at = anchor_at + timedelta(days=step.offset_days, minutes=step.offset_minutes)
-        expires_at = due_at + step.expires_after if step.expires_after else anchor_at
-        if due_at > now and expires_at > due_at:
+        if due_at <= now and step.catch_up:
+            due_at = now  # a late (restored) step fires now instead of being dropped
+        expires_at: datetime | None
+        if step.open_ended:
+            expires_at = None
+        else:
+            expires_at = due_at + step.expires_after if step.expires_after else anchor_at
+        if (due_at > now or step.catch_up) and (expires_at is None or expires_at > due_at):
             planned.append(PlannedStep(ordinal, step, due_at, expires_at))
     return tuple(planned)

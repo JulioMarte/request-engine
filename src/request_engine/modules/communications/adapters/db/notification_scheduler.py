@@ -2,7 +2,8 @@
 
 Contract: ``contracts/notification_programs.py``. ``open_occurrence``, ``stop_occurrences``
 and ``planned_steps`` run inside the CALLER's transaction (the domain owner already holds
-its root lock, e.g. the receivable row); ``fire`` is the ScheduledAction handler.
+its root lock, e.g. the receivable row, or runs its own reconcile transaction);
+``fire`` is the ScheduledAction handler.
 
 Fire protocol (one Communications transaction, no provider I/O):
 
@@ -12,12 +13,13 @@ Fire protocol (one Communications transaction, no provider I/O):
    domain root, so a concurrent paid/cancel serializes here, in the same order as the
    domain's own stop: domain root -> step);
 4. lock the step; still ``planned`` and occurrence ``active``, else no-op;
-5. not due / preference refusal / optional step over the daily fatigue guard /
-   organization switched the purpose off -> ``skipped`` with the reason;
-6. otherwise write the CommunicationTask (dedupe ``{prefix}:{step_id}:v1``, source
-   ``task_source_kind`` + step id) and its first ``dispatch_task`` action (spread after
-   now by the step's window, never reaching ``expires_at``), mark the step ``created``,
-   and complete the occurrence when no planned step remains.
+5. skip reasons in order: the owner's, ``window_closed``, ``channel_disabled`` (step
+   pinned to a channel the business switched off), ``replied`` / ``nothing_to_answer``
+   (``unless_replied``), the ``PreferenceCheck``, ``fatigue_limited`` (optional steps),
+   then ``purpose_disabled`` / ``recipient_unavailable`` / ``dedupe_conflict``;
+6. otherwise write the CommunicationTask and its first ``dispatch_task`` action (spread
+   after now by the step's window, never reaching ``expires_at``), mark the step
+   ``created`` and complete the occurrence when no planned step remains.
 
 Quiet hours, the organization channel policy, escalation and fatigue on escalation
 apply to that task unchanged at dispatch.
@@ -35,17 +37,18 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.adapters.db.delivery_settings_store import (
+    current_delivery_settings,
+)
 from request_engine.modules.communications.adapters.db.escalation_next_channel import (
     today_contact_count,
 )
-from request_engine.modules.communications.adapters.db.patient_notice_intent import (
+from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     notice_channel_policy,
-)
-from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
-    cancel_pending_tasks,
 )
 from request_engine.modules.communications.adapters.db.task_store import (
     CommunicationTaskIntent,
+    cancel_pending_tasks,
     insert_or_reuse_communication_task,
     validate_recipient_and_contact_point,
 )
@@ -69,10 +72,14 @@ from request_engine.modules.communications.domain.escalation_policy import (
     DEFAULT_MAX_CONTACTS_PER_SUBJECT_PER_DAY,
 )
 from request_engine.modules.communications.domain.notification_program import (
+    PlannedStep,
     expand_program,
     validate_program,
 )
-from request_engine.modules.communications.domain.send_spreading import spread_later
+from request_engine.modules.communications.domain.send_spreading import (
+    spread_earlier,
+    spread_later,
+)
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.postgres import ScheduledActionLease
 from request_engine.platform.scheduling.store import lock_action_claim, schedule_action
@@ -118,91 +125,14 @@ class PostgresNotificationScheduler:
         await _stop(session, org, [cast(UUID, row[0]) for row in existing], "superseded")
         steps, enabled = await _resolve_program(session, org, request)
         db_now = await _now(session)
-        occurrence_id = cast(
-            UUID,
-            (
-                await session.execute(
-                    text(
-                        """
-                        INSERT INTO request_engine.notification_occurrences (
-                            organization_id, program_key, source_kind, source_id,
-                            generation, anchor_at, timezone, recipient_party_id,
-                            task_source_kind, task_dedupe_prefix, render_context, program,
-                            status, stop_reason
-                        ) VALUES (
-                            :org, :program, :kind, :source, :generation, :anchor, :tz,
-                            :recipient, :task_kind, :prefix, CAST(:context AS jsonb),
-                            CAST(:steps AS jsonb), :status, :stop_reason
-                        ) RETURNING id
-                        """
-                    ),
-                    {
-                        "org": org,
-                        "program": request.program_key,
-                        "kind": request.source_kind,
-                        "source": request.source_id,
-                        "generation": request.generation,
-                        "anchor": request.anchor_at,
-                        "tz": request.timezone,
-                        "recipient": request.recipient_party_id,
-                        "task_kind": request.task_source_kind,
-                        "prefix": request.task_dedupe_prefix,
-                        "context": json.dumps(request.render_context, default=str),
-                        "steps": json.dumps([step.as_data() for step in steps]),
-                        "status": "active" if enabled else "stopped",
-                        "stop_reason": None if enabled else "program_disabled",
-                    },
-                )
-            ).scalar_one(),
-        )
+        occurrence_id = await _insert_occurrence(session, request, steps, enabled)
         if not enabled:
             return occurrence_id
         planned = expand_program(
             steps, anchor_at=request.anchor_at, timezone=request.timezone, now=db_now
         )
         for item in planned:
-            step_id = cast(
-                UUID,
-                (
-                    await session.execute(
-                        text(
-                            """
-                            INSERT INTO request_engine.notification_steps (
-                                organization_id, occurrence_id, ordinal, purpose,
-                                template_key, due_at, expires_at, optional,
-                                dispatch_spread_seconds
-                            ) VALUES (
-                                :org, :occurrence, :ordinal, :purpose, :template, :due,
-                                :expires, :optional, :spread
-                            ) RETURNING id
-                            """
-                        ),
-                        {
-                            "org": org,
-                            "occurrence": occurrence_id,
-                            "ordinal": item.ordinal,
-                            "purpose": item.step.purpose,
-                            "template": item.step.template_key or item.step.purpose,
-                            "due": item.due_at,
-                            "expires": item.expires_at,
-                            "optional": item.step.optional,
-                            "spread": int(item.step.dispatch_spread.total_seconds()),
-                        },
-                    )
-                ).scalar_one(),
-            )
-            await schedule_action(
-                session,
-                organization_id=org,
-                owner_module="communications",
-                action_type=NOTIFICATION_STEP_ACTION,
-                action_version=NOTIFICATION_STEP_ACTION_VERSION,
-                subject_kind="NotificationStep",
-                subject_id=step_id,
-                dedupe_key=f"communications:notification-step:{step_id}:v1",
-                execute_at=item.due_at,
-                payload={"step_id": str(step_id)},
-            )
+            await _plan_step(session, org, occurrence_id, item, db_now)
         if not planned:
             await _set_occurrence(session, org, occurrence_id, "completed", None)
         return occurrence_id
@@ -270,6 +200,125 @@ class PostgresNotificationScheduler:
                 PlannedNotificationStep(purpose=str(purpose), due_at=cast(datetime, due_at))
             )
         return {key: tuple(value) for key, value in result.items()}
+
+
+async def _insert_occurrence(
+    session: AsyncSession,
+    request: OccurrenceRequest,
+    steps: tuple[ProgramStep, ...],
+    enabled: bool,
+) -> UUID:
+    return cast(
+        UUID,
+        (
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO request_engine.notification_occurrences (
+                        organization_id, program_key, source_kind, source_id,
+                        generation, anchor_at, timezone, recipient_party_id,
+                        task_source_kind, task_dedupe_prefix, render_context, program,
+                        status, stop_reason, task_source_id, task_not_before,
+                        channel_policy
+                    ) VALUES (
+                        :org, :program, :kind, :source, :generation, :anchor, :tz,
+                        :recipient, :task_kind, :prefix, CAST(:context AS jsonb),
+                        CAST(:steps AS jsonb), :status, :stop_reason, :task_source,
+                        :task_not_before, CAST(:channel_policy AS jsonb)
+                    ) RETURNING id
+                    """
+                ),
+                {
+                    "org": request.organization_id,
+                    "program": request.program_key,
+                    "kind": request.source_kind,
+                    "source": request.source_id,
+                    "generation": request.generation,
+                    "anchor": request.anchor_at,
+                    "tz": request.timezone,
+                    "recipient": request.recipient_party_id,
+                    "task_kind": request.task_source_kind,
+                    "prefix": request.task_dedupe_prefix,
+                    "context": json.dumps(request.render_context, default=str),
+                    "steps": json.dumps([step.as_data() for step in steps]),
+                    "status": "active" if enabled else "stopped",
+                    "stop_reason": None if enabled else "program_disabled",
+                    "task_source": request.task_source_id,
+                    "task_not_before": request.task_not_before,
+                    "channel_policy": (
+                        json.dumps(request.channel_policy)
+                        if request.channel_policy is not None
+                        else None
+                    ),
+                },
+            )
+        ).scalar_one(),
+    )
+
+
+async def _plan_step(
+    session: AsyncSession, org: UUID, occurrence_id: UUID, item: PlannedStep, db_now: datetime
+) -> None:
+    step = item.step
+    step_id = cast(
+        UUID,
+        (
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO request_engine.notification_steps (
+                        organization_id, occurrence_id, ordinal, purpose,
+                        template_key, due_at, expires_at, optional,
+                        dispatch_spread_seconds, task_dedupe_key, render_extra, channel,
+                        unless_replied
+                    ) VALUES (
+                        :org, :occurrence, :ordinal, :purpose, :template, :due,
+                        :expires, :optional, :spread, :dedupe, CAST(:extra AS jsonb),
+                        :channel, :unless_replied
+                    ) RETURNING id
+                    """
+                ),
+                {
+                    "org": org,
+                    "occurrence": occurrence_id,
+                    "ordinal": item.ordinal,
+                    "purpose": step.purpose,
+                    "template": step.template_key or step.purpose,
+                    "due": item.due_at,
+                    "expires": item.expires_at,
+                    "optional": step.optional,
+                    "spread": int(step.dispatch_spread.total_seconds()),
+                    "dedupe": step.dedupe_key,
+                    "extra": json.dumps(step.render_extra),
+                    "channel": step.channel,
+                    "unless_replied": step.unless_replied,
+                },
+            )
+        ).scalar_one(),
+    )
+    # Early spread (anti-ban, deterministic per step): fire up to ``early_spread`` before
+    # the due instant, never before now and never later than due.
+    fire_at = spread_earlier(item.due_at, step_id, step.early_spread, not_before=db_now)
+    if fire_at != item.due_at:
+        await session.execute(
+            text(
+                "UPDATE request_engine.notification_steps SET fire_at = :fire "
+                "WHERE organization_id = :org AND id = :id"
+            ),
+            {"fire": fire_at, "org": org, "id": step_id},
+        )
+    await schedule_action(
+        session,
+        organization_id=org,
+        owner_module="communications",
+        action_type=NOTIFICATION_STEP_ACTION,
+        action_version=NOTIFICATION_STEP_ACTION_VERSION,
+        subject_kind="NotificationStep",
+        subject_id=step_id,
+        dedupe_key=f"communications:notification-step:{step_id}:v1",
+        execute_at=fire_at,
+        payload={"step_id": str(step_id)},
+    )
 
 
 async def _resolve_program(
@@ -418,7 +467,7 @@ class NotificationStepFire:
         if row is None or row["status"] != "planned":
             return
         db_now = await _now(session)
-        if cast(datetime, row["due_at"]) > db_now:
+        if cast(datetime, row["fire_at"] or row["due_at"]) > db_now:
             raise RetryableWorkError("notification_step_claimed_early")
         check = self._due_checks.get(str(row["source_kind"]))
         if check is None:
@@ -436,21 +485,7 @@ class NotificationStepFire:
         if row["occurrence_status"] != "active":
             await _mark_step(session, org, step_id, "cancelled", None, None)
             return
-        recipient = cast(UUID, row["recipient_party_id"])
-        purpose = str(row["purpose"])
-        reason = verdict.skip_reason
-        if reason is None and cast(datetime, row["expires_at"]) <= db_now:
-            reason = "window_closed"
-        if reason is None and self._preferences is not None:
-            reason = await self._preferences.refusal(
-                session, organization_id=org, recipient_party_id=recipient, purpose=purpose
-            )
-        if reason is None and row["optional"]:
-            contacts = await today_contact_count(
-                session, organization_id=org, recipient_party_id=recipient
-            )
-            if contacts >= self._max_contacts:
-                reason = "fatigue_limited"
+        reason = verdict.skip_reason or await self._refusal(session, org, row, db_now)
         task_id: UUID | None = None
         if reason is None:
             task_id, reason = await _write_task(
@@ -462,16 +497,86 @@ class NotificationStepFire:
             await _mark_step(session, org, step_id, "created", None, task_id)
         await _complete_if_done(session, org, cast(UUID, row["occurrence_id"]))
 
+    async def _refusal(
+        self, session: AsyncSession, org: UUID, row: RowMapping, db_now: datetime
+    ) -> str | None:
+        """Communications' own skip reasons after the owner said «still due»."""
+
+        expires_at = cast(datetime | None, row["expires_at"])
+        if expires_at is not None and expires_at <= db_now:
+            return "window_closed"
+        channel = cast(str | None, row["channel"])
+        if channel is not None:
+            settings = await current_delivery_settings(session, org)
+            if not settings.settings.channel_enabled(channel):
+                return "channel_disabled"
+        if row["unless_replied"]:
+            replied, handed_over = await _earlier_answer_state(session, org, row)
+            if replied:
+                return "replied"
+            if not handed_over:
+                return "nothing_to_answer"
+        recipient = cast(UUID, row["recipient_party_id"])
+        if self._preferences is not None:
+            refusal = await self._preferences.refusal(
+                session, organization_id=org, recipient_party_id=recipient, purpose=row["purpose"]
+            )
+            if refusal is not None:
+                return refusal
+        if row["optional"]:
+            contacts = await today_contact_count(
+                session, organization_id=org, recipient_party_id=recipient
+            )
+            if contacts >= self._max_contacts:
+                return "fatigue_limited"
+        return None
+
+
+async def _earlier_answer_state(
+    session: AsyncSession, org: UUID, row: RowMapping
+) -> tuple[bool, bool]:
+    """(the recipient replied to a delivery of an earlier step of this occurrence, some
+    earlier step's task was handed to a provider: accepted or delivered)."""
+
+    result = (
+        await session.execute(
+            text(
+                """
+                SELECT
+                  EXISTS (
+                    SELECT 1 FROM request_engine.notification_steps s
+                      JOIN request_engine.communication_replies r
+                        ON r.organization_id = s.organization_id
+                       AND r.communication_task_id = s.communication_task_id
+                     WHERE s.organization_id = :org AND s.occurrence_id = :occurrence
+                       AND s.due_at < :due
+                  ),
+                  EXISTS (
+                    SELECT 1 FROM request_engine.notification_steps s
+                      JOIN request_engine.communication_deliveries d
+                        ON d.organization_id = s.organization_id
+                       AND d.communication_task_id = s.communication_task_id
+                     WHERE s.organization_id = :org AND s.occurrence_id = :occurrence
+                       AND s.due_at < :due AND d.status IN ('accepted', 'delivered')
+                  )
+                """
+            ),
+            {"org": org, "occurrence": row["occurrence_id"], "due": row["due_at"]},
+        )
+    ).one()
+    return bool(result[0]), bool(result[1])
+
 
 async def _step_row(
     session: AsyncSession, org: UUID, step_id: UUID, *, lock: bool
 ) -> RowMapping | None:
     sql = """
         SELECT s.id, s.occurrence_id, s.purpose, s.template_key, s.due_at, s.expires_at,
-               s.optional, s.dispatch_spread_seconds, s.status, s.sender_hint,
+               s.optional, s.dispatch_spread_seconds, s.status, s.sender_hint, s.fire_at,
+               s.task_dedupe_key, s.render_extra, s.channel, s.unless_replied,
                o.status AS occurrence_status, o.source_kind, o.source_id, o.generation,
                o.recipient_party_id, o.task_source_kind, o.task_dedupe_prefix,
-               o.render_context
+               o.render_context, o.task_source_id, o.task_not_before, o.channel_policy
           FROM request_engine.notification_steps s
           JOIN request_engine.notification_occurrences o
             ON o.organization_id = s.organization_id AND o.id = s.occurrence_id
@@ -480,6 +585,30 @@ async def _step_row(
     if lock:
         sql += " FOR UPDATE OF s"
     return (await session.execute(text(sql), {"org": org, "id": step_id})).mappings().first()
+
+
+async def _task_channel_policy(
+    session: AsyncSession, org: UUID, row: RowMapping
+) -> dict[str, object] | None:
+    """A pinned step uses exactly its channel; a domain policy (the service's) is used as
+    is (an organization row only switches the purpose off, as before N1); otherwise the
+    organization row or the patient-transactional default."""
+
+    purpose = str(row["purpose"])
+    channel = cast(str | None, row["channel"])
+    domain_policy = cast(dict[str, object] | None, row["channel_policy"])
+    if channel is not None or domain_policy is not None:
+        if (
+            await notice_channel_policy(
+                session, organization_id=org, purpose=purpose, service_policy={}
+            )
+            is None
+        ):
+            return None
+        return {"channels": [channel]} if channel is not None else domain_policy
+    return await notice_channel_policy(
+        session, organization_id=org, purpose=purpose, service_policy={}
+    )
 
 
 async def _write_task(
@@ -491,16 +620,18 @@ async def _write_task(
     step_id: UUID,
 ) -> tuple[UUID | None, str | None]:
     purpose = str(row["purpose"])
-    expires_at = cast(datetime, row["expires_at"])
-    channel_policy = await notice_channel_policy(
-        session, organization_id=org, purpose=purpose, service_policy={}
-    )
+    expires_at = cast(datetime | None, row["expires_at"])
+    channel_policy = await _task_channel_policy(session, org, row)
     if channel_policy is None:
         return None, "purpose_disabled"
     context = (
         fresh_context
         if fresh_context is not None
         else cast(dict[str, object], row["render_context"])
+    )
+    context = {**context, **cast(dict[str, object], row["render_extra"])}
+    dedupe_key = cast(str | None, row["task_dedupe_key"]) or (
+        f"{row['task_dedupe_prefix']}:{step_id}:v1"
     )
     try:
         await validate_recipient_and_contact_point(
@@ -517,13 +648,13 @@ async def _write_task(
                 contact_point_id=None,
                 purpose=purpose,
                 source_kind=str(row["task_source_kind"]),
-                source_id=step_id,
+                source_id=cast(UUID | None, row["task_source_id"]) or step_id,
                 channel_policy=channel_policy,
                 template_key=str(row["template_key"]),
                 template_version=1,
                 render_context=context,
-                dedupe_key=f"{row['task_dedupe_prefix']}:{step_id}:v1",
-                not_before=None,
+                dedupe_key=dedupe_key,
+                not_before=cast(datetime, row["due_at"]) if row["task_not_before"] else None,
                 expires_at=expires_at,
             ),
         )

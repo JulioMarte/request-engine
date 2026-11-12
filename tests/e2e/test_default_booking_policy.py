@@ -213,26 +213,34 @@ async def test_equilibrado_lifecycle_and_booking_origin_in_render_context(
     assert chat_confirmation[0]["channel_policy"]["channels"] == ["whatsapp", "email"]
 
     for reservation in (by_chat, by_staff):
-        # No separate reminder; one attendance request the day before that doubles as it.
-        assert world.tasks(reservation["id"], "appointment_reminder") == []
-        (request,) = world.tasks(reservation["id"], "attendance_confirmation_request")
+        # No separate reminder; one attendance request the day before that doubles as it
+        # (a planned step until its moment, N1), and no call: the default call delay
+        # (60 min after the question) is planned, voice stays off until switched on.
+        assert world.steps(reservation["id"], "appointment_reminder") == []
+        (request,) = world.steps(reservation["id"], "attendance_confirmation_request")
         start = datetime.fromisoformat(reservation["start_at"])
         assert request["expires_at"] == start
-        assert (start - request["not_before"]).total_seconds() == 1440 * 60
+        assert (start - request["due_at"]).total_seconds() == 1440 * 60
+        assert request["task_dedupe_key"] == (
+            f"reservation:{reservation['id']}:attendance-request:{start.isoformat()}:v1"
+        )
+    await world.fire_steps(e2e_session_factory, by_chat["id"], "attendance_confirmation_request")
     (chat_request,) = world.tasks(by_chat["id"], "attendance_confirmation_request")
     assert chat_request["render_context"]["booked_via"] == "inbound_contact"
+    assert chat_request["expires_at"] == datetime.fromisoformat(by_chat["start_at"])
 
-    # Replaying every fact creates nothing new (render_context is part of the identity).
-    before = e2e_admin_conn.execute(
-        "SELECT count(*) FROM request_engine.communication_tasks WHERE organization_id = %s",
-        (sandbox.organization_id,),
-    ).fetchone()
+    # Replaying every fact creates nothing new (no task, no step).
+    def counts() -> tuple[object, ...] | None:
+        return e2e_admin_conn.execute(
+            "SELECT (SELECT count(*) FROM request_engine.communication_tasks "
+            "WHERE organization_id = %s), (SELECT count(*) FROM "
+            "request_engine.notification_steps WHERE organization_id = %s)",
+            (sandbox.organization_id, sandbox.organization_id),
+        ).fetchone()
+
+    before = counts()
     await world.replay_all(e2e_session_factory)
-    after = e2e_admin_conn.execute(
-        "SELECT count(*) FROM request_engine.communication_tasks WHERE organization_id = %s",
-        (sandbox.organization_id,),
-    ).fetchone()
-    assert before == after
+    assert counts() == before
 
 
 _DISPLAY_NAME_SQL: dict[str, LiteralString] = {
@@ -320,6 +328,7 @@ async def test_appointment_notice_words_name_service_professional_place_and_pati
         by_chat = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
         for_sofia = await book_appointment(client, slots[1], sofia, "staff", None)
         await world.drain(e2e_session_factory)
+        await world.fire_steps(e2e_session_factory)
 
     # Independent oracle: the seeded owner rows, read directly.
     service = _display_name(e2e_admin_conn, "offerings", sandbox.offering_id)
@@ -358,6 +367,7 @@ async def test_appointment_notice_words_null_for_two_resources_and_no_address(
         slots = await appointment_slots(client, sandbox)
         booked = await book_appointment(client, slots[0], world.ana, "staff", None)
         await world.drain(e2e_session_factory)
+        await world.fire_steps(e2e_session_factory)
 
     # Precondition really holds: the appointment holds the doctor and the room.
     held = e2e_admin_conn.execute(

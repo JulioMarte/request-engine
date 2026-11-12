@@ -498,6 +498,18 @@ for _destination, _reason, _ids in (
         ("communications_purposes_list",),
     ),
     (
+        "business-app-communications-settings-runtime-api",
+        (
+            "The business's delivery settings (channels it uses, the unanswered-attendance "
+            "call delay; later senders per purpose) set from the business app's assistant "
+            "settings (design notificaciones genéricas N1/N3); not part of this admin panel"
+        ),
+        (
+            "communications_delivery_settings_read",
+            "communications_delivery_settings_replace",
+        ),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

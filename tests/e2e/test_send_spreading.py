@@ -192,32 +192,30 @@ async def test_reminders_and_attendance_requests_go_early_never_late(
         ]
         await world.drain(e2e_session_factory)
 
-    planned: dict[UUID, datetime] = {
-        cast(UUID, row[0]): cast(datetime, row[1])
-        for row in e2e_admin_conn.execute(
-            "SELECT id, not_before FROM request_engine.communication_tasks "
-            "WHERE organization_id = %s AND purpose = ANY(%s)",
+    # N1: each reminder / attendance request is a scheduler step whose fire action runs
+    # up to 15 min early (deterministic per step), never late; the task is written and
+    # dispatched when the step fires.
+    def fires() -> dict[UUID, tuple[datetime, datetime]]:
+        rows = e2e_admin_conn.execute(
+            "SELECT s.id, s.due_at, a.execute_at FROM request_engine.notification_steps s "
+            "JOIN request_engine.scheduled_actions a ON a.organization_id = s.organization_id "
+            "AND a.subject_kind = 'NotificationStep' AND a.subject_id = s.id "
+            "AND a.status = 'pending' WHERE s.organization_id = %s AND s.purpose = ANY(%s)",
             (org, ["appointment_reminder", "attendance_confirmation_request"]),
         ).fetchall()
-    }
+        return {cast(UUID, r[0]): (cast(datetime, r[1]), cast(datetime, r[2])) for r in rows}
+
+    planned = fires()
     assert len(planned) == 6  # 2 reminders + 1 attendance request per Reservation
     starts = {datetime.fromisoformat(r["start_at"]) for r in reservations}
     expected_planned = {
         start - timedelta(minutes=offset) for start in starts for offset in (1440, 60, 120)
     }
-    assert set(planned.values()) == expected_planned  # the planned instants stay exact
-    dispatched = {
-        **_dispatches(e2e_admin_conn, org, "appointment_reminder"),
-        **_dispatches(e2e_admin_conn, org, "attendance_confirmation_request"),
-    }
-    assert dispatched.keys() == planned.keys()
-    for task_id, at in dispatched.items():
-        assert planned[task_id] - timedelta(minutes=15) <= at <= planned[task_id]
+    assert {due for due, _ in planned.values()} == expected_planned  # exact instants
+    for due, at in planned.values():
+        assert due - timedelta(minutes=15) <= at <= due
         assert at >= before
-    assert len(set(dispatched.values()) - set(planned.values())) >= 4  # actually spread
+    assert sum(1 for due, at in planned.values() if at != due) >= 4  # actually spread
 
     await world.replay_all(e2e_session_factory)
-    assert {
-        **_dispatches(e2e_admin_conn, org, "appointment_reminder"),
-        **_dispatches(e2e_admin_conn, org, "attendance_confirmation_request"),
-    } == dispatched
+    assert fires() == planned  # a replay plans nothing new and moves nothing

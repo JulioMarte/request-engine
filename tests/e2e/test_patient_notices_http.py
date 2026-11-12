@@ -34,6 +34,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from notification_steps import fire_steps, planned_steps
 
 from request_engine.entrypoints.worker.outbox_runtime import (
     OutboxEvent,
@@ -279,6 +280,18 @@ class World:
     async def replay_all(self, sessions: SessionFactory) -> None:
         self.processed.clear()
         await self.drain(sessions)
+
+    def steps(self, source_id: object, purpose: str | None = None) -> list[dict[str, Any]]:
+        """Planned notification steps (reminders, attendance, call, recall) of a subject."""
+        return planned_steps(self.conn, self.sandbox.organization_id, source_id, purpose)
+
+    async def fire_steps(
+        self, sessions: SessionFactory, source_id: object | None = None, purpose: str | None = None
+    ) -> int:
+        """The planned steps' moments arrive (real fire handler and Booking guards)."""
+        return await fire_steps(
+            self.conn, sessions, self.sandbox.organization_id, source_id, purpose
+        )
 
 
 def notice_headers(token: str, contact: str | None, key: bool = False) -> dict[str, str]:
@@ -553,38 +566,46 @@ async def test_follow_up_recall_and_overview(
             ),
         )
 
+    def recall_steps(visit: UUID) -> list[tuple[Any, ...]]:
+        """(step status, template, due, render_context, fire instant, spread seconds)."""
+        return [
+            tuple(row)
+            for row in e2e_admin_conn.execute(
+                "SELECT s.status, s.template_key, s.due_at, o.render_context, a.execute_at, "
+                "s.dispatch_spread_seconds FROM request_engine.notification_steps s "
+                "JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id "
+                "JOIN request_engine.scheduled_actions a ON a.subject_id = s.id "
+                "WHERE o.source_kind = 'ReservationFollowUp' AND o.source_id = %s "
+                "ORDER BY s.created_at",
+                (visit,),
+            ).fetchall()
+        ]
+
     juan_visit = world.past_visit(world.juan, hours_ago=1)
     await check_in(juan_visit)
     await world.drain(e2e_session_factory)
-    recall = world.tasks(juan_visit, "follow_up_due")
+    # N1: the recall is a planned scheduler step until its moment (no task yet).
+    assert world.tasks(juan_visit, "follow_up_due") == []
+    recall = recall_steps(juan_visit)
     assert len(recall) == 1
     checked_in = e2e_admin_conn.execute(
         "SELECT checked_in_at FROM request_engine.reservation_attendance WHERE reservation_id = %s",
         (juan_visit,),
     ).fetchone()
     assert checked_in is not None
-    assert recall[0]["status"] == "pending"
-    assert recall[0]["template_key"] == "follow_up_due"
-    assert recall[0]["not_before"] == checked_in[0] + timedelta(days=180)
-    context = recall[0]["render_context"]
+    status, template, due_at, context, fire_at, spread = recall[0]
+    due = checked_in[0] + timedelta(days=180)
+    assert (status, template, due_at) == ("planned", "follow_up_due", due)
     assert context["follow_up_after_days"] == 180
     assert datetime.fromisoformat(context["last_visit_at"]) == checked_in[0]
     assert context["offering_id"] == str(sandbox.offering_id)
     assert context["timezone"] == TZ
     assert "start_at" not in context
-    action = e2e_admin_conn.execute(
-        "SELECT sa.execute_at FROM request_engine.scheduled_actions sa "
-        "JOIN request_engine.communication_tasks t ON t.id = sa.subject_id "
-        "WHERE t.source_id = %s AND t.purpose = 'follow_up_due' AND sa.status = 'pending'",
-        (juan_visit,),
-    ).fetchone()
-    # The recall's due instant stays exact (not_before above); the dispatch leaves
-    # within its anti-ban window after it (INV-SEND-SPREAD-001: 0-60 min).
-    assert action is not None
-    due = checked_in[0] + timedelta(days=180)
-    assert due <= action[0] <= due + timedelta(minutes=60)
+    # The recall's due instant stays exact; the task it writes then dispatches within
+    # its anti-ban window after it (INV-SEND-SPREAD-001: 0-60 min).
+    assert (fire_at, spread) == (due, 3600)
     await world.replay_all(e2e_session_factory)
-    assert len(world.tasks(juan_visit, "follow_up_due")) == 1
+    assert len(recall_steps(juan_visit)) == 1
 
     async with client_with_actors(e2e_session_factory, world.actors) as client:
         slots = await appointment_slots(client, sandbox)
@@ -595,6 +616,7 @@ async def test_follow_up_recall_and_overview(
         await check_in(ana_visit)
         await world.drain(e2e_session_factory)
         assert world.tasks(ana_visit, "follow_up_due") == []
+        assert recall_steps(ana_visit) == []
 
         # Overview: Juan sees his upcoming appointment and his last visit, nothing of Ana.
         juan_next = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
@@ -620,4 +642,5 @@ async def test_follow_up_recall_and_overview(
 
         # Juan books the return visit himself: the pending recall is withdrawn.
         await world.drain(e2e_session_factory)
-        assert [t["status"] for t in world.tasks(juan_visit, "follow_up_due")] == ["cancelled"]
+        assert [step[0] for step in recall_steps(juan_visit)] == ["cancelled"]
+        assert world.tasks(juan_visit, "follow_up_due") == []

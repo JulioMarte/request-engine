@@ -18,6 +18,7 @@ from request_engine.modules.communications.domain.delivery_policy import (
     DeliveryPolicy,
     is_patient_transactional_default,
     parse_delivery_policy,
+    patient_transactional_channel_policy,
 )
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
 
@@ -96,3 +97,24 @@ async def count_disabled_purposes(
             )
         ).scalar_one(),
     )
+
+
+async def notice_channel_policy(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    purpose: str,
+    service_policy: dict[str, object],
+) -> dict[str, object] | None:
+    """Channel policy for an engine notice without a task-level policy of its own: an
+    organization row wins (disabled = None, create nothing; enabled = the sentinel so
+    dispatch resolves the organization's channels), else the domain's (service) policy,
+    else the patient-transactional default."""
+
+    row = await read_purpose_row(session, organization_id=organization_id, purpose=purpose)
+    if row is not None:
+        return patient_transactional_channel_policy() if row["enabled"] is True else None
+    channels = service_policy.get("channels")
+    if isinstance(channels, list) and channels:
+        return service_policy
+    return patient_transactional_channel_policy()

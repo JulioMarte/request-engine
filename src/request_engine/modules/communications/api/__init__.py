@@ -6,6 +6,9 @@ from request_engine.modules.communications.adapters.db.channel_configuration_rea
 from request_engine.modules.communications.adapters.db.communication_summary_reader import (
     PostgresCommunicationSummaryReader,
 )
+from request_engine.modules.communications.adapters.db.delivery_settings_store import (
+    PostgresDeliverySettingsStore,
+)
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     PostgresNotificationScheduler,
 )
@@ -29,6 +32,9 @@ from request_engine.modules.communications.adapters.db.third_party_consent_inten
 )
 from request_engine.modules.communications.api.channel_policy_router import (
     create_channel_policy_router,
+)
+from request_engine.modules.communications.api.delivery_settings_router import (
+    create_delivery_settings_router,
 )
 from request_engine.modules.communications.api.errors import communications_error_handler
 from request_engine.modules.communications.api.quiet_hours_router import (
@@ -91,6 +97,12 @@ def install_http(
     app.include_router(
         create_quiet_hours_router(
             handler=quiet_hours, reader=quiet_hours, actor_resolver=actor_resolver
+        )
+    )
+    app.include_router(
+        create_delivery_settings_router(
+            handler=PostgresDeliverySettingsStore(session_factory),
+            actor_resolver=actor_resolver,
         )
     )
     app.include_router(

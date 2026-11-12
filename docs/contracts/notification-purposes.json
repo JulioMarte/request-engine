@@ -299,6 +299,105 @@
       }
     },
     {
+      "key": "attendance_confirmation_call",
+      "category": "reminders",
+      "priority": 30,
+      "default_channels": [
+        "voice"
+      ],
+      "allowed_channels": [
+        "whatsapp",
+        "sms",
+        "email",
+        "phone",
+        "voice"
+      ],
+      "replyable": true,
+      "reply_kind": "reservation",
+      "quiet_hours": "shift",
+      "description": "Phone call when the attendance question got no reply (voice, optional step; only for businesses with calls switched on in the engine's delivery settings).",
+      "render_context_schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "reservation_id",
+          "start_at",
+          "end_at",
+          "call_after_minutes"
+        ],
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "booked_via": {
+            "type": "string",
+            "enum": [
+              "inbound_contact",
+              "business"
+            ]
+          },
+          "booked_by_contact": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "service_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resource_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "location_address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patient_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "call_after_minutes": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    {
       "key": "slot_offer_available",
       "category": "transactional",
       "priority": 40,

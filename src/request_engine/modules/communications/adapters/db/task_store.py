@@ -293,3 +293,39 @@ def communication_task_from_json(data: dict[str, object]) -> CommunicationTask:
 
 def _json(value: dict[str, object]) -> str:
     return json.dumps(value, default=str, sort_keys=True, separators=(",", ":"))
+
+
+async def cancel_pending_tasks(
+    session: AsyncSession, organization_id: UUID, task_ids: tuple[UUID, ...]
+) -> None:
+    """Cancel already locked pending tasks and their pending dispatch actions."""
+
+    if not task_ids:
+        return
+    await session.execute(
+        text(
+            """
+            UPDATE request_engine.communication_tasks
+            SET status = 'cancelled', revision = revision + 1,
+                updated_at = clock_timestamp()
+            WHERE organization_id = :organization_id
+              AND id = ANY(CAST(:task_ids AS uuid[]))
+              AND status = 'pending'
+            """
+        ),
+        {"organization_id": organization_id, "task_ids": [str(value) for value in task_ids]},
+    )
+    await session.execute(
+        text(
+            """
+            UPDATE request_engine.scheduled_actions
+            SET status = 'cancelled', updated_at = clock_timestamp()
+            WHERE organization_id = :organization_id
+              AND owner_module = 'communications'
+              AND subject_kind = 'CommunicationTask'
+              AND subject_id = ANY(CAST(:task_ids AS uuid[]))
+              AND status = 'pending'
+            """
+        ),
+        {"organization_id": organization_id, "task_ids": [str(value) for value in task_ids]},
+    )

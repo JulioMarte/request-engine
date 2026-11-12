@@ -27,6 +27,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
+from notification_steps import fire_steps
 
 from request_engine.modules.booking.adapters.db.lifecycle_reader import (
     PostgresReservationLifecycleReader,
@@ -204,6 +205,7 @@ async def test_staff_move_an_appointment_to_the_right_patient(
         snapshot = await lifecycle.get_lifecycle_snapshot(org, UUID(rid))
         assert snapshot is not None
         await intent.reconcile_reservation_notifications(snapshot, source_event_id=uuid4())
+        await fire_steps(conn, e2e_session_factory, org, rid, "appointment_reminder")
         assert conn.execute(
             "SELECT recipient_party_id FROM request_engine.communication_tasks "
             "WHERE source_id = %s AND purpose = 'appointment_reminder' AND status = 'pending'",
@@ -303,6 +305,8 @@ async def test_staff_move_an_appointment_to_the_right_patient(
     snapshot = await lifecycle.get_lifecycle_snapshot(org, UUID(rid))
     assert snapshot is not None and snapshot.subject_party_id == ana
     await intent.reconcile_reservation_notifications(snapshot, source_event_id=uuid4())
+    # Pedro's planned reminder generation was stopped; Ana's fires for her.
+    await fire_steps(conn, e2e_session_factory, org, rid, "appointment_reminder")
     reminders = conn.execute(
         "SELECT recipient_party_id, status FROM request_engine.communication_tasks "
         "WHERE source_id = %s AND purpose = 'appointment_reminder' ORDER BY created_at",

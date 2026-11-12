@@ -24,7 +24,7 @@ reads rows; it never writes the outcome under test.
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -41,13 +41,18 @@ from request_engine.modules.communications.adapters.db.notification_scheduler im
     NotificationStepFire,
     PostgresNotificationScheduler,
 )
+from request_engine.modules.communications.adapters.worker.delivery_outcome_events import (
+    DeliveryOutcomeEventHandler,
+)
 from request_engine.modules.communications.contracts.notification_programs import (
     DueVerdict,
     OccurrenceRequest,
     ProgramStep,
 )
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+from request_engine.platform.events.provider_events import ProviderEventLease
 from request_engine.platform.scheduling.postgres import ScheduledActionLease
+from request_engine.platform.worker.runtime import RejectedWorkError
 
 pytestmark = [pytest.mark.postgres, pytest.mark.invariant, pytest.mark.contract]
 
@@ -176,7 +181,7 @@ def _arrive(conn: PgConnection, step_id: UUID) -> ScheduledActionLease:
 
     conn.execute(
         "UPDATE request_engine.notification_steps SET due_at = clock_timestamp() "
-        "- interval '1 minute' WHERE id = %s",
+        "- interval '1 minute', fire_at = NULL WHERE id = %s",
         (step_id,),
     )
     claim = uuid4()
@@ -502,3 +507,245 @@ async def test_the_fire_waits_for_a_concurrent_domain_change_and_then_skips(
         domain.close()
     assert _steps(admin_conn, occurrence)[0][3:5] == ("skipped", "subject_closed")
     assert _tasks(admin_conn, world) == []
+
+
+# --- N1 step conditions: pinned channel, reply signal, early spread, catch-up ---------
+
+_QUESTION_AND_CALL = (
+    ProgramStep("attendance_confirmation_request", offset_minutes=-120),
+    ProgramStep(
+        "attendance_confirmation_call",
+        offset_minutes=-60,
+        optional=True,
+        channel="voice",
+        unless_replied=True,
+        render_extra={"call_after_minutes": 60},
+    ),
+)
+
+
+def _switch_voice(conn: PgConnection, world: World, enabled: bool) -> None:
+    principal = _uuid(
+        conn,
+        "INSERT INTO request_engine.principals (organization_id, principal_kind, "
+        "external_subject) VALUES (%s, 'human', %s) RETURNING id",
+        (world.organization_id, f"owner-{uuid4().hex}"),
+    )
+    conn.execute(
+        "INSERT INTO request_engine.organization_delivery_settings (organization_id, "
+        "settings, updated_by_principal_id) VALUES (%s, %s::jsonb, %s) "
+        "ON CONFLICT (organization_id) DO UPDATE SET settings = EXCLUDED.settings",
+        (
+            world.organization_id,
+            json.dumps({"channels": {"voice": {"enabled": enabled}}}),
+            principal,
+        ),
+    )
+
+
+async def _hand_over(sessions: SessionFactory, conn: PgConnection, world: World, task: UUID) -> str:
+    """The real dispatch prepares the delivery; the provider then accepts it (SQL stands
+    in for the provider's answer). Returns the delivery's provider idempotency key."""
+
+    async with tenant_transaction(sessions, world.organization_id) as session:
+        work = await prepare_dispatch(
+            session,
+            organization_id=world.organization_id,
+            communication_task_id=task,
+            configured_provider_keys=("webhook",),
+        )
+    assert work.send_request is not None
+    conn.execute(
+        "UPDATE request_engine.communication_deliveries SET status = 'accepted' WHERE id = %s",
+        (work.delivery_id,),
+    )
+    return work.send_request.provider_idempotency_key
+
+
+async def _report_reply(
+    sessions: SessionFactory, world: World, payload: dict[str, object], provider: str = "webhook"
+) -> None:
+    await DeliveryOutcomeEventHandler(sessions)(
+        ProviderEventLease(
+            id=uuid4(),
+            organization_id=world.organization_id,
+            claim_token=uuid4(),
+            provider_key=provider,
+            connection_key="channels",
+            provider_event_id=f"reply-{uuid4().hex}",
+            payload_hash="x",
+            payload=payload,
+            attempt_count=1,
+            lease_until=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_call_step_is_skipped_while_voice_is_off_and_never_written(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    anchor = _now(admin_conn) + timedelta(days=2)
+    occurrence = await _open(command_session_factory, _request(world, anchor, _QUESTION_AND_CALL))
+    question, call = (cast(UUID, s[0]) for s in _steps(admin_conn, occurrence))
+    fire = _fire(command_session_factory)
+    await fire.handle(_arrive(admin_conn, question))
+    (task,) = (cast(UUID, row[0]) for row in _tasks(admin_conn, world))
+    await _hand_over(command_session_factory, admin_conn, world, task)
+    # No settings row: voice is off by default.
+    await fire.handle(_arrive(admin_conn, call))
+    assert [s[3:5] for s in _steps(admin_conn, occurrence)] == [
+        ("created", None),
+        ("skipped", "channel_disabled"),
+    ]
+    assert len(_tasks(admin_conn, world)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_reported_reply_skips_the_call_and_silence_places_it_on_voice(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    fire = _fire(command_session_factory)
+    outcomes: list[tuple[Any, ...]] = []
+    for replies in (True, False):
+        world = _world(admin_conn)
+        _switch_voice(admin_conn, world, True)
+        anchor = _now(admin_conn) + timedelta(days=2)
+        occurrence = await _open(
+            command_session_factory, _request(world, anchor, _QUESTION_AND_CALL)
+        )
+        question, call = (cast(UUID, s[0]) for s in _steps(admin_conn, occurrence))
+        await fire.handle(_arrive(admin_conn, question))
+        (task,) = (cast(UUID, row[0]) for row in _tasks(admin_conn, world))
+        key = await _hand_over(command_session_factory, admin_conn, world, task)
+        if replies:
+            reply: dict[str, object] = {
+                "event_type": "reply_received",
+                "dedupe_key": key,
+                "received_at": _now(admin_conn).isoformat(),
+                "provider_message_id": "wamid.REPLY1",
+            }
+            await _report_reply(command_session_factory, world, reply)
+            await _report_reply(command_session_factory, world, reply)  # replay: one fact
+            # Another provider key never resolves this delivery (tenant + provider scope).
+            other = {**reply, "provider_message_id": "wamid.OTHER"}
+            await _report_reply(command_session_factory, world, other, "other")
+            assert admin_conn.execute(
+                "SELECT count(*) FROM request_engine.communication_replies "
+                "WHERE organization_id = %s",
+                (world.organization_id,),
+            ).fetchone() == (1,)
+        await fire.handle(_arrive(admin_conn, call))
+        outcomes.append(tuple(_steps(admin_conn, occurrence)[1][3:5]))
+        if not replies:
+            call_task = admin_conn.execute(
+                "SELECT channel_policy, render_context->>'call_after_minutes' "
+                "FROM request_engine.communication_tasks WHERE organization_id = %s "
+                "AND purpose = 'attendance_confirmation_call'",
+                (world.organization_id,),
+            ).fetchone()
+            assert call_task == ({"channels": ["voice"]}, "60")
+    assert outcomes == [("skipped", "replied"), ("created", None)]
+
+
+@pytest.mark.asyncio
+async def test_a_call_with_no_question_handed_over_has_nothing_to_answer(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    _switch_voice(admin_conn, world, True)
+    anchor = _now(admin_conn) + timedelta(days=2)
+    occurrence = await _open(command_session_factory, _request(world, anchor, _QUESTION_AND_CALL))
+    question, call = (cast(UUID, s[0]) for s in _steps(admin_conn, occurrence))
+    fire = _fire(command_session_factory)
+    await fire.handle(_arrive(admin_conn, question))  # written, never handed to a provider
+    await fire.handle(_arrive(admin_conn, call))
+    assert _steps(admin_conn, occurrence)[1][3:5] == ("skipped", "nothing_to_answer")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"received_at": "2026-11-12T10:00:00+00:00", "provider_message_id": "m"},
+        {"dedupe_key": "k", "received_at": "yesterday", "provider_message_id": "m"},
+        {"dedupe_key": "k", "received_at": "2026-11-12T10:00:00", "provider_message_id": "m"},
+        {"dedupe_key": "k", "received_at": "2026-11-12T10:00:00+00:00"},
+    ],
+)
+async def test_a_malformed_reply_report_is_rejected_as_typed_poison(
+    admin_conn: PgConnection, command_session_factory: SessionFactory, payload: dict[str, object]
+) -> None:
+    world = _world(admin_conn)
+    with pytest.raises(RejectedWorkError):
+        await _report_reply(
+            command_session_factory, world, {"event_type": "reply_received", **payload}
+        )
+
+
+@pytest.mark.asyncio
+async def test_early_spread_fires_before_due_never_late_and_keeps_explicit_identity(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    anchor = _now(admin_conn) + timedelta(days=3)
+    steps = tuple(
+        ProgramStep(
+            "appointment_reminder",
+            offset_minutes=-minutes,
+            early_spread=timedelta(minutes=15),
+            render_extra={"minutes_before": minutes},
+            dedupe_key=f"proof:{world.subject_id}:reminder:{minutes}:v1",
+        )
+        for minutes in (1440, 600, 300, 120, 60)
+    )
+    request = replace(
+        _request(world, anchor, steps), task_source_id=world.subject_id, task_not_before=True
+    )
+    occurrence = await _open(command_session_factory, request)
+    rows = admin_conn.execute(
+        "SELECT s.id, s.due_at, COALESCE(s.fire_at, s.due_at), a.execute_at "
+        "FROM request_engine.notification_steps s JOIN request_engine.scheduled_actions a "
+        "ON a.subject_id = s.id WHERE s.occurrence_id = %s ORDER BY s.ordinal",
+        (occurrence,),
+    ).fetchall()
+    # Independent oracle: anchor - minutes, and at most 15 minutes earlier.
+    assert [row[1] for row in rows] == [
+        anchor - timedelta(minutes=m) for m in (1440, 600, 300, 120, 60)
+    ]
+    for _, due, fire_at, execute_at in rows:
+        assert due - timedelta(minutes=15) <= fire_at <= due
+        assert execute_at == fire_at
+    assert any(fire_at != due for _, due, fire_at, _ in rows)  # actually spread
+
+    first = cast(UUID, rows[0][0])
+    await _fire(command_session_factory).handle(_arrive(admin_conn, first))
+    task = admin_conn.execute(
+        "SELECT source_id, dedupe_key, render_context->>'minutes_before', not_before "
+        "FROM request_engine.communication_tasks WHERE organization_id = %s",
+        (world.organization_id,),
+    ).fetchone()
+    assert task is not None
+    assert task[:3] == (world.subject_id, f"proof:{world.subject_id}:reminder:1440:v1", "1440")
+    assert task[3] is not None  # the nominal instant (moved to now by the arrival helper)
+
+
+@pytest.mark.asyncio
+async def test_a_catch_up_step_already_due_fires_now_and_open_ended_has_no_deadline(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    attended = _now(admin_conn) - timedelta(days=40)
+    steps = (ProgramStep("follow_up_due", offset_days=30, catch_up=True, open_ended=True),)
+    occurrence = await _open(command_session_factory, _request(world, attended, steps))
+    ((step_id, _, _, status, _, _, due_at),) = _steps(admin_conn, occurrence)
+    assert status == "planned"
+    assert due_at > attended + timedelta(days=30)  # moved to "now", not dropped
+    assert admin_conn.execute(
+        "SELECT expires_at FROM request_engine.notification_steps WHERE id = %s", (step_id,)
+    ).fetchone() == (None,)
+    late = _request(
+        world, attended, (ProgramStep("follow_up_due", offset_days=30),), generation="2"
+    )
+    assert _steps(admin_conn, await _open(command_session_factory, late)) == []

@@ -286,6 +286,19 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
         reply=_RES,
     ),
     _spec(
+        "attendance_confirmation_call",
+        _R,
+        30,
+        "Phone call when the attendance question got no reply (voice, optional step; "
+        "only for businesses with calls switched on in the engine's delivery settings).",
+        _schema(
+            {**_LIFECYCLE, "call_after_minutes": _INT},
+            (*_LIFECYCLE_REQUIRED, "call_after_minutes"),
+        ),
+        reply=_RES,
+        default_channels=("voice",),
+    ),
+    _spec(
         "slot_offer_available",
         _T,
         40,

@@ -19,15 +19,15 @@ from sqlalchemy import text
 
 from request_engine.modules.booking.contracts.closure_offers import ClosureOfferNoticeRequest
 from request_engine.modules.booking.contracts.patient_notices import ReservationNotice
-from request_engine.modules.communications.adapters.db.patient_notice_intent import (
+from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     notice_channel_policy,
-    notice_render_context,
 )
-from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
-    cancel_pending_tasks,
+from request_engine.modules.communications.adapters.db.patient_notice_intent import (
+    notice_render_context,
 )
 from request_engine.modules.communications.adapters.db.task_store import (
     CommunicationTaskIntent,
+    cancel_pending_tasks,
     insert_or_reuse_communication_task,
     validate_recipient_and_contact_point,
 )

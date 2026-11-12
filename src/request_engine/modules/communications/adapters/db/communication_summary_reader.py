@@ -3,8 +3,9 @@
 Counts the tenant's CommunicationTasks whose scheduled send time
 (``COALESCE(not_before, created_at)``) falls in ``[window_start, window_end)``, by
 purpose, task status and the status of the task's latest delivery attempt
-(``not_attempted`` when none exists). Contents, recipients and render contexts are
-never returned.
+(``not_attempted`` when none exists). Notification-scheduler steps still planned (N1)
+count as ``pending`` / ``not_attempted`` at their due instant. Contents, recipients and
+render contexts are never returned.
 """
 
 from collections import defaultdict
@@ -33,9 +34,10 @@ class PostgresCommunicationSummaryReader:
                     await session.execute(
                         text(
                             """
+                            SELECT purpose, task_status, delivery_status, count(*) AS n
+                            FROM (
                             SELECT t.purpose, t.status AS task_status,
-                                   COALESCE(latest.status, 'not_attempted') AS delivery_status,
-                                   count(*) AS n
+                                   COALESCE(latest.status, 'not_attempted') AS delivery_status
                             FROM request_engine.communication_tasks t
                             LEFT JOIN LATERAL (
                                 SELECT d.status
@@ -48,6 +50,20 @@ class PostgresCommunicationSummaryReader:
                             WHERE t.organization_id = :organization_id
                               AND COALESCE(t.not_before, t.created_at) >= :window_start
                               AND COALESCE(t.not_before, t.created_at) < :window_end
+                            UNION ALL
+                            -- Scheduler steps not fired yet (N1): their task does not
+                            -- exist until the step fires; they count as a pending,
+                            -- not attempted send at their due instant (as the eager
+                            -- appointment tasks did before).
+                            SELECT s.purpose, 'pending', 'not_attempted'
+                            FROM request_engine.notification_steps s
+                            JOIN request_engine.notification_occurrences o
+                              ON o.organization_id = s.organization_id
+                             AND o.id = s.occurrence_id
+                            WHERE s.organization_id = :organization_id
+                              AND s.status = 'planned' AND o.status = 'active'
+                              AND s.due_at >= :window_start AND s.due_at < :window_end
+                            ) counted
                             GROUP BY 1, 2, 3
                             ORDER BY 1, 2, 3
                             """

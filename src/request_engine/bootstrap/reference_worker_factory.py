@@ -59,10 +59,17 @@ from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     PostgresReservationLifecycleScheduling,
 )
 from request_engine.modules.booking.adapters.db.notice_reader import (
+    PostgresAppointmentStepGuard,
     PostgresFollowUpRecallGuard,
     PostgresReservationNoticeReader,
 )
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
+from request_engine.modules.communications.adapters.db.appointment_due_checks import (
+    FOLLOW_UP_SOURCE_KIND,
+    RESERVATION_SOURCE_KIND,
+    FollowUpStepDueCheck,
+    ReservationStepDueCheck,
+)
 from request_engine.modules.communications.adapters.db.closure_offer_intent import (
     PostgresClosureOfferNoticeIntent,
     PostgresWhatsAppWarningProbe,
@@ -278,7 +285,11 @@ def create_worker() -> WorkerProcess:
             ).handlers(),
             **PaymentNoticeWithdrawHandler(PostgresPaymentNoticeIntent(domain_sessions)).handlers(),
         },
-        notification_due_checks={RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck()},
+        notification_due_checks={
+            RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck(),
+            RESERVATION_SOURCE_KIND: ReservationStepDueCheck(PostgresAppointmentStepGuard()),
+            FOLLOW_UP_SOURCE_KIND: FollowUpStepDueCheck(PostgresFollowUpRecallGuard()),
+        },
         payment_notice_factory=lambda factory: PaymentNoticeScheduledHandler(
             PaymentNoticeComposition(
                 work=PostgresReceivableNoticeWork(factory),

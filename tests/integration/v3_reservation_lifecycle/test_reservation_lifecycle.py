@@ -497,11 +497,25 @@ async def test_lifecycle_replay_keeps_one_generation_of_notifications_and_no_sho
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchall()
-    assert len(task_rows) == 4
-    assert all(row[1] == "pending" for row in task_rows)
-    assert [row[0] for row in task_rows].count("appointment_reminder") == 2
-    assert [row[0] for row in task_rows].count("appointment_confirmation") == 1
-    assert [row[0] for row in task_rows].count("attendance_confirmation_request") == 1
+    # The confirmation is written at once; reminders, the attendance request and the
+    # unanswered-attendance call are planned steps of ONE occurrence (N1).
+    assert [tuple(row) for row in task_rows] == [("appointment_confirmation", "pending")]
+    step_rows = admin_conn.execute(
+        """
+        SELECT s.purpose, s.status, o.status
+        FROM request_engine.notification_steps s
+        JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+        WHERE o.organization_id = %s AND o.source_kind = 'Reservation' AND o.source_id = %s
+        ORDER BY s.due_at
+        """,
+        (fixture.organization_id, fixture.reservation_id),
+    ).fetchall()
+    assert [tuple(row) for row in step_rows] == [
+        ("appointment_reminder", "planned", "active"),
+        ("attendance_confirmation_request", "planned", "active"),
+        ("attendance_confirmation_call", "planned", "active"),
+        ("appointment_reminder", "planned", "active"),
+    ]
     scheduled_count = admin_conn.execute(
         """
         SELECT count(*)
@@ -515,7 +529,8 @@ async def test_lifecycle_replay_keeps_one_generation_of_notifications_and_no_sho
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchone()
-    assert scheduled_count == (5,)
+    # no-show work + the confirmation dispatch + four step fire actions
+    assert scheduled_count == (6,)
 
 
 @pytest.mark.asyncio

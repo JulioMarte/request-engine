@@ -1,7 +1,9 @@
 # Notification purposes and programs (N0, N1)
 
-Status: **N0 implemented; N1 implemented for payment reminders (receivables) only.**
-Migrations `0038_notification_purposes`, `0039_notification_programs`. Product design:
+Status: **N0 and N1 implemented** (payment reminders, appointment reminders, attendance
+requests, the unanswered-attendance call and follow-up recalls run on the scheduler).
+Migrations `0038_notification_purposes`, `0039_notification_programs`,
+`0040_appointment_programs`. Product design:
 `request-engine-app/docs/planes/notificaciones-genericas.md` (owner, 2026-11-12).
 Owner module: `communications`. Guarantees: `INV-NOTIFICATION-PURPOSE-001`,
 `INV-NOTIFICATION-PROGRAM-001`. Proofs: `tests/db/test_notification_purpose_catalog.py`,
@@ -137,81 +139,165 @@ their old code path (`receivable_notice_work.py`, `payment_notice_intent.py`,
 migration may drop them once no `planned` legacy row remains (the furthest one is at most
 due date + 300 days).
 
-## Not migrated in this phase (and why)
+### Step options added in 0040
 
-* **Appointment reminders / attendance requests and follow-up recalls** still use
-  `reservation_lifecycle_intent.py` and `patient_notice_intent.py`. They already behave as
-  state-based ladders (the Booking snapshot's offsets, recomputed on every lifecycle fact,
-  with stale-task cancellation and the follow-up dispatch guard), but they write their
-  tasks **when the booking is reconciled** (pending, `not_before` = the instant) while the
-  scheduler writes a task **when the step fires**. Moving them changes when tasks exist
-  (summary counts, ~10 PostgreSQL suites assert the eager shape) and needs Booking to
-  implement `SubjectDueCheck` for `Reservation` (generation = start + subject change).
-  Planned path: (1) Booking `SubjectDueCheck` for `Reservation` (confirmed, same start,
-  same subject) and for the follow-up visit (the existing `FollowUpRecallGuard` SQL);
-  (2) lifecycle reconcile opens an occurrence (program `appointments.reminders`, steps =
-  `reminders_before_minutes` → `appointment_reminder` with `offset_minutes = -m`, the
-  attendance request → `attendance_confirmation_request`, `expires_after = null`,
-  template/early-spread kept), confirmation stays immediate; (3) keep the dedupe keys
-  `reservation:{id}:reminder:{m}:{start}…:v1` by letting the occurrence carry a per-step
-  dedupe key template (one more column), so tasks already pending keep converging; (4)
-  rewrite the eager-shape assertions. Not done here: it is a separate, reviewable change.
-* **Closure offers** keep their own pacing (`closure-offers.md`): their steps depend on
-  answers and on held capacity (offer → answer window → call list), which is a small
-  workflow with branches, not a relative ladder; forcing it into programs would break the
-  "no branches" limit.
-* **`ReminderPlan`** (`daily_times`, unused by any product flow) stays as is, API
-  unchanged. Path: N6's recurring anchor generator opens one occurrence per period
-  (subscription, membership, daily medication) through this same contract; then
-  `ReminderPlan` is re-expressed as a recurring program and its own occurrence chain is
-  retired in a contract step.
+`ProgramStep` (contract) gained, all optional and stored on the step row / frozen program:
 
-## Unanswered attendance → call (design only; the sweeper stays)
+| field | effect |
+|---|---|
+| `early_spread` (≤ 1 h) | the fire action runs up to that much BEFORE `due_at` (deterministic per step id, never before planning, never late); stored as `notification_steps.fire_at` |
+| `catch_up` | a step whose instant already passed at open fires now instead of being dropped |
+| `open_ended` | no delivery deadline (`expires_at` NULL) |
+| `channel` | the task is pinned to that one channel (`{"channels": [channel]}`); skipped `channel_disabled` when the business switched the channel off (delivery settings) |
+| `unless_replied` | skipped `replied` when a reply was reported for a delivery of an earlier step (by `due_at`) of the same occurrence; `nothing_to_answer` when no earlier step's delivery reached `accepted`/`delivered` |
+| `render_extra` | ≤ 8 scalar keys merged into the task's render_context (`minutes_before`, `call_after_minutes`) |
+| `dedupe_key` | the task's explicit dedupe key (domains keeping historical keys) |
 
-Today `apps/channels` (`notices/calls.ts` `sweepUnanswered`) calls a patient who did not
-answer the attendance question within the business's `confirmation_call_after_minutes`.
-It runs outside the engine's quiet hours and fatigue guard. Moving it into a program step
-(`channel = voice`, condition "no reply yet") needs a **reply signal the engine trusts**,
-which does not exist: replies live only in channels (`conversations.last_inbound_at`,
-`pending_reminder`). Building it safely needs:
+`OccurrenceRequest` gained `task_source_id` (default the step id), `task_not_before`
+(the task records the step's `due_at` as `not_before`), `channel_policy` (the domain's
+policy used as is; an organization row can still switch the purpose off) and
+`sender_hint` (N3). `MAX_OFFSET_DAYS` is now 3660 (follow-up recalls up to 10 years).
 
-1. a signed channels → engine report, e.g. `POST /v1/communications/tasks/{task_id}/reply`
-   (new capability for the channels service principal, idempotent by the provider
-   message id, carrying `received_at` and the delivery id it answers), recorded as a
-   fact on the CommunicationTask (`replied_at`);
-2. a step condition `unless_replied_to: <ordinal>` evaluated in the fire transaction
-   (reads `replied_at` of the earlier step's task);
-3. a `voice` transport in channels for engine tasks (today calls are placed by channels'
-   own runner);
-4. quiet hours and the fatigue guard then apply as to any step (the call step would be
-   `optional`).
+Skip reasons at fire, in order: the owner's reason, `window_closed`, `channel_disabled`,
+`replied` / `nothing_to_answer`, the `PreferenceCheck` (N2), `fatigue_limited`
+(optional steps), then `purpose_disabled`, `recipient_unavailable`, `dedupe_conflict`.
 
-Until (1)–(3) exist the sweeper stays in channels. No engine change was made for it.
+The owner dashboard (`communications_summary_read`) counts still-planned steps of active
+occurrences as `pending` / `not_attempted` at their `due_at`, so the counts keep their
+pre-N1 meaning (eager appointment tasks used to be counted the same way).
 
-## Seams left for N2 / N3 / N6
+### Appointments on the scheduler (0040)
 
-* `PreferenceCheck.refusal(tx, organization_id, recipient_party_id, purpose)` is called
-  before every step writes a task; `NotificationStepFire(preference_check=…)` — nothing
-  is wired yet.
-* `sender_hint` columns on `notification_steps` and `communication_tasks` (nullable,
-  ignored by dispatch).
-* Recurring anchors: any generator opens occurrences through `open_occurrence` with its
-  own `source_kind`, a generation per period and a registered `SubjectDueCheck`.
+`reservation_lifecycle_intent.py` (after each lifecycle fact, own transaction):
 
-## What other repos must change
+* **confirmation**: still written at once (unchanged task, dedupe
+  `reservation:{id}:confirmation:{start}{subject}:v1`);
+* program **`appointments.reminders`**, subject `Reservation` + reservation id, generation
+  `"{start_iso}|{subject_party_id}|{subject_changed_at_iso or -}"`, anchor = start:
+  * `appointment_reminder` per `reminders_before_minutes` (largest first, at most 10),
+    exact offset, `early_spread = 15 min`, `render_extra.minutes_before`, dedupe
+    `reservation:{id}:reminder:{m}:{start}{subject}:v1`;
+  * `attendance_confirmation_request` at `attendance_request_before_minutes`, early
+    spread 15 min, dedupe `reservation:{id}:attendance-request:{start}{subject}:v1`;
+  * **`attendance_confirmation_call`** (new purpose, `reminders`, priority 30, default
+    `voice`, reply kind `reservation`) at question + `attendance_call_after_minutes`
+    (delivery settings, default 60, frozen at planning) when that is still before the
+    start: `optional`, `channel = voice`, `unless_replied`,
+    `render_extra.call_after_minutes`, dedupe
+    `reservation:{id}:attendance-call:{start}{subject}:v1`;
+  * every step expires at the start; tasks are `source_kind = Reservation`,
+    `source_id` = reservation id, `not_before` = nominal instant, the service channel
+    policy, template = purpose, the same render_context as before (frozen at planning);
+* not confirmed / already started / no channels: `stop_occurrences(reason =
+  reservation_not_live)`; cancellation: `reservation_cancelled`; no steps: `no_steps`;
+  a new start or subject: new generation (old one `superseded`, its planned steps,
+  fire actions and still-pending tasks cancelled);
+* the stale-pending cancellation of tasks (`_cancel_stale_pending_for_reservation`) is
+  unchanged: it covers tasks written eagerly before 0040 and step tasks alike.
+
+`SubjectDueCheck` for `Reservation` = `ReservationStepDueCheck` wrapping Booking's
+`PostgresAppointmentStepGuard` (Communications-owned port `AppointmentStepGuard`): locks
+the Reservation `FOR UPDATE`; reasons `not_found`, `not_confirmed`, `moved`,
+`subject_changed`, `started`. Because the lifecycle reconcile runs after Booking's commit
+(Outbox), this re-check is what keeps a step from sending between a cancel/move and its
+lifecycle fact.
+
+Program **`appointments.follow_up`** (`patient_notice_intent.py`): subject
+`ReservationFollowUp` + visit reservation id, generation `original` or
+`restored:{released reservation id}`, anchor = the attended (check-in) instant, one step
+`follow_up_due` at `offset_days = follow_up_after_days`, `catch_up`, `open_ended`,
+dispatch spread 60 min, dedupe the historical `reservation:{visit}:follow-up:v1` /
+`…:follow-up:restored:{released}:v1`. Due check: Booking's `FollowUpRecallGuard`
+("return visit pending": `follow_up_superseded`); the dispatch-time guard stays.
+`withdraw_superseded_follow_ups` also stops active follow-up occurrences
+(`follow_up_superseded`); a "live recall" now includes an active follow-up occurrence.
+
+Deliberate, documented behavior changes:
+
+* tasks for reminders / attendance / recalls exist only from the step's moment (planned
+  steps are visible in `notification_steps`; the dashboard counts them as pending);
+* the early-spread offset is seeded by the step id instead of the task id (same
+  window, same "never late" rule);
+* a purpose switched off by the organization AFTER booking now also stops reminders not
+  yet fired (skipped `purpose_disabled`); a task already written keeps delivering;
+* a service policy change between two lifecycle facts with the same start and subject
+  no longer re-plans (the generation froze the steps), like receivables;
+* a restored recall already due records `not_before` = the fire instant (was the past
+  nominal due date).
+
+Rollout: pending eager tasks written before 0040 keep their own dispatch actions; when a
+lifecycle fact re-plans the same appointment, the step for the same dedupe key reuses
+it (identical render) or is skipped `dedupe_conflict` (render changed): never a second
+send.
+
+### Reply signal (apps/channels to the engine)
+
+Through the existing signed provider-event callback (no new route, no capability):
+`POST /v1/provider-events/{provider_key}/{connection_key}` with
+`{"provider_event_id": "channels:<sha256(dedupe_key)[:40]>:reply_received",
+"payload": {"event_type": "reply_received", "dedupe_key": "<delivery provider idempotency
+key>", "delivery_id": "<uuid>", "received_at": "<ISO 8601 with offset or Z>",
+"provider_message_id": "<the REPLY's message id>"}}` (exactly what apps/channels
+commit 80e50b9 sends).
+
+* At least one of `dedupe_key` / `delivery_id`; the delivery is resolved only within
+  the callback's authenticated organization AND provider_key (`dedupe_key` match OR
+  `delivery_id` match); unknown: durable no-op (logged).
+* Recorded in `communication_replies` (one row per delivery x provider message id,
+  `ON CONFLICT DO NOTHING`); the task is not changed.
+* Malformed (no identity, naive or unparsable `received_at`, empty message id, bad
+  delivery id): the provider event is rejected as typed poison (`reply_report_*`),
+  never retried.
+* HTTP answers are the callback's: `202` recorded, `200` replay of the same id and
+  payload, `409 provider_event_conflict` same id with another payload (a second reply to
+  the same delivery under channels' one-id-per-delivery scheme: harmless, the first
+  reply already counts), `401`, `413`, `422 invalid_provider_event`.
+* Payloads without `event_type` keep meaning a delivery outcome (unchanged).
+
+### Delivery settings (voice on/off, call delay)
+
+`GET|PUT /v1/communications/delivery-settings`: operationIds
+`communications_delivery_settings_read` (`communications.read_configuration`, query
+`authority_party_id`, `Cache-Control: no-store`) and
+`communications_delivery_settings_replace` (`communications.configure`,
+`Idempotency-Key`, body `{authority_party_id, expected_revision, channels:
+{"<whatsapp|sms|email|phone|voice>": {"enabled": bool}}, attendance_call_after_minutes:
+5-1440 | null}`; PUT replaces the whole document, channels not named take their
+default). Both need the `operations.manage_profile` Representation of the business Party
+(like quiet hours); the agent reaches them only under a staff delegation
+(`communications.configure` is a delegated `reversible_write`). View: `{configured,
+revision, channels: {all five: {enabled}}, attendance_call_after_minutes}`. Errors:
+`409 revision_conflict` (`details.aggregate_kind = OrganizationDeliverySettings`,
+`expected_revision`, `current_revision`), `403 capability_required` /
+`operational_authority_required`, `422` validation. Absent row (revision 0): every
+channel on except **voice (off)**, call delay 60.
+
+**How the engine learns that a business has calls off:** from this document. Voice is
+off by default, so the engine never creates a call task for a business until someone
+switches voice on here. apps/channels must mirror its `calls_enabled` /
+`confirmation_call_after_minutes` into this PUT and turn its own `sweepUnanswered` off
+for that business at the same moment (both running would call twice). The ordinary
+dispatch ladder does not consult the channel switches yet (only pinned steps do).
+
+## Closure offers keep their own pacing
+
+`closure-offers.md`: offer, answer window, call list depend on answers and on held
+capacity: a small workflow with branches, not a relative ladder; forcing it into
+programs would break the "no branches" limit. Unchanged.
+
+## What other repos must change (N1)
 
 **apps/channels**
 
-* Replace its hand-copied purpose lists (`RESERVATION_PURPOSES`, payment purpose checks,
-  voice purposes, quiet/fatigue assumptions) with a generated module built from
-  `request-engine/docs/contracts/notification-purposes.json` (or read
-  `GET /v1/communications/purposes` with a service principal holding
-  `communications.read_configuration`). `reply_kind` tells how to link a reply
-  (`reservation` → `render_context.reservation_id`, `payment` → `receivable_id`).
-* Payment reminder tasks: no change (same `source_kind`, dedupe shape, template keys and
-  render keys). `source_id` is now a notification step id instead of a
-  `receivable_notices` id; channels never read it.
-* Keep `sweepUnanswered` until the reply signal above exists.
+* Regenerate its purpose module from `docs/contracts/notification-purposes.json` (new
+  `attendance_confirmation_call`, reply kind `reservation`, default channel `voice`).
+* A `voice` transport for engine tasks (`channel = "voice"`, `destination` = the phone
+  contact point, `content.template_key = attendance_confirmation_call`,
+  `render_context` = the appointment words + `call_after_minutes`).
+* Mirror the owner's call switch into `communications_delivery_settings_replace` and
+  stop `sweepUnanswered` for businesses whose voice is on in the engine.
+* Reply signal: already sent (commit 80e50b9) with exactly the shape above.
+* Appointment reminder / attendance tasks: same `source_kind`, `source_id`, dedupe,
+  template and render keys as before; they are simply created at their moment.
 
-**request-engine-agent**: no change required. It may read the catalog for categories
-when N2 adds opt-outs by chat.
+**request-engine-agent**: no change required.

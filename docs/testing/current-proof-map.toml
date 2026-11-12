@@ -1221,3 +1221,13 @@ evidence = ["invariant"]
 guarantee = "INV-NOTIFICATION-PROGRAM-001"
 path = "tests/db/test_notification_program_scheduler.py"
 evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/modules/communications/test_reply_signal_and_delivery_settings.py"
+evidence = ["contract"]

@@ -34,6 +34,8 @@ class ChannelPolicyPurpose(StrEnum):
     APPOINTMENT_CONFIRMATION = "appointment_confirmation"
     APPOINTMENT_REMINDER = "appointment_reminder"
     ATTENDANCE_CONFIRMATION_REQUEST = "attendance_confirmation_request"
+    # N1 (migration 0040): the unanswered-attendance call as an engine step.
+    ATTENDANCE_CONFIRMATION_CALL = "attendance_confirmation_call"
     SLOT_OFFER_AVAILABLE = "slot_offer_available"
     OPERATIONAL_RECOVERY_IMPACT = "operational_recovery_impact"
     OPERATIONAL_RECOVERY_RESCHEDULED = "operational_recovery_rescheduled"

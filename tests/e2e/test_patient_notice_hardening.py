@@ -78,6 +78,9 @@ from request_engine.modules.catalog.adapters.db.operational_profile_commands imp
 from request_engine.modules.catalog.application.commands.set_location_hours_exception import (
     SetLocationHoursExceptionCommand,
 )
+from request_engine.modules.communications.adapters.db.communication_summary_reader import (
+    PostgresCommunicationSummaryReader,
+)
 from request_engine.modules.communications.adapters.db.delivery_store import (
     DeliveryWorkKind,
     prepare_dispatch,
@@ -246,7 +249,42 @@ class PipelineWorld(World):
         return handled
 
     def recalls(self, visit: UUID) -> list[dict[str, Any]]:
-        return self.tasks(visit, "follow_up_due")
+        """Every recall generation of a visit, oldest first (N1).
+
+        A recall is a scheduler step until its moment and a task afterwards: its status
+        is the task's once written, else ``pending`` while the step is planned and the
+        step's own status after (``cancelled`` when withdrawn, ``skipped``). ``not_before``
+        is the nominal due instant either way.
+        """
+
+        rows = self.conn.execute(
+            """
+            SELECT COALESCE(t.status,
+                            CASE s.status WHEN 'planned' THEN 'pending' ELSE s.status END),
+                   COALESCE(t.dedupe_key, s.task_dedupe_key),
+                   COALESCE(t.not_before, s.due_at),
+                   COALESCE(t.render_context, o.render_context),
+                   o.recipient_party_id, s.id, t.id
+              FROM request_engine.notification_steps s
+              JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+              LEFT JOIN request_engine.communication_tasks t
+                ON t.id = s.communication_task_id
+             WHERE o.organization_id = %s AND o.source_kind = 'ReservationFollowUp'
+               AND o.source_id = %s
+             ORDER BY s.created_at
+            """,
+            (self.sandbox.organization_id, visit),
+        ).fetchall()
+        keys = (
+            "status",
+            "dedupe_key",
+            "not_before",
+            "render_context",
+            "recipient_party_id",
+            "step_id",
+            "task_id",
+        )
+        return [dict(zip(keys, row, strict=True)) for row in rows]
 
     async def redeliver(self, sessions: SessionFactory, event_ids: list[UUID]) -> None:
         """Hand already-processed Outbox facts to the worker again (retry/replay)."""
@@ -374,23 +412,41 @@ async def test_disabled_appointment_purposes_create_nothing_and_never_fail_the_w
         created_ids = world.outbox_ids("reservation.created.v1")
         assert created_ids and set(created_ids) <= set(world.publisher.published)
         assert world.tasks(juan["id"], "appointment_confirmation") == []
+        (reminder,) = world.steps(juan["id"], "appointment_reminder")
+        # Its moment arrives while reminders are on: the task is written, with the
+        # local clock for quiet hours (Location timezone).
+        await world.fire_steps(e2e_session_factory, juan["id"], "appointment_reminder")
         reminders = world.tasks(juan["id"], "appointment_reminder")
         assert [t["status"] for t in reminders] == ["pending"]
-        # Local clock for quiet hours (Location timezone) travels with lifecycle tasks.
         assert reminders[0]["render_context"]["timezone"] == "America/Santo_Domingo"
+        assert reminders[0]["dedupe_key"] == reminder["task_dedupe_key"]
 
-        # Reminders switched off later: the reminder created before keeps its frozen
+        # Reminders switched off later: the reminder written before keeps its frozen
         # snapshot and survives a replay of every fact (in-flight tasks keep delivering).
         world.disable("appointment_reminder")
         await world.replay_all(e2e_session_factory)
         assert [t["status"] for t in world.tasks(juan["id"], "appointment_reminder")] == ["pending"]
 
-        # A reschedule makes that reminder stale (cancelled) and creates no new one.
+        # A reschedule makes that reminder stale (cancelled); the new appointment's
+        # reminder step is skipped when it fires because the purpose is off (N1: the
+        # switch is read at the step's moment), so no new task is ever written.
         juan = await reschedule_appointment(client, juan, slots[2], "staff", None)
         await world.drain(e2e_session_factory)
         assert [t["status"] for t in world.tasks(juan["id"], "appointment_reminder")] == [
             "cancelled"
         ]
+        await world.fire_steps(e2e_session_factory, juan["id"], "appointment_reminder")
+        assert [t["status"] for t in world.tasks(juan["id"], "appointment_reminder")] == [
+            "cancelled"
+        ]
+        skipped = e2e_admin_conn.execute(
+            "SELECT s.status, s.skip_reason FROM request_engine.notification_steps s "
+            "JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id "
+            "WHERE o.source_id = %s AND o.status <> 'stopped' "
+            "AND s.purpose = 'appointment_reminder'",
+            (UUID(juan["id"]),),
+        ).fetchall()
+        assert [tuple(row) for row in skipped] == [("skipped", "purpose_disabled")]
         assert world.tasks(juan["id"], "appointment_confirmation") == []
 
         # Slot offers switched off while a waitlist candidate exists: the release worker
@@ -477,17 +533,17 @@ async def test_withdrawn_recall_returns_when_the_return_visit_is_cancelled(
         assert restored["not_before"] == due_at
         assert restored["render_context"]["restored"] is True
         assert restored["recipient_party_id"] == world.juan
-        dispatch = e2e_admin_conn.execute(
-            "SELECT execute_at FROM request_engine.scheduled_actions "
-            "WHERE organization_id = %s AND subject_kind = 'CommunicationTask' "
-            "AND action_type = 'dispatch_task' AND status = 'pending' AND subject_id = ("
-            "  SELECT id FROM request_engine.communication_tasks "
-            "  WHERE organization_id = %s AND dedupe_key = %s)",
-            (world.sandbox.organization_id, world.sandbox.organization_id, restored["dedupe_key"]),
+        fire = e2e_admin_conn.execute(
+            "SELECT a.execute_at, s.dispatch_spread_seconds, s.expires_at "
+            "FROM request_engine.scheduled_actions a "
+            "JOIN request_engine.notification_steps s ON s.id = a.subject_id "
+            "WHERE a.subject_kind = 'NotificationStep' AND a.status = 'pending' "
+            "AND s.id = %s",
+            (restored["step_id"],),
         ).fetchone()
-        # Due date plus the recall's anti-ban offset (INV-SEND-SPREAD-001: 0-60 min).
-        assert dispatch is not None
-        assert due_at <= dispatch[0] <= due_at + timedelta(minutes=60)
+        # The step fires at the due date and its task dispatches 0-60 min after
+        # (INV-SEND-SPREAD-001); a recall has no deadline.
+        assert fire == (due_at, 3600, None)
 
         # Replaying every fact restores nothing twice.
         await world.replay_all(e2e_session_factory)
@@ -558,6 +614,8 @@ async def test_dispatch_cancels_a_recall_made_stale_by_a_racing_booking(
     visit = world.seeded_visit(world.juan, 1, {"slot_step_minutes": 30})
     await world.check_in(e2e_session_factory, visit)
     await world.drain(e2e_session_factory)
+    # The recall's moment arrives (N1): the step fires and writes the pending task.
+    assert await world.fire_steps(e2e_session_factory, visit, "follow_up_due") == 1
     recall_row = e2e_admin_conn.execute(
         "SELECT id FROM request_engine.communication_tasks "
         "WHERE organization_id = %s AND source_id = %s AND purpose = 'follow_up_due'",
@@ -835,14 +893,13 @@ async def test_replayed_booking_fact_of_an_earlier_visit_keeps_the_later_visit_r
     assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == [
         ("pending", f"reservation:{visit}:follow-up:v1")
     ]
-    pending_dispatch = e2e_admin_conn.execute(
-        "SELECT count(*) FROM request_engine.scheduled_actions sa "
-        "JOIN request_engine.communication_tasks t ON t.id = sa.subject_id "
-        "WHERE t.organization_id = %s AND t.source_id = %s AND t.purpose = 'follow_up_due' "
-        "AND sa.action_type = 'dispatch_task' AND sa.status = 'pending'",
-        (world.sandbox.organization_id, visit),
+    # Its moment still comes: one pending fire action for the recall step.
+    pending_fire = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.scheduled_actions "
+        "WHERE subject_kind = 'NotificationStep' AND subject_id = %s AND status = 'pending'",
+        (world.recalls(visit)[0]["step_id"],),
     ).fetchone()
-    assert pending_dispatch == (1,)
+    assert pending_fire == (1,)
 
     # A genuinely later appointment of the same service still withdraws it.
     async with client_with_actors(e2e_session_factory, world.actors) as client:
@@ -967,3 +1024,97 @@ async def test_replayed_booking_fact_of_a_no_show_keeps_the_restored_recall(
     await world.replay_all(e2e_session_factory)
     assert [(t["status"], t["dedupe_key"]) for t in world.recalls(visit)] == restored
     assert world.no_show_actions(later) == completed
+
+
+APPOINTMENT_STEPS_POLICY: dict[str, object] = {
+    "slot_step_minutes": 30,
+    "communications": {
+        "confirmation": True,
+        "reminders_before_minutes": [60],
+        "channel_policy": {"channels": ["whatsapp"]},
+    },
+    "attendance": {"confirmation_required": True, "attendance_request_before_minutes": 240},
+}
+
+
+@pytest.mark.asyncio
+async def test_appointment_steps_ask_booking_at_their_moment_and_follow_each_generation(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """N1: an appointment step re-checks Booking when it fires (cancelled or moved before
+    the lifecycle fact was processed -> skipped, nothing written); the lifecycle fact
+    then stops the old generation and plans the new one. Planned steps count in the
+    owner's dashboard as pending, not attempted."""
+
+    world = PipelineWorld(e2e_admin_conn, "apptsteps")
+    world.set_policy(APPOINTMENT_STEPS_POLICY, revision=1)
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, world.sandbox)
+        juan = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+        ana = await book_appointment(client, slots[1], world.ana, "agent", ANA)
+        await world.drain(e2e_session_factory)
+        start = datetime.fromisoformat(juan["start_at"])
+        # Independent oracle: start - 240 (question), - 180 (call, default 60 min after),
+        # - 60 (reminder).
+        assert [(s["purpose"], s["due_at"]) for s in world.steps(juan["id"])] == [
+            ("attendance_confirmation_request", start - timedelta(minutes=240)),
+            ("attendance_confirmation_call", start - timedelta(minutes=180)),
+            ("appointment_reminder", start - timedelta(minutes=60)),
+        ]
+        summary = await PostgresCommunicationSummaryReader(e2e_session_factory).summarize(
+            world.sandbox.organization_id, start - timedelta(days=1), start
+        )
+        reminders = {item.purpose: item for item in summary}["appointment_reminder"]
+        assert (reminders.total, reminders.by_task_status, reminders.by_delivery_status) == (
+            2,
+            {"pending": 2},
+            {"not_attempted": 2},
+        )
+
+        # Cancelled, lifecycle fact not processed yet: the reminder's moment comes.
+        await cancel_appointment(client, juan, "staff", None)
+        await world.fire_steps(e2e_session_factory, juan["id"], "appointment_reminder")
+        # Moved, lifecycle fact not processed yet: the question's moment comes.
+        moved = await reschedule_appointment(client, ana, slots[3], "staff", None)
+        await world.fire_steps(e2e_session_factory, ana["id"], "attendance_confirmation_request")
+        reasons = e2e_admin_conn.execute(
+            "SELECT o.source_id, s.purpose, s.status, s.skip_reason "
+            "FROM request_engine.notification_steps s "
+            "JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id "
+            "WHERE o.organization_id = %s AND s.status = 'skipped' ORDER BY s.purpose",
+            (world.sandbox.organization_id,),
+        ).fetchall()
+        assert [tuple(row) for row in reasons] == [
+            (UUID(juan["id"]), "appointment_reminder", "skipped", "not_confirmed"),
+            (UUID(ana["id"]), "attendance_confirmation_request", "skipped", "moved"),
+        ]
+        assert world.tasks(juan["id"], "appointment_reminder") == []
+        assert world.tasks(ana["id"], "attendance_confirmation_request") == []
+
+        await world.drain(e2e_session_factory)
+    occurrences = e2e_admin_conn.execute(
+        "SELECT source_id, status, stop_reason FROM request_engine.notification_occurrences "
+        "WHERE organization_id = %s ORDER BY source_id, created_at",
+        (world.sandbox.organization_id,),
+    ).fetchall()
+    assert sorted(tuple(row) for row in occurrences) == sorted(
+        [
+            (UUID(juan["id"]), "stopped", "reservation_cancelled"),
+            (UUID(ana["id"]), "stopped", "superseded"),
+            (UUID(ana["id"]), "active", None),
+        ]
+    )
+    new_start = datetime.fromisoformat(moved["start_at"])
+    assert [s["due_at"] for s in world.steps(ana["id"])] == [
+        new_start - timedelta(minutes=240),
+        new_start - timedelta(minutes=180),
+        new_start - timedelta(minutes=60),
+    ]
+    pending_old_fires = e2e_admin_conn.execute(
+        "SELECT count(*) FROM request_engine.scheduled_actions a "
+        "JOIN request_engine.notification_steps s ON s.id = a.subject_id "
+        "JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id "
+        "WHERE o.organization_id = %s AND o.status = 'stopped' AND a.status = 'pending'",
+        (world.sandbox.organization_id,),
+    ).fetchone()
+    assert pending_old_fires == (0,)

@@ -131,6 +131,20 @@ _READS = (
         True,
         False,
     ),
+    (
+        "communications_purposes_list",
+        "/v1/communications/purposes",
+        "communications.read_configuration",
+        False,
+        False,
+    ),
+    (
+        "communications_delivery_settings_read",
+        "/v1/communications/delivery-settings",
+        "communications.read_configuration",
+        True,
+        False,
+    ),
 )
 
 
@@ -174,6 +188,23 @@ ADMINISTRATIVE_CONFIGURATION_HTTP_OPERATIONS = tuple(_read(*row) for row in _REA
                 "enabled": True,
                 "local_start": "21:00",
                 "local_end": "07:00",
+                "expected_revision": 0,
+            },
+        ),
+    ),
+    PublicHttpOperation(
+        "communications_delivery_settings_replace",
+        "PUT",
+        "/v1/communications/delivery-settings",
+        "communications.configure",
+        True,
+        True,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(
+            "/v1/communications/delivery-settings",
+            body={
+                "authority_party_id": PROBE_UUID,
+                "channels": {"voice": {"enabled": True}},
                 "expected_revision": 0,
             },
         ),

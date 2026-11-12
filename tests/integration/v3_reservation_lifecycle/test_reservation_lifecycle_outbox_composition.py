@@ -139,13 +139,10 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchall()
-    assert len(reservation_tasks) == 4
-    assert {row[0] for row in reservation_tasks} == {
-        "appointment_confirmation",
-        "appointment_reminder",
-        "attendance_confirmation_request",
-    }
-    assert all(row[1] == "pending" for row in reservation_tasks)
+    # N1: the confirmation is written at once; the reminders, the attendance request and
+    # the unanswered-attendance call are planned steps of one occurrence.
+    assert [tuple(row) for row in reservation_tasks] == [("appointment_confirmation", "pending")]
+    assert _step_states(admin_conn, fixture) == [("planned", "active", "pending")] * 4
 
     pending_before_cancel = admin_conn.execute(
         """
@@ -178,7 +175,7 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
     ).fetchall()
     assert pending_before_cancel == [
         ("booking", "Reservation", 1),
-        ("communications", "CommunicationTask", 4),
+        ("communications", "CommunicationTask", 1),
     ]
 
     commands = PostgresAttendanceCommands(session_factory)
@@ -238,7 +235,9 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchone()
-    assert cancelled_reservation_tasks == (4,)
+    assert cancelled_reservation_tasks == (1,)
+    # Every planned step, its fire action and the occurrence stop with the cancellation.
+    assert _step_states(admin_conn, fixture) == [("cancelled", "stopped", "cancelled")] * 4
 
     pending_reservation_actions = admin_conn.execute(
         """
@@ -366,3 +365,24 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         ),
     ).fetchone()
     assert recovery_counts == (1, 1, 1, 1, 1)
+
+
+def _step_states(conn: PgConnection, fixture: Any) -> list[tuple[Any, ...]]:
+    """(step status, occurrence status, fire action status) of the appointment steps."""
+
+    return [
+        tuple(row)
+        for row in conn.execute(
+            """
+            SELECT s.status, o.status, a.status
+            FROM request_engine.notification_steps s
+            JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+            JOIN request_engine.scheduled_actions a
+              ON a.subject_kind = 'NotificationStep' AND a.subject_id = s.id
+            WHERE o.organization_id = %s AND o.source_kind = 'Reservation'
+              AND o.source_id = %s
+            ORDER BY s.due_at
+            """,
+            (fixture.organization_id, fixture.reservation_id),
+        ).fetchall()
+    ]

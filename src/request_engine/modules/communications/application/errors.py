@@ -93,3 +93,16 @@ class QuietHoursRevisionConflict(CommunicationsError):
         )
         self.expected = expected
         self.actual = actual
+
+
+class SettingsRevisionConflict(CommunicationsError):
+    """A revisioned Communications document (delivery settings, a party's preferences)
+    changed since it was read."""
+
+    def __init__(self, aggregate_kind: str, expected: int, actual: int) -> None:
+        super().__init__(
+            f"{aggregate_kind} revision conflict: expected {expected}, current {actual}"
+        )
+        self.aggregate_kind = aggregate_kind
+        self.expected = expected
+        self.actual = actual

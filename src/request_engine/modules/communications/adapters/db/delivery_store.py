@@ -35,9 +35,7 @@ from request_engine.modules.communications.adapters.db.reconcile_scheduling impo
 from request_engine.modules.communications.adapters.db.reconcile_scheduling import (
     ensure_reconciliation,
 )
-from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
-    cancel_pending_tasks,
-)
+from request_engine.modules.communications.adapters.db.task_store import cancel_pending_tasks
 from request_engine.modules.communications.application.errors import (
     CommunicationDeliveryNotFound,
     CommunicationTaskNotFound,

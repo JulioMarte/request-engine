@@ -54,6 +54,8 @@ _PRE_N0_PURPOSES = {
     "payment_due_soon",
     "payment_due_today",
     "payment_overdue",
+    # N1 (migration 0040): the unanswered-attendance call step.
+    "attendance_confirmation_call",
 }
 
 

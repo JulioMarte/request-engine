@@ -362,3 +362,57 @@ class PostgresFollowUpRecallGuard:
                 )
             ).scalar_one_or_none()
         )
+
+
+class PostgresAppointmentStepGuard:
+    """Implements Communications' ``AppointmentStepGuard`` port (structurally) inside the
+    Communications step-fire transaction; wired by bootstrap. It locks the Reservation
+    row, the root every cancel / reschedule / subject change locks first, so a step
+    either sees the change or writes its task before the change commits (and the
+    lifecycle reconcile then stops it as a pending task)."""
+
+    async def appointment_step_refusal(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+        reservation_id: UUID,
+        start_at: datetime,
+        subject_party_id: UUID,
+        subject_changed_at: datetime | None,
+    ) -> str | None:
+        if not isinstance(transaction, AsyncSession):
+            raise TypeError("appointment step guard transaction must be an AsyncSession")
+        row = (
+            (
+                await transaction.execute(
+                    text(
+                        """
+                        SELECT status, lower(during) AS start_at, subject_party_id,
+                               subject_changed_at, lower(during) <= clock_timestamp()
+                                   AS started
+                          FROM request_engine.reservations
+                         WHERE organization_id = :organization_id AND id = :reservation_id
+                           FOR UPDATE
+                        """
+                    ),
+                    {"organization_id": organization_id, "reservation_id": reservation_id},
+                )
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return "not_found"
+        if row["status"] != "confirmed":
+            return "not_confirmed"
+        if row["start_at"] != start_at:
+            return "moved"
+        if (
+            row["subject_party_id"] != subject_party_id
+            or row["subject_changed_at"] != subject_changed_at
+        ):
+            return "subject_changed"
+        if row["started"]:
+            return "started"
+        return None

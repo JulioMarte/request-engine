@@ -97,6 +97,31 @@ class FollowUpRecallGuard(Protocol):
         ...
 
 
+class AppointmentStepGuard(Protocol):
+    """Fire-time re-check of an appointment notification step (Communications-owned
+    port, N1): Booking implements it (``PostgresAppointmentStepGuard``) and bootstrap
+    wires it, so Communications never imports Booking internals.
+
+    It locks the Reservation row ``FOR UPDATE`` (the same root a cancel, reschedule or
+    subject change locks first) and answers with a skip reason or None (still due).
+    """
+
+    async def appointment_step_refusal(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+        reservation_id: UUID,
+        start_at: datetime,
+        subject_party_id: UUID,
+        subject_changed_at: datetime | None,
+    ) -> str | None:
+        """``not_found``, ``not_confirmed``, ``moved`` (another start),
+        ``subject_changed`` (another patient or a later change), ``started`` (the
+        appointment already began) or None."""
+        ...
+
+
 class ClosureOfferNoticePort(Protocol):
     """The closure offer notice (T4): one per closure and appointment (dedupe key), the
     held times in ``render_context.alternatives``; a pending generic ``day_closed``
