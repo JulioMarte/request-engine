@@ -34,11 +34,12 @@ from request_engine.modules.communications.contracts.payment_notices import (
     PaymentNoticeRequest,
 )
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
+from request_engine.modules.communications.domain.purpose_catalog import BILLING_PURPOSE_KEYS
 from request_engine.modules.communications.domain.send_spreading import spread_later
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
 
-PAYMENT_PURPOSES = frozenset({"payment_due_soon", "payment_due_today", "payment_overdue"})
+PAYMENT_PURPOSES = BILLING_PURPOSE_KEYS
 # Many reminders share one planned minute (09:00): spread them over 10 minutes.
 _DISPATCH_SPREAD = timedelta(minutes=10)
 

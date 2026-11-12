@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import cast
 
 from request_engine.modules.communications.domain.errors import DeliveryConfigurationError
+from request_engine.modules.communications.domain.purpose_catalog import CATALOG_PURPOSE_KEYS
 
 _ENDPOINT_CHANNELS = {
     "email": "email",
@@ -24,7 +25,11 @@ PATIENT_TRANSACTIONAL_CONTACT_CHANNELS = ("whatsapp", "sms", "email")
 
 
 class ChannelPolicyPurpose(StrEnum):
-    """Closed vocabulary of purposes the communications module creates today."""
+    """Typed keys of the notification purpose catalog (``domain/purpose_catalog.py``).
+
+    The catalog is the single source of truth; this enum only gives code typed keys and
+    is checked against it at import time.
+    """
 
     APPOINTMENT_CONFIRMATION = "appointment_confirmation"
     APPOINTMENT_REMINDER = "appointment_reminder"
@@ -51,7 +56,9 @@ class ChannelPolicyPurpose(StrEnum):
     PAYMENT_OVERDUE = "payment_overdue"
 
 
-ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)
+ORGANIZATION_CHANNEL_PURPOSES = CATALOG_PURPOSE_KEYS
+if frozenset(item.value for item in ChannelPolicyPurpose) != CATALOG_PURPOSE_KEYS:
+    raise RuntimeError("ChannelPolicyPurpose drifted from the notification purpose catalog")
 
 
 def patient_transactional_channel_policy() -> dict[str, object]:

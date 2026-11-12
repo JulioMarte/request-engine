@@ -489,6 +489,15 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "channels-notification-catalog-runtime-api",
+        (
+            "The notification purpose catalog (categories, channels, quiet-hours behavior, "
+            "render_context schemas) apps/channels and the business app read; static engine "
+            "data, not business setup (design notificaciones genéricas N0)"
+        ),
+        ("communications_purposes_list",),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

@@ -224,7 +224,7 @@ def isolate_postgres_test_data(request: _FixtureRequest) -> Iterator[None]:
                       n.nspname = 'request_engine'
                       AND c.relname IN (
                           'initial_controller_policies', 'platform_owner_policies',
-                          'http_auth_admission_state'
+                          'http_auth_admission_state', 'notification_purposes'
                       )
                   )
                 ORDER BY n.nspname, c.relname

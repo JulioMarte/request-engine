@@ -27,8 +27,9 @@ from enum import StrEnum
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from request_engine.modules.communications.domain.delivery_policy import (
-    ORGANIZATION_CHANNEL_PURPOSES,
+from request_engine.modules.communications.domain.purpose_catalog import (
+    ALWAYS_SHIFT_PURPOSE_KEYS,
+    CATALOG_PURPOSE_KEYS,
 )
 from request_engine.modules.communications.domain.send_spreading import (
     QUIET_HOURS_RELEASE_SPREAD,
@@ -38,9 +39,10 @@ from request_engine.modules.communications.domain.send_spreading import (
 DEFAULT_QUIET_START = time(21, 0)
 DEFAULT_QUIET_END = time(7, 0)
 
-ALWAYS_SHIFT_PURPOSES = frozenset({"follow_up_due", "reservation_changed", "reservation_cancelled"})
-# Patient-facing purposes = the closed organization channel-policy vocabulary.
-PATIENT_PURPOSES = ORGANIZATION_CHANNEL_PURPOSES
+# Both read from the notification purpose catalog (``quiet_hours`` field).
+ALWAYS_SHIFT_PURPOSES = ALWAYS_SHIFT_PURPOSE_KEYS
+# Patient-facing purposes = every catalog purpose.
+PATIENT_PURPOSES = CATALOG_PURPOSE_KEYS
 
 
 class QuietHoursDecision(StrEnum):

@@ -75,6 +75,8 @@ EXPECTED_TABLE_EXCEPTIONS = {
     # S0b2 (§9.3): the party identity revision ledger is append-only for the
     # app role; UPDATE/DELETE are denied by grants and by the 0025 guard.
     "party_identity_revisions": (True, True, False, False, False, False, False),
+    # 0038: global notification purpose catalog, changed only by migrations.
+    "notification_purposes": (True, False, False, False, False, False, False),
     # Immutable/versioned facts: accepted 0001 ACLs deny table UPDATE. Separate
     # column-grant proofs cover the few explicitly mutable lifecycle columns.
     **dict.fromkeys(
