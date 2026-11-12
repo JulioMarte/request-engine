@@ -48,6 +48,9 @@ from request_engine.modules.queue.adapters.worker.queue_day import QueueDayRunti
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
 )
+from request_engine.modules.receivables.adapters.db.receivable_plans import (
+    PostgresReceivablePlans,
+)
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.events.provider_events import PostgresProviderEventWorker
 from request_engine.platform.observability.worker_telemetry import create_worker_telemetry
@@ -62,6 +65,7 @@ ReservationLifecycleHandlerFactory = Callable[[SessionFactory], ReservationLifec
 ClosureOfferHandlerFactory = Callable[[SessionFactory], ClosureOfferScheduledHandler]
 QueueTurnNoticeHandlerFactory = Callable[[SessionFactory], QueueTurnNoticeHandler]
 PaymentNoticeHandlerFactory = Callable[[SessionFactory], PaymentNoticeScheduledHandler]
+ReceivablePlansFactory = Callable[[SessionFactory], PostgresReceivablePlans]
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +95,7 @@ def build_worker_process(
     queue_turn_notices_factory: QueueTurnNoticeHandlerFactory | None = None,
     payment_notice_factory: PaymentNoticeHandlerFactory | None = None,
     notification_due_checks: Mapping[str, SubjectDueCheck] | None = None,
+    receivable_plans_factory: ReceivablePlansFactory | None = None,
 ) -> WorkerProcess:
     """Assemble production workers without crossing runtime credential boundaries."""
 
@@ -145,6 +150,11 @@ def build_worker_process(
             domain_session_factory,
             notification_due_checks or {},
             preference_check=PostgresPreferenceCheck(),
+        ),
+        receivable_plans=(
+            receivable_plans_factory(domain_session_factory)
+            if receivable_plans_factory is not None
+            else None
         ),
     )
 

@@ -104,4 +104,80 @@ RECEIVABLE_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
         TenantIsolationMode.CONTEXTUAL,
         HttpProbe("/v1/receivables/reminder-policy", body={"expected_revision": 0}),
     ),
+    # Recurring charge plans (N6, migration 0044); proven in test_receivable_plans_http.py.
+    PublicHttpOperation(
+        "receivables.plan_create",
+        "POST",
+        "/v1/receivables/plans",
+        "receivables.manage",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            "/v1/receivables/plans",
+            body={
+                "party_id": PROBE_UUID,
+                "amount": "10.00",
+                "currency": "DOP",
+                "concept": "probe",
+                "rrule": "FREQ=MONTHLY;COUNT=1",
+                "start_date": "2030-01-07",
+            },
+        ),
+    ),
+    PublicHttpOperation(
+        "receivables.plan_upsert",
+        "PUT",
+        "/v1/receivables/plans/by-ref/{external_ref}",
+        "receivables.ingest",
+        True,
+        True,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(
+            "/v1/receivables/plans/by-ref/PLAN-PROBE-1",
+            body={
+                "customer": {"phone": "+18095550100"},
+                "amount": "10.00",
+                "currency": "DOP",
+                "concept": "probe",
+                "rrule": "FREQ=MONTHLY;COUNT=1",
+                "start_date": "2030-01-07",
+            },
+        ),
+    ),
+    PublicHttpOperation(
+        "receivables.plans_list",
+        "GET",
+        "/v1/receivables/plans",
+        "receivables.read",
+        False,
+        False,
+        TenantIsolationMode.FILTERED,
+        HttpProbe("/v1/receivables/plans"),
+    ),
+    PublicHttpOperation(
+        "receivables.plan_read",
+        "GET",
+        "/v1/receivables/plans/{plan_id}",
+        "receivables.read",
+        False,
+        False,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(f"/v1/receivables/plans/{PROBE_UUID}"),
+    ),
+    *(
+        PublicHttpOperation(
+            f"receivables.plan_{action}",
+            "POST",
+            f"/v1/receivables/plans/{{plan_id}}/{action}",
+            "receivables.manage",
+            True,
+            True,
+            TenantIsolationMode.NOT_FOUND,
+            HttpProbe(
+                f"/v1/receivables/plans/{PROBE_UUID}/{action}", body={"expected_revision": 1}
+            ),
+        )
+        for action in ("pause", "resume", "cancel")
+    ),
 )

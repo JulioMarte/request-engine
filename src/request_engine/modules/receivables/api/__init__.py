@@ -11,10 +11,14 @@ from request_engine.modules.communications.contracts.notification_programs impor
 from request_engine.modules.receivables.adapters.db.receivable_commands import (
     PostgresReceivableCommands,
 )
+from request_engine.modules.receivables.adapters.db.receivable_plans import (
+    PostgresReceivablePlans,
+)
 from request_engine.modules.receivables.adapters.db.receivable_reader import (
     PostgresReceivableReader,
 )
 from request_engine.modules.receivables.api.errors import add_receivable_error_handlers
+from request_engine.modules.receivables.api.plan_routes import add_plan_routes
 from request_engine.modules.receivables.api.routes import add_receivable_routes
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.context import ActorContext
@@ -34,6 +38,12 @@ def install_http(
 
     add_receivable_error_handlers(app)
     router = APIRouter(prefix="/v1/receivables", tags=["receivables"])
+    # Plan routes first: their literal "/plans" paths precede "/{receivable_id}".
+    add_plan_routes(
+        router,
+        plans=PostgresReceivablePlans(session_factory, reminder_scheduler, preferences),
+        authenticated_actor=authenticated_actor,
+    )
     add_receivable_routes(
         router,
         commands=PostgresReceivableCommands(session_factory, reminder_scheduler, preferences),

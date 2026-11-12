@@ -48,6 +48,11 @@ from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SLOT_OFFER_EXPIRY_ACTION_VERSION,
     SlotOfferExpiryScheduledHandler,
 )
+from request_engine.modules.receivables.adapters.db.receivable_plans import (
+    PLAN_GENERATE_ACTION,
+    PLAN_GENERATE_ACTION_VERSION,
+    PostgresReceivablePlans,
+)
 from request_engine.modules.receivables.contracts.notices import (
     PAYMENT_NOTICE_ACTION_VERSION,
     PAYMENT_NOTICE_SEND_ACTION,
@@ -65,6 +70,7 @@ def build_scheduled_action_router(
     closure_offers: ClosureOfferScheduledHandler | None = None,
     payment_notices: PaymentNoticeScheduledHandler | None = None,
     notification_steps: NotificationStepFire | None = None,
+    receivable_plans: PostgresReceivablePlans | None = None,
 ) -> ScheduledActionRouter:
     handlers = {
         ("booking", NO_SHOW_ACTION_TYPE, NO_SHOW_ACTION_VERSION): no_show.handle,
@@ -100,5 +106,9 @@ def build_scheduled_action_router(
     if notification_steps is not None:
         handlers[("communications", NOTIFICATION_STEP_ACTION, NOTIFICATION_STEP_ACTION_VERSION)] = (
             notification_steps.handle
+        )
+    if receivable_plans is not None:
+        handlers[("receivables", PLAN_GENERATE_ACTION, PLAN_GENERATE_ACTION_VERSION)] = (
+            receivable_plans.handle
         )
     return ScheduledActionRouter(handlers)

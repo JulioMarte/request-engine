@@ -1,6 +1,6 @@
 # Receivables and payment reminders (E2)
 
-Status: **implemented in the engine** (migrations `0036_receivables`,
+Status: **implemented in the engine** (migrations `0036_receivables`, `0044_receivable_plans` (N6 plans),
 `0037_tenant_controller_v18`). Product design: `request-engine-app/docs/planes/
 agente-de-equipo-y-cobros.md` §5 (owner, 2026-11-12). Owner module: `receivables`.
 Guarantee: `INV-RECEIVABLE-001`. Proof: `tests/e2e/test_receivables_http.py`.
@@ -166,3 +166,65 @@ held since v1):
   steps). A stored `notification_programs` row for `receivables.payment_reminders`
   overrides the policy ladder or switches it off for new plans (no HTTP surface yet).
 * No payment processing, no partial payments, no currency conversion.
+
+## Recurring charge plans (N6, migration 0044)
+
+Design: `request-engine-app/docs/planes/notificaciones-genericas.md` §2.3. Guarantee
+`INV-RECEIVABLE-PLAN-001`. Proofs: `tests/e2e/test_receivable_plans_http.py`,
+`tests/unit/test_receivable_recurrence.py`.
+
+A plan is amount / currency / concept / optional payment link for one client, with an
+RRULE (subset) and a start date. It generates **one ordinary receivable per period**
+(everything above applies to it: reminders, mark paid, cancel, holder read):
+`external_ref = plan:{plan_id}:{YYYYMMDD}`, `due_date` = the period date, `plan_id` +
+`plan_occurrence` unique (idempotent generation), status `pending`, `status_source`
+`integration` (plan from the billing integration) or `staff`.
+
+* **RRULE subset**: `FREQ=WEEKLY|MONTHLY|YEARLY`; `INTERVAL` 1-52; `BYDAY=MO,…` (weekly
+  only; default the start weekday); `BYMONTHDAY` 1-31 (monthly / yearly; default the start
+  day; a month without that day bills on its **last day**); at most one of `COUNT` 1-500
+  or `UNTIL=YYYYMMDD` (inclusive). YEARLY repeats the start month. Anything else → `422
+  receivable_invalid`. The plan stores the canonical rule (e.g. `FREQ=MONTHLY;BYMONTHDAY=31;COUNT=10`).
+* **Generation**: every period whose date is within **45 days** of the business's local
+  today (reminder policy timezone) is generated at once (creation / resume) and then by
+  ScheduledAction `receivables/plan.generate` v1 (payload `{plan_id}`, subject
+  `ReceivablePlan`) at the local midnight 45 days before the next period. Each generated
+  receivable gets its payment-reminder occurrence immediately. When the rule is exhausted
+  the plan becomes `completed`. `start_date` cannot be before today (no back-billing);
+  periods that fall while paused are not billed on resume.
+* **States**: `active → paused → active`, `active | paused | completed → cancelled`
+  (cancel optionally cancels the plan's pending receivables and their reminders).
+
+| operationId | method / path | capability | body |
+|---|---|---|---|
+| `receivables_plan_create` | `POST /v1/receivables/plans` + `Idempotency-Key` | `receivables.manage` | `{party_id, amount, currency, concept, rrule, start_date, payment_url?}` → `201` |
+| `receivables_plan_upsert` | `PUT /v1/receivables/plans/by-ref/{external_ref}` + `Idempotency-Key` | `receivables.ingest` | `{customer, amount, currency, concept, rrule, start_date, payment_url?, status = active \| paused \| cancelled}` → `201` new / `200` (`X-RE-Plan-Changed: true\|false`) |
+| `receivables_plans_list` | `GET /v1/receivables/plans?party_id=&status=&limit=` | `receivables.read` | — |
+| `receivables_plan_read` | `GET /v1/receivables/plans/{plan_id}` | `receivables.read` | — |
+| `receivables_plan_pause` | `POST /v1/receivables/plans/{plan_id}/pause` + `Idempotency-Key` | `receivables.manage` | `{expected_revision}` |
+| `receivables_plan_resume` | `POST /v1/receivables/plans/{plan_id}/resume` + `Idempotency-Key` | `receivables.manage` | `{expected_revision}` |
+| `receivables_plan_cancel` | `POST /v1/receivables/plans/{plan_id}/cancel` + `Idempotency-Key` | `receivables.manage` | `{expected_revision, cancel_pending = false}` |
+
+View `ReceivablePlanView`: `plan_id, external_ref, party_id, party_display_name,
+resolution, amount (string), currency, concept, payment_url, rrule (canonical),
+start_date, status, generated_through, next_occurrence, revision, created_at,
+updated_at`. List: `{items: [...]}`.
+
+Integration upsert: the customer resolves like `receivables_upsert` (unresolved plans
+generate unresolved receivables, never reminded); the same body again changes nothing; a
+changed amount / concept / link / customer applies to periods generated afterwards
+(`revision + 1`); a different `rrule` or `start_date` → `409
+receivable_plan_schedule_immutable` (create another plan); `status` moves the plan like
+pause / resume / cancel (without cancelling pending receivables).
+
+Errors: `404 receivable_plan_not_found`, `404 party_not_found`, `409
+receivable_plan_revision_conflict` (`details.current_revision`), `409
+receivable_plan_state_conflict` (`details.status`), `409
+receivable_plan_schedule_immutable`, `422 receivable_invalid`, `422
+payment_url_not_allowed`, `403 capability_required`.
+
+Authority: no new capability (policy v19 unchanged for N6): staff use
+`receivables.manage` / `receivables.read` (the agent only under a staff delegation;
+`receivables.manage` is `external_commitment`), the billing integration
+`receivables.ingest`. The patient assistant gets nothing new (it still reads the
+generated pending amounts with `receivables.read_own`).

@@ -438,3 +438,20 @@ explicit caller, dispatch), `tests/e2e/test_delivery_settings_http.py`,
   `organization_id`… (not inside `content`).
 * "Try another number of the same business before dropping a channel" (design §2.6) is
   apps/channels' job with this hint; the engine does not model numbers.
+
+## N6 — recurring charge plans, and `ReminderPlan`
+
+Recurring plans live in Receivables (`docs/architecture/receivables.md`, "Recurring
+charge plans"): each period is an ordinary receivable and gets its payment-reminder
+occurrence through this scheduler (program `receivables.payment_reminders`), so the
+recurring case needs no new program type. Migration `0044_receivable_plans`.
+
+**`ReminderPlan` is deprecated** (API unchanged, nothing removed): `reminder_plans`
+(`daily_times`, no texts, no product flow uses it) is not absorbed into the scheduler in
+this phase. Path: (1) new work uses programs (domain-owned anchors) or receivable plans
+(billing); (2) when a non-billing recurring reminder is needed (daily medication), it is
+added as a recurring anchor generator that opens one occurrence per period through
+`NotificationScheduler.open_occurrence`, like plans do through receivables; (3) a contract
+migration then retires `reminder_plans` and its `communications/reminder.materialize`
+action once no active plan remains. Its capabilities (`reminders.*`) stay outside the
+owner's authority (subject-only), as before.

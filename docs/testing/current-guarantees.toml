@@ -968,3 +968,10 @@ statement = "A person's notification choices are stored per party, category and 
 severity = "high"
 required_evidence = ["invariant", "adversarial"]
 risk = ["security", "provenance"]
+
+[[guarantees]]
+id = "INV-RECEIVABLE-PLAN-001"
+statement = "A recurring charge plan (RRULE subset FREQ=WEEKLY|MONTHLY|YEARLY, INTERVAL, BYDAY, BYMONTHDAY with last-day clamping, COUNT or UNTIL) generates exactly one ordinary receivable per period whose date is within 45 days of the business's local today, each with its payment-reminder occurrence; replayed commands and re-run generation add nothing (unique plan period); pause stops generation and periods missed while paused are not billed on resume; cancel stops generation for good and optionally cancels the plan's pending receivables and their reminders; the billing integration upserts a plan by its own reference with receivables' customer resolution and can never change its schedule; staff act with receivables.manage (the agent only under a staff delegation) and the patient assistant cannot create plans."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["security", "provenance"]

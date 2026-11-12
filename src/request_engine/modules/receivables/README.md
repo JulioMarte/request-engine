@@ -30,3 +30,13 @@ is ever written here).
 
 Lock root: the receivable row (`FOR UPDATE`) for ingestion, settle, opt-out and the step
 due check; occurrence/step rows and tasks after it. No network I/O inside a transaction.
+
+## Recurring charge plans (N6, migration 0044)
+
+`domain/recurrence.py` (RRULE subset), `application/plans.py`,
+`adapters/db/receivable_plans.py` (commands, reads, the `receivables/plan.generate` v1
+ScheduledAction), `api/plan_routes.py` (`receivables_plan_create|upsert|read|pause|resume|
+cancel`, `receivables_plans_list`). Each period is an ordinary receivable
+(`external_ref = plan:{plan_id}:{YYYYMMDD}`) with its reminders; contract and limits in
+`docs/architecture/receivables.md`. The billing opt-out is the client's Communications
+`billing` preference since 0041 (`contracts/communication_preferences.py`).

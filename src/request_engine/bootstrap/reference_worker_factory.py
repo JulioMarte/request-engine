@@ -74,6 +74,9 @@ from request_engine.modules.communications.adapters.db.closure_offer_intent impo
     PostgresClosureOfferNoticeIntent,
     PostgresWhatsAppWarningProbe,
 )
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    PostgresNotificationScheduler,
+)
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
 )
@@ -119,6 +122,9 @@ from request_engine.modules.receivables.adapters.db.receivable_due_check import 
 )
 from request_engine.modules.receivables.adapters.db.receivable_notice_work import (
     PostgresReceivableNoticeWork,
+)
+from request_engine.modules.receivables.adapters.db.receivable_plans import (
+    PostgresReceivablePlans,
 )
 from request_engine.modules.receivables.contracts.notices import RECEIVABLE_SOURCE_KIND
 from request_engine.platform.db.session import (
@@ -293,6 +299,9 @@ def create_worker() -> WorkerProcess:
             RESERVATION_SOURCE_KIND: ReservationStepDueCheck(PostgresAppointmentStepGuard()),
             FOLLOW_UP_SOURCE_KIND: FollowUpStepDueCheck(PostgresFollowUpRecallGuard()),
         },
+        receivable_plans_factory=lambda factory: PostgresReceivablePlans(
+            factory, PostgresNotificationScheduler(), PostgresCommunicationPreferences()
+        ),
         payment_notice_factory=lambda factory: PaymentNoticeScheduledHandler(
             PaymentNoticeComposition(
                 work=PostgresReceivableNoticeWork(factory, PostgresCommunicationPreferences()),

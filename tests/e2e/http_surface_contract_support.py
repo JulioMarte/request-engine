@@ -18,6 +18,13 @@ _OPERATION_ID_OVERRIDES = {
             "reminder_opt_out_set",
             "reminder_policy_read",
             "reminder_policy_replace",
+            "plan_create",
+            "plan_upsert",
+            "plans_list",
+            "plan_read",
+            "plan_pause",
+            "plan_resume",
+            "plan_cancel",
         )
     },
     "appointments.calendar": "appointments_calendar",

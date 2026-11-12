@@ -486,6 +486,13 @@ for _destination, _reason, _ids in (
             "receivables_reminder_opt_out_set",
             "receivables_reminder_policy_read",
             "receivables_reminder_policy_replace",
+            "receivables_plan_create",
+            "receivables_plan_upsert",
+            "receivables_plans_list",
+            "receivables_plan_read",
+            "receivables_plan_pause",
+            "receivables_plan_resume",
+            "receivables_plan_cancel",
         ),
     ),
     (

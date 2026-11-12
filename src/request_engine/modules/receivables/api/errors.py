@@ -66,6 +66,9 @@ async def receivable_error_handler(_: Request, exc: Exception) -> JSONResponse: 
                 details={"party_id": str(exc.party_id)},
             ),
         )
+    plan = _plan_error(exc)
+    if plan is not None:
+        return _render(*plan)
     if isinstance(exc, PaymentUrlNotAllowed):
         return _render(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -85,6 +88,38 @@ async def receivable_error_handler(_: Request, exc: Exception) -> JSONResponse: 
             ),
         )
     raise exc
+
+
+def _plan_error(exc: Exception) -> tuple[int, ErrorBody] | None:
+    if isinstance(exc, receivable_errors.PlanNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code="receivable_plan_not_found",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"plan_id": str(exc.plan_id)},
+        )
+    if isinstance(exc, receivable_errors.PlanRevisionConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="receivable_plan_revision_conflict",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"current_revision": exc.current_revision},
+        )
+    if isinstance(exc, receivable_errors.PlanStateConflict):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="receivable_plan_state_conflict",
+            message=str(exc),
+            resolution=ErrorResolution.REFRESH_AND_RETRY,
+            details={"status": exc.status},
+        )
+    if isinstance(exc, receivable_errors.PlanScheduleImmutable):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="receivable_plan_schedule_immutable",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"plan_id": str(exc.plan_id)},
+        )
+    return None
 
 
 def add_receivable_error_handlers(app: FastAPI) -> None:

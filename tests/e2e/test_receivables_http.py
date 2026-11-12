@@ -80,7 +80,7 @@ def _code(response: Response) -> str:
     return cast(str, response.json()["error"]["code"])
 
 
-def _patient(
+def seeded_patient(
     conn: PgConnection,
     org: UUID,
     staff: UUID,
@@ -123,7 +123,9 @@ def _patient(
     return party
 
 
-async def _integration(client: AsyncClient, conn: PgConnection, world: StaffDelegationWorld) -> str:
+async def billing_integration(
+    client: AsyncClient, conn: PgConnection, world: StaffDelegationWorld
+) -> str:
     owner, org = world.owner_token, world.organization_id
     provisioned = await client.post(
         "/v1/integrations",
@@ -159,7 +161,7 @@ async def _integration(client: AsyncClient, conn: PgConnection, world: StaffDele
     return cast(str, provisioned.json()["workload_token"])
 
 
-async def _holder_agent(
+async def holder_agent(
     client: AsyncClient, conn: PgConnection, world: StaffDelegationWorld
 ) -> None:
     """The patient assistant's standing authority: read own amounts for the sender."""
@@ -268,12 +270,12 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
             client, conn, e2e_session_factory, authority_id=authority_id, policy=_POLICY
         )
         org, owner = world.organization_id, world.owner_token
-        ana = _patient(conn, org, world.owner_id, "Ana Pérez", "+18095550101", "00112345678")
-        pedro = _patient(conn, org, world.owner_id, "Pedro Gómez", "+18095550102")
-        twin_a = _patient(conn, org, world.owner_id, "Gemelo A", "+18095550199")
-        _patient(conn, org, world.owner_id, "Gemelo B", "+18095550199", possessed=False)
-        billing = await _integration(client, conn, world)
-        await _holder_agent(client, conn, world)
+        ana = seeded_patient(conn, org, world.owner_id, "Ana Pérez", "+18095550101", "00112345678")
+        pedro = seeded_patient(conn, org, world.owner_id, "Pedro Gómez", "+18095550102")
+        twin_a = seeded_patient(conn, org, world.owner_id, "Gemelo A", "+18095550199")
+        seeded_patient(conn, org, world.owner_id, "Gemelo B", "+18095550199", possessed=False)
+        billing = await billing_integration(client, conn, world)
+        await holder_agent(client, conn, world)
 
         # The owner authorizes the payment domain (the default authorizes none).
         policy = await client.get("/v1/receivables/reminder-policy", headers=headers(owner, org))
@@ -523,8 +525,8 @@ async def test_an_integration_never_reaches_another_business(
         second = await build_staff_delegation_world(
             client, conn, e2e_session_factory, authority_id=authority_id, policy=_POLICY
         )
-        _patient(conn, second.organization_id, second.owner_id, "Ajena", "+18095550111")
-        billing = await _integration(client, conn, first)
+        seeded_patient(conn, second.organization_id, second.owner_id, "Ajena", "+18095550111")
+        billing = await billing_integration(client, conn, first)
         body = _body({"phone": "+18095550111"}, payment_url=None)
         foreign = await client.put(
             "/v1/receivables/FAC-X-1",

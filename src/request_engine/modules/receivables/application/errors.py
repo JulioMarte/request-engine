@@ -39,3 +39,31 @@ class ReceivablePartyNotFound(ReceivableError):
 
 class ReceivableIdempotencyConflict(ReceivableError):
     """The Idempotency-Key was reused for a different request."""
+
+
+class PlanNotFound(ReceivableError):
+    def __init__(self, plan_id: UUID) -> None:
+        super().__init__("recurring plan not found in this organization")
+        self.plan_id = plan_id
+
+
+class PlanRevisionConflict(ReceivableError):
+    def __init__(self, plan_id: UUID, current_revision: int) -> None:
+        super().__init__("recurring plan revision is stale")
+        self.plan_id = plan_id
+        self.current_revision = current_revision
+
+
+class PlanStateConflict(ReceivableError):
+    def __init__(self, plan_id: UUID | None, status: str) -> None:
+        super().__init__(f"the recurring plan is {status}")
+        self.plan_id = plan_id
+        self.status = status
+
+
+class PlanScheduleImmutable(ReceivableError):
+    """A plan's rrule and start date never change: create another plan instead."""
+
+    def __init__(self, plan_id: UUID) -> None:
+        super().__init__("a recurring plan's rrule and start_date cannot change")
+        self.plan_id = plan_id
