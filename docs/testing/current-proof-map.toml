@@ -1058,6 +1058,11 @@ path = "tests/e2e/test_default_booking_policy.py"
 evidence = ["contract"]
 
 [[proofs]]
+guarantee = "INV-APPOINTMENT-NOTICE-WORDS-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["contract"]
+
+[[proofs]]
 guarantee = "INV-SEND-SPREAD-001"
 path = "tests/e2e/test_send_spreading.py"
 evidence = ["invariant", "contract"]

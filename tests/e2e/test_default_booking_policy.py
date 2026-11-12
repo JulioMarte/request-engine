@@ -1,6 +1,7 @@
 """Default «Equilibrado» booking policy of a new service and booking origin (PostgreSQL 18).
 
-Protected guarantees: INV-DEFAULT-BOOKING-POLICY-001, INV-BOOKING-ORIGIN-CONTEXT-001.
+Protected guarantees: INV-DEFAULT-BOOKING-POLICY-001, INV-BOOKING-ORIGIN-CONTEXT-001,
+INV-APPOINTMENT-NOTICE-WORDS-001.
 
 Plausible defects that must turn this red:
 
@@ -14,7 +15,12 @@ Plausible defects that must turn this red:
 * a never-bookable product receiving appointment messages in its policy;
 * ``appointment_confirmation`` render_context not telling channels that the patient
   booked by chat from the very number (``booked_via`` / ``booked_by_contact``), or
-  claiming a chat origin for a staff booking.
+  claiming a chat origin for a staff booking;
+* appointment notices not naming the service, professional, place, address and patient
+  (``service_name``, ``resource_name``, ``location_name``, ``location_address``,
+  ``patient_name``), naming the booker instead of the patient, guessing one of two held
+  Resources as "the professional", inventing an address, or a later rename rewriting or
+  duplicating an already written notice.
 
 Execution boundary: offerings are created through the real public ASGI app on the
 least-privilege runtime role; the tenant, its principal and the ``catalog.manage``
@@ -26,7 +32,7 @@ written out literally below, not computed with the production constant.
 
 import json
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -227,3 +233,148 @@ async def test_equilibrado_lifecycle_and_booking_origin_in_render_context(
         (sandbox.organization_id,),
     ).fetchone()
     assert before == after
+
+
+_DISPLAY_NAME_SQL: dict[str, LiteralString] = {
+    "offerings": "SELECT display_name FROM request_engine.offerings WHERE id = %s",
+    "locations": "SELECT display_name FROM request_engine.locations WHERE id = %s",
+    "resources": "SELECT display_name FROM request_engine.resources WHERE id = %s",
+}
+
+
+def _display_name(conn: support.PgConnection, table: str, row_id: UUID) -> str:
+    row = conn.execute(_DISPLAY_NAME_SQL[table], (row_id,)).fetchone()
+    assert row is not None
+    return cast(str, row[0])
+
+
+def _add_room_requirement(conn: support.PgConnection, world: World) -> None:
+    """Configuration precondition: the service also needs a room (doctor + room)."""
+
+    sandbox = world.sandbox
+    org = sandbox.organization_id
+    capability = world.id(
+        "INSERT INTO request_engine.resource_capabilities (organization_id, capability_key, "
+        "display_name) VALUES (%s, %s, 'Consultorio') RETURNING id",
+        (org, f"room-{uuid4().hex[:8]}"),
+    )
+    conn.execute(
+        "INSERT INTO request_engine.offering_resource_requirements (organization_id, "
+        "offering_version_id, capability_id, ordinal, quantity) VALUES (%s, %s, %s, 2, 1)",
+        (org, sandbox.offering_version_id, capability),
+    )
+    room = world.id(
+        "INSERT INTO request_engine.resources (organization_id, resource_key, display_name, "
+        "capacity_model, capacity_units) VALUES (%s, %s, 'Consultorio 2', 'exclusive', 1) "
+        "RETURNING id",
+        (org, f"room-{uuid4().hex[:8]}"),
+    )
+    conn.execute(
+        "INSERT INTO request_engine.resource_capability_assignments (organization_id, "
+        "resource_id, capability_id) VALUES (%s, %s, %s)",
+        (org, room, capability),
+    )
+    assignment = world.id(
+        "INSERT INTO request_engine.resource_location_assignments (organization_id, "
+        "resource_id, location_id, effective_during) VALUES (%s, %s, %s, "
+        "tstzrange('2000-01-01T00:00:00+00', NULL, '[)')) RETURNING id",
+        (org, room, sandbox.location_id),
+    )
+    conn.execute(
+        "INSERT INTO request_engine.resource_location_availability (organization_id, "
+        "resource_location_assignment_id, weekday, local_start, local_end) "
+        "VALUES (%s, %s, 0, '09:00', '12:00')",
+        (org, assignment),
+    )
+
+
+def _equilibrado_world(conn: support.PgConnection, prefix: str) -> World:
+    world = World(conn, seed_tenant_sandbox(conn, prefix))
+    conn.execute(
+        "INSERT INTO request_engine.offering_version_booking_policies (organization_id, "
+        "offering_version_id, revision, booking_policy) VALUES (%s, %s, 1, %s::jsonb)",
+        (world.sandbox.organization_id, world.sandbox.offering_version_id, json.dumps(EQUILIBRADO)),
+    )
+    return world
+
+
+APPOINTMENT_PURPOSES = ("appointment_confirmation", "attendance_confirmation_request")
+
+
+@pytest.mark.asyncio
+async def test_appointment_notice_words_name_service_professional_place_and_patient(
+    e2e_admin_conn: support.PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    world = _equilibrado_world(e2e_admin_conn, "palabras")
+    sandbox = world.sandbox
+    # The Location's address as the owner typed it (blank second line is left out).
+    e2e_admin_conn.execute(
+        "UPDATE request_engine.locations SET address_line1 = 'Calle El Conde #5', "
+        "address_line2 = '  ', locality = 'Zona Colonial', "
+        "administrative_area = 'Santo Domingo' WHERE id = %s",
+        (sandbox.location_id,),
+    )
+    sofia = world.party("Sofía Pérez")  # a patient with no number of her own
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, sandbox)
+        by_chat = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+        for_sofia = await book_appointment(client, slots[1], sofia, "staff", None)
+        await world.drain(e2e_session_factory)
+
+    # Independent oracle: the seeded owner rows, read directly.
+    service = _display_name(e2e_admin_conn, "offerings", sandbox.offering_id)
+    place = _display_name(e2e_admin_conn, "locations", sandbox.location_id)
+    doctor = _display_name(e2e_admin_conn, "resources", sandbox.resource_id)
+    for reservation, patient in ((by_chat, "Juan"), (for_sofia, "Sofía Pérez")):
+        for purpose in APPOINTMENT_PURPOSES:
+            (task,) = world.tasks(reservation["id"], purpose)
+            context = task["render_context"]
+            assert context["service_name"] == service
+            assert context["resource_name"] == doctor
+            assert context["location_name"] == place
+            assert context["location_address"] == "Calle El Conde #5, Zona Colonial, Santo Domingo"
+            assert context["patient_name"] == patient
+
+    # A later rename does not rewrite an already written notice, and a replay of every
+    # fact neither fails nor writes a second one with the new words.
+    e2e_admin_conn.execute(
+        "UPDATE request_engine.offerings SET display_name = 'Consulta general' WHERE id = %s",
+        (sandbox.offering_id,),
+    )
+    await world.replay_all(e2e_session_factory)
+    for purpose in APPOINTMENT_PURPOSES:
+        (task,) = world.tasks(by_chat["id"], purpose)
+        assert task["render_context"]["service_name"] == service
+
+
+@pytest.mark.asyncio
+async def test_appointment_notice_words_null_for_two_resources_and_no_address(
+    e2e_admin_conn: support.PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    world = _equilibrado_world(e2e_admin_conn, "doctor-sala")
+    sandbox = world.sandbox
+    _add_room_requirement(e2e_admin_conn, world)
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, sandbox)
+        booked = await book_appointment(client, slots[0], world.ana, "staff", None)
+        await world.drain(e2e_session_factory)
+
+    # Precondition really holds: the appointment holds the doctor and the room.
+    held = e2e_admin_conn.execute(
+        "SELECT count(DISTINCT resource_id) FROM request_engine.capacity_claims "
+        "WHERE reservation_id = %s AND status = 'active'",
+        (UUID(booked["id"]),),
+    ).fetchone()
+    assert held == (2,)
+    service = _display_name(e2e_admin_conn, "offerings", sandbox.offering_id)
+    place = _display_name(e2e_admin_conn, "locations", sandbox.location_id)
+    for purpose in APPOINTMENT_PURPOSES:
+        (task,) = world.tasks(booked["id"], purpose)
+        context = task["render_context"]
+        # Which of the two is the professional is unknown: say nothing rather than guess.
+        assert context["resource_name"] is None
+        # The Location has a name but no address.
+        assert context["location_name"] == place
+        assert context["location_address"] is None
+        assert context["service_name"] == service
+        assert context["patient_name"] == "Ana"

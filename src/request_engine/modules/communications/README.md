@@ -358,8 +358,36 @@ replaced (reminders and confirmations for an old start time, a notice for an old
 
 Lifecycle tasks (`appointment_confirmation`, `appointment_reminder`,
 `attendance_confirmation_request`) carry `reservation_id`, `start_at`, `end_at`,
-`location_id`, `timezone` (0016), the booking origin (2026-11-11, below) and, for
-reminders, `minutes_before`.
+`location_id`, `timezone` (0016), the booking origin (2026-11-11, below), the notice
+words (2026-11-12, below) and, for reminders, `minutes_before`.
+
+**Notice words (for channels, 2026-11-12).** So channels can write like a good clinic
+receptionist («Su cita de Consulta general con la Dra. Pérez en Centro Médico X, Calle
+El Conde #5…»), every lifecycle task also carries, `null` when unknown:
+
+- `service_name`: the Offering's display name;
+- `resource_name`: the display name of the Resource the Reservation holds, only when it
+  actively holds exactly ONE Resource and that Resource is `exclusive` (one patient at a
+  time: the professional); two or more Resources (doctor + room) or a shared (`units`)
+  Resource give `null` rather than a guess. The engine has no person/room kind for
+  Resources, so a service that books only an exclusive room names the room;
+- `location_name`: the Reservation's Location display name;
+- `location_address`: the Location address as one human line, `address_line1,
+  address_line2, locality, administrative_area` joined with `", "`, blank parts left out
+  (postal code and country code are not included); `null` when none is set;
+- `patient_name`: the display name of the subject Party (who the appointment is for —
+  possibly a child or relative of the contact who booked), never the booker.
+
+Never internal notes, Request text or health data. The words are read when the intents
+are computed and frozen in the task snapshot: a later rename of the service, Location,
+Resource or patient does not change an already written task (a reconcile with the new
+words hits the same dedupe key and is treated as the same intent), so an already
+scheduled reminder may use the old words. Dedupe keys stay `…:v1`; tasks written before
+these keys existed simply lack them (channels treats missing as `null`). The patient
+notices below carry the same `resource_name`, `location_address` and `patient_name`
+next to their own `service_name` / `location_name` (`resource_name` counts only active
+claims, so it is `null` on `reservation_cancelled`, whose `resource_names` still lists
+the Resources last held).
 
 **Booking origin (for channels).** Every lifecycle task carries:
 
@@ -419,7 +447,8 @@ contact is a `phone` ContactPoint is not reached by appointment messages.
 
 render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
 `timezone` (IANA: Location, else organization default, else UTC), `service_name`,
-`offering_id`, `offering_version_id`, `offering_key`, `resource_names`; plus
+`offering_id`, `offering_version_id`, `offering_key`, `resource_names`,
+`resource_name`, `location_address`, `patient_name` (notice words, above); plus
 `revision`, `start_at`, `end_at` for the three reservation notices; `reason`
 (`rescheduled_by_business` with `previous_start_at`, `previous_end_at`,
 `previous_location_id`; `day_closed` with `closure_kind`, `closure_id`,

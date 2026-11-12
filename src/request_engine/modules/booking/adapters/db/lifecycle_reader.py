@@ -24,7 +24,43 @@ COALESCE(
     (SELECT so.default_timezone FROM request_engine.organizations so
      WHERE so.id = r.organization_id),
     'UTC'
-) AS snapshot_timezone
+) AS snapshot_timezone,
+(SELECT so.display_name
+ FROM request_engine.offering_versions sov
+ JOIN request_engine.offerings so
+   ON so.organization_id = sov.organization_id AND so.id = sov.offering_id
+ WHERE sov.organization_id = r.organization_id AND sov.id = r.offering_version_id
+) AS snapshot_service_name,
+(SELECT sp.display_name FROM request_engine.parties sp
+ WHERE sp.organization_id = r.organization_id AND sp.id = r.subject_party_id
+) AS snapshot_patient_name,
+(SELECT sl.display_name FROM request_engine.locations sl
+ WHERE sl.organization_id = r.organization_id AND sl.id = r.location_id
+) AS snapshot_location_name,
+(SELECT NULLIF(concat_ws(', ',
+        NULLIF(btrim(sl.address_line1), ''),
+        NULLIF(btrim(sl.address_line2), ''),
+        NULLIF(btrim(sl.locality), ''),
+        NULLIF(btrim(sl.administrative_area), '')), '')
+ FROM request_engine.locations sl
+ WHERE sl.organization_id = r.organization_id AND sl.id = r.location_id
+) AS snapshot_location_address,
+-- The professional only when the Reservation actively holds exactly one Resource and it
+-- is exclusive (one patient at a time). The engine has no person/room kind: a single
+-- exclusive room would be named too; two Resources (doctor + room) or a shared
+-- ("units") Resource give NULL.
+(SELECT CASE
+            WHEN count(DISTINCT sc.resource_id) = 1
+             AND bool_and(sres.capacity_model = 'exclusive')
+            THEN min(NULLIF(btrim(sres.display_name), ''))
+        END
+ FROM request_engine.capacity_claims sc
+ JOIN request_engine.resources sres
+   ON sres.organization_id = sc.organization_id AND sres.id = sc.resource_id
+ WHERE sc.organization_id = r.organization_id
+   AND sc.reservation_id = r.id
+   AND sc.status = 'active'
+) AS snapshot_resource_name
 """
 
 
@@ -48,6 +84,11 @@ def lifecycle_snapshot_from_row(
         booked_via="inbound_contact" if row["booked_by_contact_channel"] else "business",
         booked_by_contact_channel=cast(str | None, row["booked_by_contact_channel"]),
         booked_by_contact_value=cast(str | None, row["booked_by_contact_value"]),
+        service_name=cast(str | None, row.get("snapshot_service_name")),
+        resource_name=cast(str | None, row.get("snapshot_resource_name")),
+        location_name=cast(str | None, row.get("snapshot_location_name")),
+        location_address=cast(str | None, row.get("snapshot_location_address")),
+        patient_name=cast(str | None, row.get("snapshot_patient_name")),
         notification_plan=ReservationNotificationPlan(
             confirmation=policy.communications.confirmation,
             reminders_before_minutes=policy.communications.reminders_before_minutes,

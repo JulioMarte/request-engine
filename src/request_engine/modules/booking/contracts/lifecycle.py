@@ -41,6 +41,19 @@ class ReservationLifecycleSnapshot:
     booked_via: str = "business"
     booked_by_contact_channel: str | None = None
     booked_by_contact_value: str | None = None
+    # Display words for patient notices, read when the snapshot is taken (a later rename
+    # does not reach already written notices). Never internal notes or health data.
+    # Offering display name.
+    service_name: str | None = None
+    # Display name of the one Resource the Reservation holds, only when it holds exactly
+    # one active exclusive Resource (the professional); else None.
+    resource_name: str | None = None
+    # The Reservation's Location display name and its address as one human line
+    # (address_line1, address_line2, locality, administrative_area); None when absent.
+    location_name: str | None = None
+    location_address: str | None = None
+    # Display name of the subject Party (who the appointment is for).
+    patient_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

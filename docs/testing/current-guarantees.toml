@@ -774,6 +774,13 @@ required_evidence = ["contract"]
 risk = ["provenance"]
 
 [[guarantees]]
+id = "INV-APPOINTMENT-NOTICE-WORDS-001"
+statement = "Every Reservation lifecycle task (appointment_confirmation, appointment_reminder, attendance_confirmation_request) carries render_context service_name (Offering display name), location_name and location_address (the Reservation's Location name and its address_line1, address_line2, locality, administrative_area joined by ', ' with blank parts left out; null when absent), patient_name (the subject Party's display name, not the booker) and resource_name (the display name of the one Resource the Reservation actively holds only when it holds exactly one exclusive Resource; null for two or more Resources or a shared one), read when the intents are computed; a later rename neither rewrites nor duplicates an already written task, and Outbox replay creates no new task."
+severity = "medium"
+required_evidence = ["contract"]
+risk = ["provenance"]
+
+[[guarantees]]
 id = "INV-CHANNEL-PURPOSE-DISABLED-001"
 statement = "An organization channel policy with enabled false for a purpose stops NEW intents for it without failing worker work: the Reservation lifecycle reconcile creates no appointment_confirmation / appointment_reminder / attendance_confirmation_request task for the disabled purpose and still completes (and publishes) the Outbox fact, keeping a task created before the switch (its frozen snapshot keeps delivering) unless the Reservation change made it stale; a ReminderPlan occurrence of a disabled purpose is skipped with purpose_disabled while the plan's next occurrence stays scheduled; with slot_offer_available disabled the released-slot and offer-chain paths issue no SlotOffer, hold or notice and leave the SlotOpportunity open instead of raising; explicit commands (communications.create_task, the third-party consent envelope) keep rejecting with channel_purpose_disabled."
 severity = "high"

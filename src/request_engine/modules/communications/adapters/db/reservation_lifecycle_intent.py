@@ -134,6 +134,19 @@ class PostgresReservationLifecycleNotificationIntent:
             )
 
 
+def appointment_display_words(snapshot: ReservationLifecycleSnapshot) -> dict[str, object]:
+    """Service, professional, place and patient words of an appointment notice (null
+    when unknown); shared by lifecycle intents and patient notices."""
+
+    return {
+        "service_name": snapshot.service_name,
+        "resource_name": snapshot.resource_name,
+        "location_name": snapshot.location_name,
+        "location_address": snapshot.location_address,
+        "patient_name": snapshot.patient_name,
+    }
+
+
 def _desired_communications(
     snapshot: ReservationLifecycleSnapshot,
     db_now: datetime,
@@ -163,6 +176,9 @@ def _desired_communications(
             if snapshot.booked_by_contact_channel is not None
             else None
         ),
+        # Display words so channels can write like a receptionist (README, "Notice
+        # words"). Frozen with the task: a later rename keeps the words already written.
+        **appointment_display_words(snapshot),
     }
     # After staff moved the appointment to another patient (``subject_changed_at``), the
     # intents are new ones for the new recipient: the old patient's keys were withdrawn.

@@ -77,6 +77,11 @@ def notice_render_context(notice: ReservationNotice) -> dict[str, object]:
         "offering_version_id": str(context.offering_version_id),
         "offering_key": context.offering_key,
         "resource_names": list(context.resource_names),
+        # Same notice words as the appointment intents; service_name and location_name
+        # above are the same values read through the notice context.
+        "resource_name": snapshot.resource_name,
+        "location_address": snapshot.location_address,
+        "patient_name": snapshot.patient_name,
     }
 
 
