@@ -106,3 +106,12 @@ class SettingsRevisionConflict(CommunicationsError):
         self.aggregate_kind = aggregate_kind
         self.expected = expected
         self.actual = actual
+
+
+class PreferenceSubjectNotFound(CommunicationsError):
+    """The Party is not an active Party of this organization, or the attested sender
+    is no Party of it (holder operations)."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code

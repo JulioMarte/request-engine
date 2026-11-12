@@ -2,10 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v18` for new organizations
-> (Alembic migration `0037_tenant_controller_v18`: v17 plus the five `receivables.*`
-> grants, see "v18 receivables (migration 0037)" below). Existing roots reach v18 only
-> through dual-consent adoption (apply accepts v1-v17→v18). v17 (migration
+> Current application code selects `tenant-controller-v19` for new organizations
+> (Alembic migration `0042_tenant_controller_v19`: v18 plus the four
+> `communications.preferences_*` grants, see "v19 notification preferences (migration
+> 0042)" below). Existing roots reach v19 only through dual-consent adoption (apply
+> accepts v1-v18→v19). v18 (migration `0037_tenant_controller_v18`) is v17 plus the five
+> `receivables.*` grants. v17 (migration
 > `0034_tenant_controller_v17`) is v16 plus `queue.return_to_waiting`. v16 (migration
 > `0032_tenant_controller_v16`) is v15 plus 2 delegable Queue capabilities. v15 (migration
 > `0027_tenant_controller_v15`) is v14 plus 6 delegable Queue capabilities. v14 (migration
@@ -68,7 +70,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v18` only while creating a new native
+The application selects `tenant-controller-v19` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -579,4 +581,29 @@ backfill). **The migration adopts no business.** Proof:
 `tests/db/test_initial_controller_policy.py` (exact v18 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v17→v18),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v17 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v19 notification preferences (migration 0042)
+
+Owner request of 2026-11-12 (`request-engine-app/docs/planes/notificaciones-genericas.md`
+§2.4, phase N2; see `docs/architecture/notification-programs.md`): a client opts out of a
+notice category by chat and staff read or record a client's choice.
+
+`tenant-controller-v19` is immutable v18 plus exactly these 4 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `communications.preferences_read_own` | to give it to the patient assistant (holder read with `X-RE-Inbound-Contact`) |
+| `communications.preferences_set_own` | to give it to the patient assistant (the client's own opt-in/out by chat; `reversible_write`) |
+| `communications.preferences_read` | staff read a client's choices and consent records |
+| `communications.preferences_manage` | staff record a client's choice (`reversible_write`; the agent only under a staff delegation) |
+
+v19 has 135 policy grants; a fresh native root holds 143 active grants. Migration
+`0042_tenant_controller_v19` follows the 0037 pattern (adoption targets v6-v19, consent
+targets v19 from v1-v18 sources, apply admits v1-v18→v19, v19 self-adoption rejected, no
+backfill). **The migration adopts no business.** Proof:
+`tests/db/test_initial_controller_policy.py` (exact v19 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v18→v19),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v18 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

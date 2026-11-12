@@ -63,6 +63,15 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
+        "Preferencias de avisos",
+        (
+            ("communications.preferences_read_own", "Ver sus propias preferencias de avisos"),
+            ("communications.preferences_set_own", "Darse de baja o de alta de avisos por chat"),
+            ("communications.preferences_read", "Ver las preferencias de avisos de un cliente"),
+            ("communications.preferences_manage", "Registrar la baja o el alta de un cliente"),
+        ),
+    ),
+    (
         "Atención en curso",
         (
             ("service_session.start", "Iniciar atención"),

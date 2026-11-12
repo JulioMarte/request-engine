@@ -155,7 +155,11 @@ held since v1):
 
 ## Not done / limits
 
-* The patient cannot opt out by chat yet (staff record it; a holder path is G2/next).
+* The opt-out is the client's `billing` preference in Communications since 0041
+  (`notification-programs.md` N2): the client can opt out by chat
+  (`communications_preference_set_mine`), staff through this API or
+  `communications_preference_set`; legacy `receivable_reminder_opt_outs` rows still count
+  while no explicit billing choice exists.
 * No staff re-link of an unresolved receivable to a Party: the integration re-sends with
   a resolvable key (or staff register the contact point first).
 * Policy changes do not re-plan receivables already planned (the occurrence froze its

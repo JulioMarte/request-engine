@@ -140,6 +140,16 @@ _OPERATION_ID_OVERRIDES = {
     "appointments.closure_offer_read": "appointments_closure_offer_read",
     "appointments.closure_offer_accept": "appointments_closure_offer_accept",
     "appointments.closure_offer_decline": "appointments_closure_offer_decline",
+    # Notification preferences (migration 0041): registered under their operationIds.
+    **{
+        name: name
+        for name in (
+            "communications_preferences_list_mine",
+            "communications_preference_set_mine",
+            "communications_preferences_read",
+            "communications_preference_set",
+        )
+    },
 }
 
 

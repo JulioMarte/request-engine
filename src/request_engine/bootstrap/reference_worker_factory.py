@@ -80,6 +80,9 @@ from request_engine.modules.communications.adapters.db.patient_notice_intent imp
 from request_engine.modules.communications.adapters.db.payment_notice_intent import (
     PostgresPaymentNoticeIntent,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresCommunicationPreferences,
+)
 from request_engine.modules.communications.adapters.db.queue_turn_notice_intent import (
     PostgresQueueTurnNoticeIntent,
 )
@@ -286,13 +289,13 @@ def create_worker() -> WorkerProcess:
             **PaymentNoticeWithdrawHandler(PostgresPaymentNoticeIntent(domain_sessions)).handlers(),
         },
         notification_due_checks={
-            RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck(),
+            RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck(PostgresCommunicationPreferences()),
             RESERVATION_SOURCE_KIND: ReservationStepDueCheck(PostgresAppointmentStepGuard()),
             FOLLOW_UP_SOURCE_KIND: FollowUpStepDueCheck(PostgresFollowUpRecallGuard()),
         },
         payment_notice_factory=lambda factory: PaymentNoticeScheduledHandler(
             PaymentNoticeComposition(
-                work=PostgresReceivableNoticeWork(factory),
+                work=PostgresReceivableNoticeWork(factory, PostgresCommunicationPreferences()),
                 notices=PostgresPaymentNoticeIntent(factory),
             )
         ),

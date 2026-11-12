@@ -17,6 +17,9 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.contracts.communication_preferences import (
+    CommunicationPreferences,
+)
 from request_engine.modules.communications.contracts.notification_programs import DueVerdict
 from request_engine.modules.receivables.adapters.db.receivable_state import (
     party_opted_out,
@@ -25,6 +28,9 @@ from request_engine.modules.receivables.adapters.db.receivable_state import (
 
 
 class PostgresReceivableDueCheck:
+    def __init__(self, preferences: CommunicationPreferences) -> None:
+        self._preferences = preferences
+
     async def still_due(
         self,
         transaction: object,
@@ -70,7 +76,7 @@ class PostgresReceivableDueCheck:
             return DueVerdict("unresolved")
         if not policy.policy.enabled:
             return DueVerdict("policy_disabled")
-        if await party_opted_out(session, organization_id, party_id):
+        if await party_opted_out(session, organization_id, party_id, self._preferences):
             return DueVerdict("opted_out")
         return DueVerdict(
             None,

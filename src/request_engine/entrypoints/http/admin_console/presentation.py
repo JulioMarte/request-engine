@@ -510,6 +510,18 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "assistant-and-business-app-preferences-runtime-api",
+        (
+            "A client's notification preferences and consent recorded by staff from "
+            "the business app or by the agent under their delegation (design notificaciones "
+            "genéricas N2); not part of this admin panel"
+        ),
+        (
+            "communications_preferences_read",
+            "communications_preference_set",
+        ),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

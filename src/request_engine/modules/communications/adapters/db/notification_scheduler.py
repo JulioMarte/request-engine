@@ -68,14 +68,12 @@ from request_engine.modules.communications.contracts.notification_programs impor
     step_from_data,
 )
 from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
-from request_engine.modules.communications.domain.escalation_policy import (
-    DEFAULT_MAX_CONTACTS_PER_SUBJECT_PER_DAY,
-)
 from request_engine.modules.communications.domain.notification_program import (
     PlannedStep,
     expand_program,
     validate_program,
 )
+from request_engine.modules.communications.domain.purpose_catalog import PURPOSES_BY_KEY
 from request_engine.modules.communications.domain.send_spreading import (
     spread_earlier,
     spread_later,
@@ -219,12 +217,12 @@ async def _insert_occurrence(
                         generation, anchor_at, timezone, recipient_party_id,
                         task_source_kind, task_dedupe_prefix, render_context, program,
                         status, stop_reason, task_source_id, task_not_before,
-                        channel_policy
+                        channel_policy, sender_hint
                     ) VALUES (
                         :org, :program, :kind, :source, :generation, :anchor, :tz,
                         :recipient, :task_kind, :prefix, CAST(:context AS jsonb),
                         CAST(:steps AS jsonb), :status, :stop_reason, :task_source,
-                        :task_not_before, CAST(:channel_policy AS jsonb)
+                        :task_not_before, CAST(:channel_policy AS jsonb), :sender_hint
                     ) RETURNING id
                     """
                 ),
@@ -245,6 +243,7 @@ async def _insert_occurrence(
                     "stop_reason": None if enabled else "program_disabled",
                     "task_source": request.task_source_id,
                     "task_not_before": request.task_not_before,
+                    "sender_hint": request.sender_hint,
                     "channel_policy": (
                         json.dumps(request.channel_policy)
                         if request.channel_policy is not None
@@ -435,12 +434,10 @@ class NotificationStepFire:
         session_factory: SessionFactory,
         due_checks: Mapping[str, SubjectDueCheck],
         preference_check: PreferenceCheck | None = None,
-        max_contacts_per_day: int = DEFAULT_MAX_CONTACTS_PER_SUBJECT_PER_DAY,
     ) -> None:
         self._session_factory = session_factory
         self._due_checks = dict(due_checks)
         self._preferences = preference_check
-        self._max_contacts = max_contacts_per_day
 
     async def handle(self, lease: ScheduledActionLease) -> None:
         if (
@@ -524,12 +521,47 @@ class NotificationStepFire:
             if refusal is not None:
                 return refusal
         if row["optional"]:
-            contacts = await today_contact_count(
-                session, organization_id=org, recipient_party_id=recipient
-            )
-            if contacts >= self._max_contacts:
-                return "fatigue_limited"
+            return await _daily_cap_refusal(session, org, recipient, str(row["purpose"]))
         return None
+
+
+async def _daily_cap_refusal(
+    session: AsyncSession, org: UUID, recipient: UUID, purpose: str
+) -> str | None:
+    """The global daily cap per person across every purpose (N2), for OPTIONAL steps.
+
+    ``n`` = tasks already written today for the person (every program and purpose, the
+    escalation fatigue definition); ``h`` = planned steps still due today for the person
+    whose purpose is MORE urgent (lower catalog priority number): they keep their room.
+    The optional step yields (``fatigue_limited``) when ``n + h`` reaches the business's
+    ``daily_cap_per_person`` (default 5). Mandatory steps are never held back.
+    """
+
+    settings = await current_delivery_settings(session, org)
+    spec = PURPOSES_BY_KEY.get(purpose)
+    priority = spec.priority if spec is not None else 100
+    more_urgent = [key for key, item in PURPOSES_BY_KEY.items() if item.priority < priority]
+    contacts = await today_contact_count(session, organization_id=org, recipient_party_id=recipient)
+    ahead = (
+        await session.execute(
+            text(
+                """
+                SELECT count(*) FROM request_engine.notification_steps s
+                  JOIN request_engine.notification_occurrences o
+                    ON o.organization_id = s.organization_id AND o.id = s.occurrence_id
+                 WHERE s.organization_id = :org AND o.recipient_party_id = :recipient
+                   AND o.status = 'active' AND s.status = 'planned'
+                   AND s.due_at >= clock_timestamp()
+                   AND s.due_at < CAST(clock_timestamp()::date + 1 AS timestamptz)
+                   AND s.purpose = ANY(CAST(:purposes AS text[]))
+                """
+            ),
+            {"org": org, "recipient": recipient, "purposes": more_urgent},
+        )
+    ).scalar_one()
+    if contacts + int(ahead) >= settings.settings.daily_cap_per_person:
+        return "fatigue_limited"
+    return None
 
 
 async def _earlier_answer_state(
@@ -576,7 +608,8 @@ async def _step_row(
                s.task_dedupe_key, s.render_extra, s.channel, s.unless_replied,
                o.status AS occurrence_status, o.source_kind, o.source_id, o.generation,
                o.recipient_party_id, o.task_source_kind, o.task_dedupe_prefix,
-               o.render_context, o.task_source_id, o.task_not_before, o.channel_policy
+               o.render_context, o.task_source_id, o.task_not_before, o.channel_policy,
+               o.sender_hint AS occurrence_sender_hint
           FROM request_engine.notification_steps s
           JOIN request_engine.notification_occurrences o
             ON o.organization_id = s.organization_id AND o.id = s.occurrence_id
@@ -665,6 +698,26 @@ async def _write_task(
     except CommunicationDedupeConflict:
         return None, "dedupe_conflict"
     if created:
+        # N3: the caller's explicit sender, else the business's rule for the purpose /
+        # category; copied onto the step and the task (opaque for the engine).
+        sender = cast(str | None, row["occurrence_sender_hint"])
+        if sender is None:
+            sender = (await current_delivery_settings(session, org)).settings.sender_for(purpose)
+        if sender is not None:
+            await session.execute(
+                text(
+                    "UPDATE request_engine.communication_tasks SET sender_hint = :hint "
+                    "WHERE organization_id = :org AND id = :task"
+                ),
+                {"hint": sender, "org": org, "task": task.id},
+            )
+            await session.execute(
+                text(
+                    "UPDATE request_engine.notification_steps SET sender_hint = :hint "
+                    "WHERE organization_id = :org AND id = :step"
+                ),
+                {"hint": sender, "org": org, "step": step_id},
+            )
         spread = timedelta(seconds=cast(int, row["dispatch_spread_seconds"]))
         await schedule_action(
             session,

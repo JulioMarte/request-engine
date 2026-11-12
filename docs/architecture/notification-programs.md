@@ -1,4 +1,4 @@
-# Notification purposes and programs (N0, N1)
+# Notification purposes, programs, preferences, senders (N0-N3, N6)
 
 Status: **N0 and N1 implemented** (payment reminders, appointment reminders, attendance
 requests, the unanswered-attendance call and follow-up recalls run on the scheduler).
@@ -266,7 +266,9 @@ commit 80e50b9 sends).
 default). Both need the `operations.manage_profile` Representation of the business Party
 (like quiet hours); the agent reaches them only under a staff delegation
 (`communications.configure` is a delegated `reversible_write`). View: `{configured,
-revision, channels: {all five: {enabled}}, attendance_call_after_minutes}`. Errors:
+revision, channels: {all five: {enabled}}, attendance_call_after_minutes,
+daily_cap_per_person, senders}` (`daily_cap_per_person` and `senders` are also body fields:
+N2 and N3 below). Errors:
 `409 revision_conflict` (`details.aggregate_kind = OrganizationDeliverySettings`,
 `expected_revision`, `current_revision`), `403 capability_required` /
 `operational_authority_required`, `422` validation. Absent row (revision 0): every
@@ -301,3 +303,138 @@ programs would break the "no branches" limit. Unchanged.
   template and render keys as before; they are simply created at their moment.
 
 **request-engine-agent**: no change required.
+
+## N2 — preferences, consent and the global daily cap
+
+Migrations `0041_communication_preferences`, `0042_tenant_controller_v19`. Guarantee
+`INV-COMMUNICATION-PREFERENCE-001`. Proofs: `tests/e2e/test_communication_preferences_http.py`,
+`tests/db/test_notification_program_scheduler.py` (preference at fire, daily cap).
+
+### Data and semantics
+
+`communication_preferences` (RLS): one row per (organization, party, category, channel),
+`channel = '*'` = the whole category; `opted_in`, `consent_source`
+(`patient_chat | staff | integration | import`), `consent_at` (set by the database when
+the choice changes), `evidence` (≤ 500), `recorded_by_principal_id`, `revision` (an
+identical choice keeps its revision and date). `category` CHECK excludes
+`transactional`.
+
+| category | default | effect of a row |
+|---|---|---|
+| `transactional` | always sent | no row accepted (`422 preference_category_not_switchable`) |
+| `billing`, `reminders` | sent | `*` opted out → refused; a channel opted out → that channel leaves the ladder |
+| `promotional` | NOT sent without an explicit opt-in (no engine purpose is promotional yet) | `*` or a channel opted in |
+
+Applied at two points (both only for catalog purposes; purposes outside the catalog are
+untouched):
+
+* **step fire** (`PostgresPreferenceCheck`, wired in the worker): whole category
+  refused → step skipped `opted_out` (promotional without consent: `no_consent`);
+* **dispatch** (`prepare_dispatch`, every task: steps, confirmations, queue, closures,
+  legacy notices): whole category refused or every ladder channel refused → a task never
+  attempted is cancelled (`skip_reason = recipient_opted_out`, no delivery row);
+  refused channels are removed from the ladder; a task already in flight continues.
+
+### Receivables opt-out = a billing preference
+
+`receivables_reminder_opt_out_set` (API unchanged: `PUT
+/v1/receivables/reminder-opt-outs/{party_id}` `{opted_out}`) now records the client's
+`billing` / `*` choice in Communications (consent source `staff`) through the contract
+`communications/contracts/communication_preferences.py` (`CommunicationPreferences.
+record_choice`, in the receivables transaction, with the same stop / re-plan of pending
+receivables as before). Receivables decides "opted out" as: the explicit `billing`
+choice when one exists (`explicit_choice`), else a legacy `receivable_reminder_opt_outs`
+row (written before 0041; nothing is copied under FORCE RLS, they are read in place
+until a later contract migration retires the table). A client's opt-out BY CHAT
+(`preferences/mine/billing`) does not stop the receivable's occurrence: its steps are
+skipped `opted_out` at fire (or by Receivables' own due check, which reads the same
+explicit choice); opting back in lets the remaining planned steps fire.
+
+### Operations
+
+| operationId | method / path | capability | notes |
+|---|---|---|---|
+| `communications_preferences_list_mine` | `GET /v1/communications/preferences/mine` + `X-RE-Inbound-Contact` | `communications.preferences_read_own` | `Cache-Control: no-store` |
+| `communications_preference_set_mine` | `PUT /v1/communications/preferences/mine/{category}` + `X-RE-Inbound-Contact` + `Idempotency-Key` | `communications.preferences_set_own` | body `{opted_in, channel = "*", evidence?}` (≤ 200) |
+| `communications_preferences_read` | `GET /v1/communications/parties/{party_id}/preferences` | `communications.preferences_read` | staff / delegated agent |
+| `communications_preference_set` | `PUT /v1/communications/parties/{party_id}/preferences/{category}` + `Idempotency-Key` | `communications.preferences_manage` | body `{opted_in, channel = "*", consent_source = "staff" \| "integration" \| "import", evidence?}` |
+
+`{category}`: `billing | reminders | promotional | transactional` (the last always
+`422`). `channel`: `* | whatsapp | sms | email | phone | voice`.
+
+Holder rule (like `receivables_list_mine`): the Parties the attested sender currently IS
+(possession-verified own contact point, active; Representations do not count). The
+choice is recorded for every such Party, `consent_source = patient_chat`, `evidence =
+"<channel>:<value>[ <evidence>]"`. No such Party → `404 holder_not_found`; no header →
+`400 inbound_contact_required`; header without `channels.attest_inbound_contact` → `403
+capability_required`.
+
+Views: holder `{parties: [PartyPreferences]}`; staff `PartyPreferences` =
+`{party_id, categories: [{category, receives, choices: [{channel, opted_in,
+consent_source, consent_at, evidence, revision}]}]}` for `billing`, `reminders`,
+`promotional` (`receives` = the whole category is not refused).
+
+Errors: `404 party_not_found` (staff, unknown/inactive Party), `404 holder_not_found`,
+`422 preference_category_not_switchable`, `422 preference_invalid`, `409` idempotency
+key reused with another body, `403 capability_required`, delegation errors as in
+`staff-delegation-via-agent.md`.
+
+Authority (policy v19): the patient assistant's standing grants are only
+`communications.preferences_read_own` + `communications.preferences_set_own` (plus the
+`channels.attest_inbound_contact` it has); staff operations reach the agent only through
+each person's delegation (`preferences_manage` is classified `reversible_write`).
+
+### Global daily cap per person, with priority
+
+Delivery settings `daily_cap_per_person` (1-20, default 5 = the former fatigue default;
+`communications_delivery_settings_replace` body field, also in the view). At the fire of
+an OPTIONAL step: `n` = tasks already written today for the person (every program and
+purpose; database day) and `h` = planned steps of active occurrences for the same person
+still due today whose purpose is MORE urgent (lower catalog `priority`); when `n + h ≥
+cap` the step is skipped `fatigue_limited` (the reason name of the former guard).
+Mandatory steps and ordinary tasks are never held back (the escalation fatigue guard is
+unchanged). Today the only optional engine step is the unanswered-attendance call.
+
+### Same-day digest: designed, not implemented
+
+Collapsing several same-day notices for one person into one message (e.g. «mañana tiene
+cita a las 3 y vence su factura») is NOT implemented: apps/channels cannot render a
+digest yet, and collapsing in the engine without that would silently drop information.
+Design for when channels can render it: at fire, the step with the most urgent purpose
+of the person's same local day becomes the carrier and gets `render_context.digest_items
+= [{purpose, step_id, due_at, render_context}]` for the others; those are skipped
+`digested` with `communication_task_id` pointing at the carrier; only steps whose purpose
+is in the same category set and both `replyable = false` or the same `reply_kind` may
+merge (a reply must still link to one subject); channels must declare support (a
+delivery-settings flag) before the engine merges anything.
+
+## N3 — the sender per category / purpose
+
+Migration `0043_notification_senders` (occurrence `sender_hint`; step and task columns
+exist since 0039). Proofs: `tests/db/test_notification_program_scheduler.py` (rules,
+explicit caller, dispatch), `tests/e2e/test_delivery_settings_http.py`,
+`tests/modules/communications/test_webhook_delivery_provider.py`.
+
+* **Configuration**: `senders` in the delivery settings document
+  (`communications_delivery_settings_replace`, `communications.configure`; the agent only
+  under a staff delegation): `[{category | purpose, sender_hint}]`, at most 32 rules,
+  exactly one of `category` (`transactional | billing | reminders | promotional`) or
+  `purpose` (a catalog purpose) per rule, one rule per category or purpose,
+  `sender_hint` 1-128 printable characters. Invalid → `422 delivery_settings_invalid`.
+* **Opaque**: `sender_hint` is an apps/channels inbox / connection reference; the engine
+  stores and forwards it and never interprets it.
+* **Resolution** (`DeliverySettings.sender_for(purpose)`): a purpose rule wins over its
+  category rule; none → `null` (apps/channels keeps its own rule: the last number that
+  spoke with the person, else the oldest of the business).
+* **Steps**: an occurrence may carry an explicit `OccurrenceRequest.sender_hint` (the
+  caller wins); otherwise the rule is resolved when the step writes its task, and the
+  value is copied onto `notification_steps.sender_hint` and
+  `communication_tasks.sender_hint` (not part of the task's dedupe identity).
+* **Every dispatch** (steps and every other task: confirmations, queue, closures):
+  `ProviderSendRequest.sender_hint` = the task's `sender_hint`, else the rule resolved at
+  dispatch time.
+* **Webhook hand-off payload** (`WebhookDeliveryProvider`): new **top-level** key
+  `"sender_hint": "<string>" | null` next to `channel`, `recipient`, `content`,
+  `organization_id`… (not inside `content`).
+* "Try another number of the same business before dropping a channel" (design §2.6) is
+  apps/channels' job with this hint; the engine does not model numbers.

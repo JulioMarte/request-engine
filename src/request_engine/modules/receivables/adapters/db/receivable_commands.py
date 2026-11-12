@@ -17,6 +17,9 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.contracts.communication_preferences import (
+    CommunicationPreferences,
+)
 from request_engine.modules.communications.contracts.notification_programs import (
     NotificationScheduler,
 )
@@ -90,9 +93,15 @@ async def _locked(session: AsyncSession, org: UUID, **where: object) -> dict[str
 
 
 class PostgresReceivableCommands:
-    def __init__(self, session_factory: SessionFactory, scheduler: NotificationScheduler) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        scheduler: NotificationScheduler,
+        preferences: CommunicationPreferences,
+    ) -> None:
         self._session_factory = session_factory
         self._scheduler = scheduler
+        self._preferences = preferences
 
     async def upsert(
         self, actor: ActorContext, command: UpsertReceivableCommand
@@ -233,6 +242,7 @@ class PostgresReceivableCommands:
                     receivable=current,
                     policy=policy,
                     scheduler=self._scheduler,
+                    preferences=self._preferences,
                 )
                 await append_audit(
                     session,
@@ -317,6 +327,7 @@ class PostgresReceivableCommands:
                 receivable=current,
                 policy=await read_policy_state(session, org),
                 scheduler=self._scheduler,
+                preferences=self._preferences,
             )
             await append_audit(
                 session,
@@ -453,24 +464,19 @@ class PostgresReceivableCommands:
             ).scalar_one()
             if not exists:
                 raise ReceivablePartyNotFound(command.party_id)
-            await session.execute(
-                text(
-                    """
-                    INSERT INTO request_engine.receivable_reminder_opt_outs (
-                        organization_id, party_id, opted_out, recorded_by_principal_id
-                    ) VALUES (:org, :party, :opted_out, :actor)
-                    ON CONFLICT (organization_id, party_id) DO UPDATE SET
-                        opted_out = EXCLUDED.opted_out,
-                        recorded_by_principal_id = EXCLUDED.recorded_by_principal_id,
-                        updated_at = clock_timestamp()
-                    """
-                ),
-                {
-                    "org": org,
-                    "party": command.party_id,
-                    "opted_out": command.opted_out,
-                    "actor": actor.principal_id,
-                },
+            # N2: the opt-out is the person's billing preference in Communications
+            # (category billing, every channel, consent source staff); the legacy
+            # receivable_reminder_opt_outs rows are only read while no choice exists.
+            await self._preferences.record_choice(
+                session,
+                organization_id=org,
+                party_id=command.party_id,
+                category="billing",
+                channel="*",
+                opted_in=not command.opted_out,
+                consent_source="staff",
+                evidence=None,
+                principal_id=actor.principal_id,
             )
             await self._apply_opt_out(session, org, command)
             await append_audit(
@@ -552,4 +558,5 @@ class PostgresReceivableCommands:
                 receivable=current,
                 policy=policy,
                 scheduler=self._scheduler,
+                preferences=self._preferences,
             )

@@ -41,6 +41,9 @@ from request_engine.modules.communications.adapters.db.notification_scheduler im
     NotificationStepFire,
     PostgresNotificationScheduler,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresPreferenceCheck,
+)
 from request_engine.modules.communications.adapters.worker.delivery_outcome_events import (
     DeliveryOutcomeEventHandler,
 )
@@ -749,3 +752,177 @@ async def test_a_catch_up_step_already_due_fires_now_and_open_ended_has_no_deadl
         world, attended, (ProgramStep("follow_up_due", offset_days=30),), generation="2"
     )
     assert _steps(admin_conn, await _open(command_session_factory, late)) == []
+
+
+# --- N2: preferences at fire and the global daily cap with priority ---------------------
+
+
+def _owner_principal(conn: PgConnection, world: World) -> UUID:
+    return _uuid(
+        conn,
+        "INSERT INTO request_engine.principals (organization_id, principal_kind, "
+        "external_subject) VALUES (%s, 'human', %s) RETURNING id",
+        (world.organization_id, f"staff-{uuid4().hex}"),
+    )
+
+
+def _other_task_today(conn: PgConnection, world: World, purpose: str) -> None:
+    conn.execute(
+        "INSERT INTO request_engine.communication_tasks (organization_id, "
+        "recipient_party_id, purpose, source_kind, channel_policy, template_key, "
+        "template_version, render_context, dedupe_key) VALUES (%s, %s, %s, 'Other', "
+        "'{\"channels\": [\"whatsapp\"]}', 'x', 1, '{}', %s)",
+        (world.organization_id, world.recipient_party_id, purpose, f"other-{uuid4().hex}"),
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_category_skips_its_step_and_transactional_steps_still_go(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    admin_conn.execute(
+        "INSERT INTO request_engine.communication_preferences (organization_id, party_id, "
+        "category, channel, opted_in, consent_source, consent_at, recorded_by_principal_id) "
+        "VALUES (%s, %s, 'billing', '*', false, 'patient_chat', clock_timestamp(), %s)",
+        (world.organization_id, world.recipient_party_id, _owner_principal(admin_conn, world)),
+    )
+    anchor = _now(admin_conn) + timedelta(days=3)
+    steps = (
+        ProgramStep("payment_due_soon", offset_minutes=-120),
+        ProgramStep("reservation_changed", offset_minutes=-60),
+    )
+    occurrence = await _open(command_session_factory, _request(world, anchor, steps))
+    billing, change = (cast(UUID, s[0]) for s in _steps(admin_conn, occurrence))
+    fire = _fire(command_session_factory, preference_check=PostgresPreferenceCheck())
+    await fire.handle(_arrive(admin_conn, billing))
+    await fire.handle(_arrive(admin_conn, change))
+    assert [(s[3], s[4]) for s in _steps(admin_conn, occurrence)] == [
+        ("skipped", "opted_out"),
+        ("created", None),
+    ]
+    assert [row[4] for row in _tasks(admin_conn, world)] == ["reservation_changed"]
+
+
+@pytest.mark.asyncio
+async def test_the_daily_cap_keeps_room_for_more_urgent_steps_still_due_today(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    outcomes: list[tuple[Any, ...]] = []
+    for urgent_later_today in (True, False):
+        world = _world(admin_conn)
+        principal = _owner_principal(admin_conn, world)
+        admin_conn.execute(
+            "INSERT INTO request_engine.organization_delivery_settings (organization_id, "
+            "settings, updated_by_principal_id) VALUES (%s, %s::jsonb, %s)",
+            (world.organization_id, json.dumps({"daily_cap_per_person": 2}), principal),
+        )
+        _other_task_today(admin_conn, world, "payment_overdue")  # n = 1
+        now = _now(admin_conn)
+        if urgent_later_today:
+            # A more urgent (priority 30 < 70) step of another program still due today.
+            end_of_day = datetime.combine(now.date() + timedelta(days=1), time(0), tzinfo=UTC)
+            due = min(now + timedelta(minutes=5), end_of_day - timedelta(seconds=30))
+            await _open(
+                command_session_factory,
+                _request(
+                    world,
+                    due + timedelta(minutes=60),
+                    (ProgramStep("appointment_reminder", offset_minutes=-60),),
+                    program_key="proof.urgent",
+                ),
+            )
+        recall = await _open(
+            command_session_factory,
+            _request(
+                world,
+                now + timedelta(days=2),
+                (ProgramStep("follow_up_due", offset_minutes=-60, optional=True),),
+            ),
+        )
+        (step,) = _steps(admin_conn, recall)
+        await _fire(command_session_factory).handle(_arrive(admin_conn, cast(UUID, step[0])))
+        outcomes.append(tuple(_steps(admin_conn, recall)[0][3:5]))
+    # n + h = 1 + 1 reaches the cap of 2 -> the optional recall yields; without the
+    # urgent step still due today, 1 < 2 and it is written.
+    assert outcomes == [("skipped", "fatigue_limited"), ("created", None)]
+
+
+# --- N3: sender per category / purpose -------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_sender_follows_purpose_then_category_rules_and_an_explicit_caller(
+    admin_conn: PgConnection, command_session_factory: SessionFactory
+) -> None:
+    world = _world(admin_conn)
+    admin_conn.execute(
+        "INSERT INTO request_engine.organization_delivery_settings (organization_id, "
+        "settings, updated_by_principal_id) VALUES (%s, %s::jsonb, %s)",
+        (
+            world.organization_id,
+            json.dumps(
+                {
+                    "senders": [
+                        {"category": "reminders", "purpose": None, "sender_hint": "inbox:a"},
+                        {
+                            "category": None,
+                            "purpose": "appointment_reminder",
+                            "sender_hint": "inbox:b",
+                        },
+                        {"category": "billing", "purpose": None, "sender_hint": "inbox:c"},
+                    ]
+                }
+            ),
+            _owner_principal(admin_conn, world),
+        ),
+    )
+    anchor = _now(admin_conn) + timedelta(days=3)
+    steps = (
+        ProgramStep("appointment_reminder", offset_minutes=-180),  # purpose rule: b
+        ProgramStep("attendance_confirmation_request", offset_minutes=-120),  # category: a
+        ProgramStep("reservation_changed", offset_minutes=-60),  # transactional: none
+    )
+    occurrence = await _open(command_session_factory, _request(world, anchor, steps))
+    explicit = await _open(
+        command_session_factory,
+        replace(
+            _request(
+                world,
+                anchor,
+                (ProgramStep("payment_due_soon", offset_minutes=-30),),
+                program_key="proof.explicit",
+            ),
+            sender_hint="inbox:caller",
+        ),
+    )
+    fire = _fire(command_session_factory)
+    for step in (*_steps(admin_conn, occurrence), *_steps(admin_conn, explicit)):
+        await fire.handle(_arrive(admin_conn, cast(UUID, step[0])))
+    rows = admin_conn.execute(
+        "SELECT s.purpose, s.sender_hint, t.sender_hint FROM request_engine.notification_steps s "
+        "JOIN request_engine.communication_tasks t ON t.id = s.communication_task_id "
+        "WHERE s.organization_id = %s ORDER BY s.due_at",
+        (world.organization_id,),
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [
+        ("appointment_reminder", "inbox:b", "inbox:b"),
+        ("attendance_confirmation_request", "inbox:a", "inbox:a"),
+        ("reservation_changed", None, None),
+        ("payment_due_soon", "inbox:caller", "inbox:caller"),  # the caller wins
+    ]
+    # Dispatch forwards it in the hand-off; a task without one resolves the rule then.
+    task_id = cast(UUID, _tasks(admin_conn, world)[0][0])
+    admin_conn.execute(
+        "UPDATE request_engine.communication_tasks SET sender_hint = NULL WHERE id = %s",
+        (task_id,),
+    )
+    async with tenant_transaction(command_session_factory, world.organization_id) as session:
+        work = await prepare_dispatch(
+            session,
+            organization_id=world.organization_id,
+            communication_task_id=task_id,
+            configured_provider_keys=("webhook",),
+        )
+    assert work.send_request is not None
+    assert work.send_request.sender_hint == "inbox:b"

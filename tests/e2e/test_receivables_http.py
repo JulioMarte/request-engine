@@ -33,6 +33,10 @@ from request_engine.entrypoints.http.app import create_native_app
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     NotificationStepFire,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresCommunicationPreferences,
+    PostgresPreferenceCheck,
+)
 from request_engine.modules.receivables.adapters.db.receivable_due_check import (
     PostgresReceivableDueCheck,
 )
@@ -338,7 +342,9 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
 
         # The worker sends the first reminder: one task, the agreed render_context.
         sender = NotificationStepFire(
-            e2e_session_factory, {"Receivable": PostgresReceivableDueCheck()}
+            e2e_session_factory,
+            {"Receivable": PostgresReceivableDueCheck(PostgresCommunicationPreferences())},
+            preference_check=PostgresPreferenceCheck(),
         )
         first, second, _ = _step_ids(conn, receivable["receivable_id"], "planned")
         await sender.handle(_arrive(conn, first))

@@ -961,3 +961,10 @@ statement = "A domain opens a notification occurrence (subject, generation, anch
 severity = "high"
 required_evidence = ["invariant", "contract"]
 risk = ["provenance"]
+
+[[guarantees]]
+id = "INV-COMMUNICATION-PREFERENCE-001"
+statement = "A person's notification choices are stored per party, category and channel with their consent source, date and evidence; transactional notices can never be switched off; billing and reminders are sent unless refused, promotional only with an explicit opt-in; the patient assistant records or reads a choice only for the Parties the attested sender currently is (consent source patient_chat, the sender as evidence) and staff only through communications.preferences_read|manage (the agent under a staff delegation); a refused category skips a notification step when it fires and cancels a task before its first send, a refused channel leaves the ladder, and transactional tasks are untouched; the receivables opt-out is the person's billing preference (legacy opt-out rows count only while no explicit choice exists); optional steps yield when the person's tasks today plus more urgent steps still due today reach the business's daily cap."
+severity = "high"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security", "provenance"]

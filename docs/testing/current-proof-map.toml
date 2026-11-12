@@ -1231,3 +1231,13 @@ evidence = ["invariant", "contract"]
 guarantee = "INV-NOTIFICATION-PROGRAM-001"
 path = "tests/modules/communications/test_reply_signal_and_delivery_settings.py"
 evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-PREFERENCE-001"
+path = "tests/e2e/test_communication_preferences_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-PREFERENCE-001"
+path = "tests/db/test_notification_program_scheduler.py"
+evidence = ["invariant"]

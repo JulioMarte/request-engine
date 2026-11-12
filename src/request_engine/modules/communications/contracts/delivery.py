@@ -31,6 +31,10 @@ class ProviderSendRequest:
     # provider-event callback need it to select the per-organization callback
     # key; it is a key selector, never callback authority by itself.
     organization_id: UUID | None = None
+    # N3: the business's sender for this notice (an apps/channels inbox or connection
+    # reference, opaque here): the task's own, else the business's rule for the
+    # purpose or its category; None = channels keeps its own rule.
+    sender_hint: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

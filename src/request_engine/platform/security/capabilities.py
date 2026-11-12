@@ -1,3 +1,6 @@
+from request_engine.platform.security.capability_registry_communication_preferences import (
+    COMMUNICATION_PREFERENCE_CAPABILITIES,
+)
 from request_engine.platform.security.capability_registry_foundation import FOUNDATION_CAPABILITIES
 from request_engine.platform.security.capability_registry_identity_authority import (
     IDENTITY_AUTHORITY_CAPABILITIES,
@@ -30,6 +33,7 @@ CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     + WAITLIST_REMINDER_CAPABILITIES
     + REQUEST_CAPABILITIES
     + RECEIVABLE_CAPABILITIES
+    + COMMUNICATION_PREFERENCE_CAPABILITIES
 )
 CAPABILITY_BY_KEY = {definition.key: definition for definition in CAPABILITIES}
 

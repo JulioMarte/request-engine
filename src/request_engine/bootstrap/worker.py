@@ -28,6 +28,9 @@ from request_engine.modules.booking.adapters.worker.no_show import NoShowSchedul
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     NotificationStepFire,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresPreferenceCheck,
+)
 from request_engine.modules.communications.adapters.db.reminder_occurrences import (
     PostgresReminderOccurrenceCommands,
 )
@@ -139,7 +142,9 @@ def build_worker_process(
             else None
         ),
         notification_steps=NotificationStepFire(
-            domain_session_factory, notification_due_checks or {}
+            domain_session_factory,
+            notification_due_checks or {},
+            preference_check=PostgresPreferenceCheck(),
         ),
     )
 

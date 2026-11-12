@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 from request_engine.modules.communications.application.errors import (
     DeliveryConfigurationError,
     OrganizationChannelPolicyRevisionConflict,
+    PreferenceSubjectNotFound,
     QuietHoursRevisionConflict,
     RecipientNotFound,
     ReminderPlanNotActive,
@@ -12,10 +13,12 @@ from request_engine.modules.communications.application.errors import (
     ReminderSubjectAuthorityRequired,
     SettingsRevisionConflict,
 )
+from request_engine.modules.communications.domain.delivery_settings import DeliverySettingsInvalid
 from request_engine.modules.communications.domain.errors import (
     ChannelPurposeDisabled,
     CommunicationsError,
 )
+from request_engine.modules.communications.domain.preferences import PreferenceInvalid
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 
 
@@ -30,6 +33,28 @@ async def communications_error_handler(_: Request, exc: Exception) -> JSONRespon
 
 
 def resolve_communications_error(exc: CommunicationsError) -> tuple[int, ErrorBody]:
+    if isinstance(exc, PreferenceInvalid):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code=exc.code,
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+        )
+    if isinstance(exc, DeliverySettingsInvalid):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code="delivery_settings_invalid",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+        )
+    if isinstance(exc, PreferenceSubjectNotFound):
+        return status.HTTP_404_NOT_FOUND, ErrorBody(
+            code=exc.code,
+            message=(
+                "the attested sender is no Party of this business"
+                if exc.code == "holder_not_found"
+                else "the Party was not found in this business"
+            ),
+            resolution=ErrorResolution.FIX_REQUEST,
+        )
     if isinstance(exc, RecipientNotFound):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
             code="tenant_reference_not_usable",

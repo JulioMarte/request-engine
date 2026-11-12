@@ -15,6 +15,10 @@ from request_engine.modules.communications.adapters.db.notification_scheduler im
 from request_engine.modules.communications.adapters.db.organization_channel_policy_commands import (
     PostgresOrganizationChannelPolicyCommands,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresCommunicationPreferences,
+    PostgresPreferenceCommands,
+)
 from request_engine.modules.communications.adapters.db.quiet_hours_store import (
     PostgresQuietHoursStore,
 )
@@ -37,11 +41,15 @@ from request_engine.modules.communications.api.delivery_settings_router import (
     create_delivery_settings_router,
 )
 from request_engine.modules.communications.api.errors import communications_error_handler
+from request_engine.modules.communications.api.preferences_router import create_preferences_router
 from request_engine.modules.communications.api.quiet_hours_router import (
     create_quiet_hours_router,
 )
 from request_engine.modules.communications.api.router import create_router
 from request_engine.modules.communications.api.summary_router import create_summary_router
+from request_engine.modules.communications.contracts.communication_preferences import (
+    CommunicationPreferences,
+)
 from request_engine.modules.communications.contracts.notification_programs import (
     NotificationScheduler,
 )
@@ -63,6 +71,12 @@ def build_notification_scheduler() -> NotificationScheduler:
     """The one notification scheduler (N1) other modules call in their own transaction."""
 
     return PostgresNotificationScheduler()
+
+
+def build_communication_preferences() -> CommunicationPreferences:
+    """Recipient preferences (N2) other modules record or read in their own transaction."""
+
+    return PostgresCommunicationPreferences()
 
 
 def build_staff_invitation_delivery_recorder() -> StaffInvitationDeliveryRecorder:
@@ -97,6 +111,11 @@ def install_http(
     app.include_router(
         create_quiet_hours_router(
             handler=quiet_hours, reader=quiet_hours, actor_resolver=actor_resolver
+        )
+    )
+    app.include_router(
+        create_preferences_router(
+            handler=PostgresPreferenceCommands(session_factory), actor_resolver=actor_resolver
         )
     )
     app.include_router(

@@ -13,6 +13,9 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from request_engine.modules.communications.contracts.communication_preferences import (
+    CommunicationPreferences,
+)
 from request_engine.modules.receivables.adapters.db.receivable_state import (
     party_opted_out,
     read_policy_state,
@@ -26,8 +29,11 @@ NOTICE_LIFETIME = timedelta(days=1)
 
 
 class PostgresReceivableNoticeWork:
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(
+        self, session_factory: SessionFactory, preferences: CommunicationPreferences
+    ) -> None:
         self._session_factory = session_factory
+        self._preferences = preferences
 
     async def prepare_send(
         self, organization_id: UUID, notice_id: UUID, plan_revision: int
@@ -93,7 +99,7 @@ class PostgresReceivableNoticeWork:
                 reason = "unresolved"
             elif not policy.policy.enabled:
                 reason = "policy_disabled"
-            elif await party_opted_out(session, org, party_id):
+            elif await party_opted_out(session, org, party_id, self._preferences):
                 reason = "opted_out"
             if reason is not None:
                 await session.execute(

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.parse
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -62,8 +63,20 @@ async def test_send_posts_handoff_payload_with_explicit_attempt_no() -> None:
         },
         "expires_at": "2026-09-01T12:00:00+00:00",
         "reconcile_after_seconds": 300,
+        "sender_hint": None,
         "organization_id": "6f1c2d7e-0a4b-4c8e-9d3f-2b5a7e9c1d40",
     }
+
+
+@pytest.mark.asyncio
+async def test_send_forwards_the_business_sender_hint_unchanged() -> None:
+    # N3: the opaque sender reference reaches apps/channels as the top-level key.
+    transport = fakes.FakeTransport(fakes.FakeResponse(202, {"provider_message_id": "m"}))
+    provider = WebhookDeliveryProvider(fakes.BASE_URL, transport=transport)
+    await provider.send(replace(fakes.send_request(), sender_hint="inbox:official-wa"))
+    raw_payload = transport.requests[0].data
+    assert isinstance(raw_payload, bytes)
+    assert json.loads(raw_payload)["sender_hint"] == "inbox:official-wa"
 
 
 @pytest.mark.asyncio

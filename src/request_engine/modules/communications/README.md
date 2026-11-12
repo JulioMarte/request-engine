@@ -593,9 +593,14 @@ the text.
 producers in `docs/architecture/notification-programs.md`. A domain opens an occurrence
 (subject, generation, anchor, steps) in its own transaction; each step fires through
 ScheduledAction `communications/notification_step.fire` v1, re-checks the owner's
-`SubjectDueCheck` (registered per `source_kind` by `bootstrap/worker.py`; today only
-`Receivable`), and writes at most one task that then follows the ordinary dispatch path
+`SubjectDueCheck` (registered per `source_kind` by the worker bootstrap: `Receivable`,
+`Reservation`, `ReservationFollowUp`), and writes at most one task that then follows the ordinary dispatch path
 (quiet hours, channel policy, escalation). A new generation or a domain stop cancels
 planned steps and pending tasks atomically. Optional steps are fatigue-guarded across
-programs. Appointment reminders, attendance requests and follow-up recalls are NOT on the
-scheduler yet (see the architecture doc).
+programs and capped per person per day (N2). Since 0040 appointment reminders,
+attendance requests, the unanswered-attendance call (voice, `unless_replied`) and
+follow-up recalls run on it; the reply signal arrives as provider event
+`reply_received`. Recipient preferences (N2, `communication_preferences`), the
+business's delivery settings (voice switch, daily cap, senders per category/purpose,
+N1-N3) and the `sender_hint` forwarded in the webhook hand-off are documented in the
+architecture doc.

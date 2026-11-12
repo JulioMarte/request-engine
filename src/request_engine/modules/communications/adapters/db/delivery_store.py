@@ -1,6 +1,6 @@
 import json
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import cast
@@ -10,6 +10,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.adapters.db.delivery_settings_store import (
+    current_delivery_settings,
+)
 from request_engine.modules.communications.adapters.db.dispatch_actions import (
     DISPATCH_ACTION_TYPE as DISPATCH_ACTION_TYPE,
 )
@@ -23,6 +26,7 @@ from request_engine.modules.communications.adapters.db.escalation_triggers impor
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     resolve_task_delivery_policy,
 )
+from request_engine.modules.communications.adapters.db.preference_store import dispatch_refusal
 from request_engine.modules.communications.adapters.db.quiet_hours_dispatch import (
     defer_for_quiet_hours,
 )
@@ -230,6 +234,18 @@ async def prepare_dispatch(
         return _skip_work(communication_task_id, "quiet_hours_deferred")
 
     policy = await resolve_task_delivery_policy(session, organization_id=organization_id, task=task)
+    # Recipient preferences (N2): a refused category cancels a task never attempted; a
+    # refused channel leaves the ladder (transactional purposes are never affected).
+    refusal, refused = await dispatch_refusal(
+        session, organization_id, task, [route.channel for route in policy.routes]
+    )
+    allowed = tuple(route for route in policy.routes if route.channel not in refused)
+    if refusal is not None or not allowed:
+        if latest is None and task_status == "pending":
+            await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+            return _skip_work(communication_task_id, "recipient_opted_out")
+    elif refused:
+        policy = replace(policy, routes=allowed)
     resolved = await resolve_route_or_escalate_unreachable(
         session,
         organization_id=organization_id,
@@ -333,6 +349,10 @@ async def prepare_dispatch(
             expires_at=expires_at,
             reconcile_after_seconds=policy.reconcile_after_seconds,
             organization_id=organization_id,
+            sender_hint=cast(str | None, task["sender_hint"])
+            or (await current_delivery_settings(session, organization_id)).settings.sender_for(
+                cast(str, task["purpose"])
+            ),
         ),
     )
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from request_engine.modules.communications.application.commands import (
     replace_delivery_settings as settings_commands,
 )
+from request_engine.modules.communications.domain.delivery_settings import SenderRule
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
@@ -26,6 +27,22 @@ def _no_channels() -> dict[ChannelName, ChannelSettingBody]:
     return {}
 
 
+class SenderRuleBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Literal["transactional", "billing", "reminders", "promotional"] | None = None
+    purpose: str | None = Field(default=None, min_length=1, max_length=64)
+    sender_hint: str = Field(
+        min_length=1,
+        max_length=128,
+        description="Opaque inbox/connection reference owned by apps/channels.",
+    )
+
+
+def _no_senders() -> list[SenderRuleBody]:
+    return []
+
+
 class ReplaceDeliverySettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -41,6 +58,29 @@ class ReplaceDeliverySettingsBody(BaseModel):
         le=1440,
         description="Minutes after the attendance question before the call (default 60).",
     )
+    daily_cap_per_person: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        description=(
+            "Notices per person per day before optional steps yield to more urgent "
+            "ones (default 5)."
+        ),
+    )
+    senders: list[SenderRuleBody] = Field(
+        default_factory=_no_senders,
+        max_length=32,
+        description=(
+            "Sender per category or purpose (exactly one of them per rule); a purpose rule "
+            "wins over its category. Absent = apps/channels' own rule."
+        ),
+    )
+
+
+class SenderRuleView(BaseModel):
+    category: str | None
+    purpose: str | None
+    sender_hint: str
 
 
 class ChannelSettingView(BaseModel):
@@ -52,6 +92,8 @@ class DeliverySettingsView(BaseModel):
     revision: int
     channels: dict[str, ChannelSettingView]
     attendance_call_after_minutes: int
+    daily_cap_per_person: int
+    senders: list[SenderRuleView]
 
 
 class DeliverySettingsParams(BaseModel):
@@ -95,6 +137,11 @@ def create_delivery_settings_router(
                 authority_party_id=body.authority_party_id,
                 channels={key: value.enabled for key, value in body.channels.items()},
                 attendance_call_after_minutes=body.attendance_call_after_minutes,
+                daily_cap_per_person=body.daily_cap_per_person,
+                senders=tuple(
+                    SenderRule(rule.category, rule.purpose, rule.sender_hint)
+                    for rule in body.senders
+                ),
                 expected_revision=body.expected_revision,
                 idempotency_key=idempotency_key,
             ),

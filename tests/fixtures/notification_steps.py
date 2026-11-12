@@ -28,6 +28,9 @@ from request_engine.modules.communications.adapters.db.appointment_due_checks im
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     NotificationStepFire,
 )
+from request_engine.modules.communications.adapters.db.preference_store import (
+    PostgresPreferenceCheck,
+)
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.scheduling.postgres import ScheduledActionLease
 
@@ -87,6 +90,7 @@ def production_step_fire(sessions: SessionFactory) -> NotificationStepFire:
             RESERVATION_SOURCE_KIND: ReservationStepDueCheck(PostgresAppointmentStepGuard()),
             FOLLOW_UP_SOURCE_KIND: FollowUpStepDueCheck(PostgresFollowUpRecallGuard()),
         },
+        preference_check=PostgresPreferenceCheck(),
     )
 
 

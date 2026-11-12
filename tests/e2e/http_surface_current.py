@@ -4,6 +4,7 @@ from .http_surface_administrative_configuration import ADMINISTRATIVE_CONFIGURAT
 from .http_surface_agent import AGENT_HTTP_OPERATIONS
 from .http_surface_authority_inspection import RESOURCE_AUTHORITY_INSPECTION_HTTP_OPERATIONS
 from .http_surface_changes import CHANGES_HTTP_OPERATIONS
+from .http_surface_communication_preferences import COMMUNICATION_PREFERENCE_HTTP_OPERATIONS
 from .http_surface_controller_policy import CONTROLLER_POLICY_HTTP_OPERATIONS
 from .http_surface_day_board import DAY_BOARD_HTTP_OPERATIONS
 from .http_surface_delegation import DELEGATION_HTTP_OPERATIONS
@@ -57,6 +58,7 @@ PUBLIC_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
     + CHANGES_HTTP_OPERATIONS
     + THIRD_PARTY_HTTP_OPERATIONS
     + RECEIVABLE_HTTP_OPERATIONS
+    + COMMUNICATION_PREFERENCE_HTTP_OPERATIONS
 )
 
 MATRIX_OPERATIONS: tuple[PublicHttpOperation, ...] = (

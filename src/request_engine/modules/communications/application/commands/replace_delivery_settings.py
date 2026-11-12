@@ -7,6 +7,7 @@ from uuid import UUID
 
 from request_engine.modules.communications.domain.delivery_settings import (
     DeliverySettings,
+    SenderRule,
     build_delivery_settings,
 )
 
@@ -18,6 +19,8 @@ class ReplaceDeliverySettingsCommand:
     authority_party_id: UUID
     channels: Mapping[str, bool]
     attendance_call_after_minutes: int | None
+    daily_cap_per_person: int | None
+    senders: tuple[SenderRule, ...]
     expected_revision: int
     idempotency_key: str
 
@@ -56,5 +59,7 @@ async def replace_delivery_settings(
     settings = build_delivery_settings(
         channels=command.channels,
         attendance_call_after_minutes=command.attendance_call_after_minutes,
+        daily_cap_per_person=command.daily_cap_per_person,
+        senders=command.senders,
     )
     return await handler.replace_delivery_settings(command, settings)

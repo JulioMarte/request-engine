@@ -14,7 +14,8 @@ Shared by two independent proofs:
   ``tenant-controller-v15`` manifest equals ``V15_ADDED`` on top of v14 and the
   ``tenant-controller-v16`` manifest equals ``V16_ADDED`` on top of v15 and the
   ``tenant-controller-v17`` manifest equals ``V17_ADDED`` on top of v16 and the
-  ``tenant-controller-v18`` manifest equals ``V18_ADDED`` on top of v17.
+  ``tenant-controller-v18`` manifest equals ``V18_ADDED`` on top of v17 and the
+  ``tenant-controller-v19`` manifest equals ``V19_ADDED`` on top of v18.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -22,7 +23,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v18"
+CURRENT_OWNER_POLICY = "tenant-controller-v19"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -229,6 +230,17 @@ V18_ADDED = frozenset(
     }
 )
 
+# v19 (migration 0042): owner request 2026-11-12 (notificaciones N2): a client opts out of a
+# notice category by chat (holder) and staff read or record a client's choice.
+V19_ADDED = frozenset(
+    {
+        "communications.preferences_read_own",
+        "communications.preferences_set_own",
+        "communications.preferences_read",
+        "communications.preferences_manage",
+    }
+)
+
 CURRENT_OWNER_AUTHORITY = (
     V10_GRANTS
     | V11_ADDED
@@ -239,6 +251,7 @@ CURRENT_OWNER_AUTHORITY = (
     | V16_ADDED
     | V17_ADDED
     | V18_ADDED
+    | V19_ADDED
     | ROOT_CONTROL_GRANTS
 )
 

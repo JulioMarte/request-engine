@@ -14,6 +14,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.contracts.communication_preferences import (
+    CommunicationPreferences,
+)
 from request_engine.modules.communications.contracts.notification_programs import (
     NotificationScheduler,
     OccurrenceRequest,
@@ -194,7 +197,20 @@ async def read_policy_state(session: AsyncSession, organization_id: UUID) -> Rem
     return ReminderPolicyState(policy=policy, effective_timezone=effective, revision=revision)
 
 
-async def party_opted_out(session: AsyncSession, organization_id: UUID, party_id: UUID) -> bool:
+async def party_opted_out(
+    session: AsyncSession,
+    organization_id: UUID,
+    party_id: UUID,
+    preferences: CommunicationPreferences,
+) -> bool:
+    """The person's explicit billing choice (Communications preferences, N2) wins; a
+    receivables opt-out recorded before N2 counts while no such choice exists."""
+
+    explicit = await preferences.explicit_choice(
+        session, organization_id=organization_id, party_id=party_id, category="billing"
+    )
+    if explicit is not None:
+        return not explicit
     value = (
         await session.execute(
             text(
@@ -231,6 +247,7 @@ async def replan(
     receivable: dict[str, Any],
     policy: ReminderPolicyState,
     scheduler: NotificationScheduler,
+    preferences: CommunicationPreferences,
 ) -> None:
     """Supersede older plans and open the current revision's reminder occurrence.
 
@@ -269,7 +286,7 @@ async def replan(
         reason = "not_pending"
     elif party_id is None:
         reason = "unresolved"
-    elif await party_opted_out(session, organization_id, cast(UUID, party_id)):
+    elif await party_opted_out(session, organization_id, cast(UUID, party_id), preferences):
         reason = "opted_out"
     if reason is not None:
         await scheduler.stop_occurrences(
