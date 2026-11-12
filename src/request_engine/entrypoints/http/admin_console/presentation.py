@@ -471,6 +471,24 @@ for _destination, _reason, _ids in (
         ),
     ),
     (
+        "business-app-receivables-runtime-api",
+        (
+            "Amounts patients owe as the billing system reports them and payment reminders "
+            "(design cobros): the billing integration ingests, the business app lists, "
+            "settles and configures reminders; not part of this admin panel yet"
+        ),
+        (
+            "receivables_upsert",
+            "receivables_list",
+            "receivables_read",
+            "receivables_mark_paid",
+            "receivables_cancel",
+            "receivables_reminder_opt_out_set",
+            "receivables_reminder_policy_read",
+            "receivables_reminder_policy_replace",
+        ),
+    ),
+    (
         "legacy-copilot-runtime-api",
         (
             "Existing migration-era copilot projection; "

@@ -19,6 +19,7 @@ from .http_surface_identity_link import IDENTITY_LINK_HTTP_OPERATIONS
 from .http_surface_integration import INTEGRATION_HTTP_OPERATIONS
 from .http_surface_onboarding import ONBOARDING_HTTP_OPERATIONS
 from .http_surface_operation_catalog import OPERATION_CATALOG_HTTP_OPERATIONS
+from .http_surface_receivables import RECEIVABLE_HTTP_OPERATIONS
 from .http_surface_s0b import S0B_HTTP_OPERATIONS
 from .http_surface_s0b2 import S0B2_HTTP_OPERATIONS
 from .http_surface_s0c import S0C_HTTP_OPERATIONS
@@ -55,6 +56,7 @@ PUBLIC_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
     + ADMINISTRATIVE_CONFIGURATION_HTTP_OPERATIONS
     + CHANGES_HTTP_OPERATIONS
     + THIRD_PARTY_HTTP_OPERATIONS
+    + RECEIVABLE_HTTP_OPERATIONS
 )
 
 MATRIX_OPERATIONS: tuple[PublicHttpOperation, ...] = (

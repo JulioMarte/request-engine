@@ -45,6 +45,10 @@ class ChannelPolicyPurpose(StrEnum):
     QUEUE_DAY_CANCELLED = "queue_day_cancelled"
     # F7g (migration 0031): a patient who stepped out is almost next.
     QUEUE_HOLD_RETURN = "queue_hold_return"
+    # Payment reminders (migration 0036, design cobros §5).
+    PAYMENT_DUE_SOON = "payment_due_soon"
+    PAYMENT_DUE_TODAY = "payment_due_today"
+    PAYMENT_OVERDUE = "payment_overdue"
 
 
 ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)

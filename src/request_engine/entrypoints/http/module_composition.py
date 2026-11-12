@@ -44,6 +44,7 @@ from request_engine.modules.queue.api.copilot import build_copilot_queue_runtime
 from request_engine.modules.queue.api.live_capacity import (
     build_live_capacity_source as build_queue_live_capacity_source,
 )
+from request_engine.modules.receivables.api import install_http as install_receivables_http
 from request_engine.modules.requests.api import install_http as install_requests_http
 from request_engine.modules.requests.api import install_third_party_consent_http
 from request_engine.platform.db.session import SessionFactory
@@ -117,6 +118,7 @@ def install_business_modules(
         delivery_source=delivery_capacity,
     )
     install_communications_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
+    install_receivables_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
     onboarding_api.install_http(
         app,
         actor_resolver=actor_resolver,

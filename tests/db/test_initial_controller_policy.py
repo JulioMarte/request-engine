@@ -17,6 +17,7 @@ from owner_authority_oracle import (
     V15_ADDED,
     V16_ADDED,
     V17_ADDED,
+    V18_ADDED,
 )
 from platform_provisioning_support import platform_grant, platform_principal, principal_revision
 from psycopg import Connection, Error
@@ -163,6 +164,7 @@ def test_policy_catalog_is_not_runtime_table(admin_conn: Connection[Any], role: 
         "tenant-controller-v15",
         "tenant-controller-v16",
         "tenant-controller-v17",
+        "tenant-controller-v18",
     ],
 )
 def test_policy_is_immutable_and_unknown_selection_fails(
@@ -267,12 +269,12 @@ async def test_competing_creations_materialize_exactly_one_initial_policy(
     assert admin_conn.execute(
         "SELECT initial_controller_policy_key "
         "FROM request_engine.organization_root_provisioning_facts"
-    ).fetchall() == [("tenant-controller-v17",)]
+    ).fetchall() == [("tenant-controller-v18",)]
     assert admin_conn.execute(
         "SELECT count(*), count(DISTINCT capability_key) "
         "FROM request_engine.principal_authority_grants WHERE principal_id=%s AND status='active'",
         (result.controller_principal_id,),
-    ).fetchone() == (134, 134)
+    ).fetchone() == (139, 139)
     # The older staff-root trigger replaces seven non-delegable grants and
     # retains their revoked provenance; those are not duplicate active grants.
     assert admin_conn.execute(
@@ -283,10 +285,10 @@ async def test_competing_creations_materialize_exactly_one_initial_policy(
     assert admin_conn.execute(
         "SELECT count(*) FROM request_engine.principal_authority_grants "
         "WHERE principal_id=%s "
-        "AND provenance_reference LIKE 'policy:tenant-controller-v17;root:%%' "
+        "AND provenance_reference LIKE 'policy:tenant-controller-v18;root:%%' "
         "AND granted_by_principal_id=%s AND status='active'",
         (result.controller_principal_id, creator),
-    ).fetchone() == (126,)
+    ).fetchone() == (131,)
 
 
 def test_v2_adds_only_explicit_agent_read(admin_conn: Connection[Any]) -> None:
@@ -907,3 +909,32 @@ def test_v17_adds_exactly_the_reviewed_queue_return_authority(
         "SELECT revision FROM request_engine.initial_controller_policies "
         "WHERE policy_key='tenant-controller-v17'"
     ).fetchone() == (17,)
+
+
+def test_v18_adds_exactly_the_reviewed_receivables_authority(
+    admin_conn: Connection[Any],
+) -> None:
+    # Catches: a missing/extra v18 key (receivables), a non-delegable grant, an edited
+    # v17 manifest, platform authority, and drift from the oracle.
+    policies = dict(
+        admin_conn.execute(
+            "SELECT policy_key,grants FROM request_engine.initial_controller_policies"
+        ).fetchall()
+    )
+    v17 = policies["tenant-controller-v17"]
+    v18 = policies["tenant-controller-v18"]
+    assert v18[: len(v17)] == v17
+    added = v18[len(v17) :]
+    assert {g["capability_key"] for g in added} == V18_ADDED
+    assert len(added) == len(V18_ADDED) == 5
+    assert len(v18) == 131
+    for grant in added:
+        assert grant["delegable"] is True
+        definition = capability_definition(grant["capability_key"])
+        assert definition is not None
+        assert definition.runtime_available
+        assert definition.authority_plane.value == grant["authority_plane"] == "operational"
+    assert admin_conn.execute(
+        "SELECT revision FROM request_engine.initial_controller_policies "
+        "WHERE policy_key='tenant-controller-v18'"
+    ).fetchone() == (18,)

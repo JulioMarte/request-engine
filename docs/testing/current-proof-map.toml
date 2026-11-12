@@ -1206,3 +1206,8 @@ evidence = ["invariant", "adversarial"]
 guarantee = "INV-STAFF-DELEGATION-001"
 path = "tests/e2e/test_staff_delegation_via_agent_http.py"
 evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-RECEIVABLE-001"
+path = "tests/e2e/test_receivables_http.py"
+evidence = ["invariant", "adversarial"]

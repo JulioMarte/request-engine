@@ -6,6 +6,9 @@ from request_engine.platform.security.capability_registry_live import LIVE_CAPAB
 from request_engine.platform.security.capability_registry_platform_configuration import (
     PLATFORM_CONFIGURATION_CAPABILITIES,
 )
+from request_engine.platform.security.capability_registry_receivables import (
+    RECEIVABLE_CAPABILITIES,
+)
 from request_engine.platform.security.capability_registry_requests import REQUEST_CAPABILITIES
 from request_engine.platform.security.capability_registry_waitlist import (
     WAITLIST_REMINDER_CAPABILITIES,
@@ -26,6 +29,7 @@ CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     + LIVE_CAPABILITIES
     + WAITLIST_REMINDER_CAPABILITIES
     + REQUEST_CAPABILITIES
+    + RECEIVABLE_CAPABILITIES
 )
 CAPABILITY_BY_KEY = {definition.key: definition for definition in CAPABILITIES}
 

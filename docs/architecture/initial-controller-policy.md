@@ -2,10 +2,11 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v17` for new organizations
-> (Alembic migration `0034_tenant_controller_v17`: v16 plus `queue.return_to_waiting`,
-> see "v17 return a called turn (migration 0034)" below). Existing roots reach v17 only
-> through dual-consent adoption (apply accepts v1-v16→v17). v16 (migration
+> Current application code selects `tenant-controller-v18` for new organizations
+> (Alembic migration `0037_tenant_controller_v18`: v17 plus the five `receivables.*`
+> grants, see "v18 receivables (migration 0037)" below). Existing roots reach v18 only
+> through dual-consent adoption (apply accepts v1-v17→v18). v17 (migration
+> `0034_tenant_controller_v17`) is v16 plus `queue.return_to_waiting`. v16 (migration
 > `0032_tenant_controller_v16`) is v15 plus 2 delegable Queue capabilities. v15 (migration
 > `0027_tenant_controller_v15`) is v14 plus 6 delegable Queue capabilities. v14 (migration
 > `0025_tenant_controller_v14`) is v13 plus 4 delegable Booking capabilities. v13 (migration `0022_tenant_controller_v13`) is v12 plus 3 delegable
@@ -67,7 +68,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v17` only while creating a new native
+The application selects `tenant-controller-v18` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -552,4 +553,30 @@ v1-v16→v17, v17 self-adoption rejected, no backfill). **The migration adopts n
 business.** Proof: `tests/db/test_initial_controller_policy.py` (exact v17 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v16→v17),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v16 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v18 receivables (migration 0037)
+
+Owner request of 2026-11-12 (`request-engine-app/docs/planes/agente-de-equipo-y-cobros.md`
+§5, phase E2; see `docs/architecture/receivables.md`): the business's billing system
+reports what each patient owes and the engine reminds them.
+
+`tenant-controller-v18` is immutable v17 plus exactly these 5 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `receivables.ingest` | to give it to the billing system's INTEGRATION principal (`receivables_upsert`; unclassified for agents) |
+| `receivables.read` | staff list «who owes» and read the reminder policy |
+| `receivables.read_own` | to give it to the patient assistant (holder read with `X-RE-Inbound-Contact`) |
+| `receivables.manage` | staff mark paid / cancel / record an opt-out (`external_commitment`; the agent only under a staff delegation) |
+| `receivables.configure` | reminder policy and authorized payment domains (`reversible_write`) |
+
+v18 has 131 policy grants; a fresh native root holds 139 active grants. Migration
+`0037_tenant_controller_v18` follows the 0034 pattern (adoption targets v6-v18, consent
+targets v18 from v1-v17 sources, apply admits v1-v17→v18, v18 self-adoption rejected, no
+backfill). **The migration adopts no business.** Proof:
+`tests/db/test_initial_controller_policy.py` (exact v18 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v17→v18),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v17 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.

@@ -940,3 +940,10 @@ statement = "An AGENT request carrying X-RE-Delegation-ID executes with exactly 
 severity = "critical"
 required_evidence = ["invariant", "adversarial"]
 risk = ["security"]
+
+[[guarantees]]
+id = "INV-RECEIVABLE-001"
+statement = "receivables_upsert (receivables.ingest) is idempotent by (organization, external_ref): the same body changes nothing, a different body bumps the revision and rebuilds the reminder plan; the customer resolves only to an existing active Party of the same organization (party_id, then cedula, phone, email; exactly one match) or stays unresolved and is never reminded, and no Party is created; payment_url must be https on a domain the business authorized; a pending, resolved, not opted-out receivable gets payment_due_soon/payment_due_today/payment_overdue reminders at the policy's local time (default 3 days before, on the day, once 3 days late), each re-checked at send time and written once as a CommunicationTask; paid, cancelled, re-planned or opted-out stops every reminder not yet sent and withdraws a still-pending task; receivables_list_mine returns only pending receivables of the Parties the attested sender currently is; staff settle with receivables.manage (the agent only under a staff delegation); an integration never reads or writes another organization."
+severity = "critical"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security", "provenance"]

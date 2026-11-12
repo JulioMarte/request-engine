@@ -53,6 +53,16 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
+        "Cobros",
+        (
+            ("receivables.ingest", "Recibir cobros del sistema de facturación"),
+            ("receivables.read", "Ver quién debe y la política de recordatorios"),
+            ("receivables.read_own", "Ver los cobros pendientes propios (paciente)"),
+            ("receivables.manage", "Marcar pagado, anular y registrar «no me avisen»"),
+            ("receivables.configure", "Configurar recordatorios de pago"),
+        ),
+    ),
+    (
         "Atención en curso",
         (
             ("service_session.start", "Iniciar atención"),

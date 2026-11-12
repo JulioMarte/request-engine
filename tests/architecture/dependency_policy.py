@@ -31,6 +31,8 @@ MODULE_DEPENDENCY_POLICY: dict[str, frozenset[str]] = {
         }
     ),
     "onboarding": frozenset({"booking", "catalog", "communications", "queue", "tenancy"}),
+    # Payment reminders: the worker composes Receivables with Communications contracts.
+    "receivables": frozenset(),
 }
 
 FRAMEWORK_OR_INFRA_PREFIXES = (

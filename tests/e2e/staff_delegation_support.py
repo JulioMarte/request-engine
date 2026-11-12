@@ -152,7 +152,11 @@ def headers(
 
 
 def provision_v17_root(
-    conn: PgConnection, *, identity_authority_id: UUID, native_identity_id: UUID
+    conn: PgConnection,
+    *,
+    identity_authority_id: UUID,
+    native_identity_id: UUID,
+    policy: str = "tenant-controller-v17",
 ) -> tuple[UUID, UUID, UUID]:
     provisioner_id = _uuid_row(
         conn,
@@ -184,7 +188,7 @@ def provision_v17_root(
         try:
             conn.execute(
                 "SELECT request_platform.select_initial_controller_policy(%s)",
-                ("tenant-controller-v17",),
+                (policy,),
             )
             conn.execute(
                 "SELECT * FROM request_platform.provision_native_organization_root("
@@ -346,6 +350,7 @@ async def build_staff_delegation_world(
     session_factory: SessionFactory,
     *,
     authority_id: UUID,
+    policy: str = "tenant-controller-v17",
 ) -> StaffDelegationWorld:
     runtime = build_native_auth_runtime(session_factory)
     passwords = {name: f"{name}-staff-delegation-pw-1" for name in ("owner", "rec", "pro")}
@@ -361,6 +366,7 @@ async def build_staff_delegation_world(
         conn,
         identity_authority_id=authority_id,
         native_identity_id=identities["owner"].native_identity_id,
+        policy=policy,
     )
     owner = await login(client, identities["owner"].login_handle, passwords["owner"])
     rec_membership, rec_id = await _invite_staff(

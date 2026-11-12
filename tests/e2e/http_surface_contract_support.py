@@ -5,6 +5,21 @@ from request_engine.platform.security.capabilities import CapabilityDefinition
 from .http_surface_administrative_configuration import ADMINISTRATIVE_CONFIGURATION_OPERATION_IDS
 
 _OPERATION_ID_OVERRIDES = {
+    # Receivables (migration 0036): operation names differ from capability keys.
+    **{
+        f"receivables.{name}": f"receivables_{name}"
+        for name in (
+            "upsert",
+            "list",
+            "read",
+            "list_mine",
+            "mark_paid",
+            "cancel",
+            "reminder_opt_out_set",
+            "reminder_policy_read",
+            "reminder_policy_replace",
+        )
+    },
     "appointments.calendar": "appointments_calendar",
     "appointments.notes.add": "appointments_note_add",
     "appointments.notes.list": "appointments_notes_list",

@@ -1,0 +1,32 @@
+"""Receivables HTTP surface (design cobros §5)."""
+
+from fastapi import APIRouter, FastAPI, Request
+
+from request_engine.modules.receivables.adapters.db.receivable_commands import (
+    PostgresReceivableCommands,
+)
+from request_engine.modules.receivables.adapters.db.receivable_reader import (
+    PostgresReceivableReader,
+)
+from request_engine.modules.receivables.api.errors import add_receivable_error_handlers
+from request_engine.modules.receivables.api.routes import add_receivable_routes
+from request_engine.platform.db.session import SessionFactory
+from request_engine.platform.security.context import ActorContext
+from request_engine.platform.security.http import ActorResolver
+
+
+def install_http(
+    app: FastAPI, *, session_factory: SessionFactory, actor_resolver: ActorResolver
+) -> None:
+    async def authenticated_actor(request: Request) -> ActorContext:
+        return await actor_resolver.resolve_actor(request)
+
+    add_receivable_error_handlers(app)
+    router = APIRouter(prefix="/v1/receivables", tags=["receivables"])
+    add_receivable_routes(
+        router,
+        commands=PostgresReceivableCommands(session_factory),
+        reader=PostgresReceivableReader(session_factory),
+        authenticated_actor=authenticated_actor,
+    )
+    app.include_router(router)

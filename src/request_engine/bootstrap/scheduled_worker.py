@@ -2,6 +2,9 @@ from request_engine.entrypoints.worker.closure_offer_events import (
     CLOSURE_OFFER_ACTIONS,
     ClosureOfferScheduledHandler,
 )
+from request_engine.entrypoints.worker.receivable_notice_events import (
+    PaymentNoticeScheduledHandler,
+)
 from request_engine.entrypoints.worker.scheduled_router import ScheduledActionRouter
 from request_engine.modules.booking.adapters.db.lifecycle_scheduling import (
     NO_SHOW_ACTION_TYPE,
@@ -38,6 +41,10 @@ from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SLOT_OFFER_EXPIRY_ACTION_VERSION,
     SlotOfferExpiryScheduledHandler,
 )
+from request_engine.modules.receivables.contracts.notices import (
+    PAYMENT_NOTICE_ACTION_VERSION,
+    PAYMENT_NOTICE_SEND_ACTION,
+)
 
 
 def build_scheduled_action_router(
@@ -49,6 +56,7 @@ def build_scheduled_action_router(
     recovery_assessment: RecoveryAssessmentScheduledHandler,
     staff_invitation_delivery: StaffInvitationDeliveryScheduledHandler | None = None,
     closure_offers: ClosureOfferScheduledHandler | None = None,
+    payment_notices: PaymentNoticeScheduledHandler | None = None,
 ) -> ScheduledActionRouter:
     handlers = {
         ("booking", NO_SHOW_ACTION_TYPE, NO_SHOW_ACTION_VERSION): no_show.handle,
@@ -77,4 +85,8 @@ def build_scheduled_action_router(
     if closure_offers is not None:
         for action in CLOSURE_OFFER_ACTIONS:
             handlers[("booking", action, CLOSURE_OFFER_ACTION_VERSION)] = closure_offers.handle
+    if payment_notices is not None:
+        handlers[("receivables", PAYMENT_NOTICE_SEND_ACTION, PAYMENT_NOTICE_ACTION_VERSION)] = (
+            payment_notices.handle
+        )
     return ScheduledActionRouter(handlers)

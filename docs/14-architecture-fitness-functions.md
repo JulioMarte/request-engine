@@ -45,8 +45,9 @@ The executable source is `tests/architecture/dependency_policy.py`. The test dis
 | `operational_recovery` | `booking`, `catalog`, `communications`, `live_capacity`, `queue` |
 | `operational_copilot` | `booking`, `catalog`, `discovery`, `live_capacity`, `operational_recovery`, `queue`, `tenancy` |
 | `onboarding` | `booking`, `catalog`, `communications`, `queue`, `tenancy` |
+| `receivables` | none (the worker composes it with Communications contracts) |
 
-Payments/reconciliation and field-service dispatch are future domain areas, not current Python modules or policy nodes.
+Payment processing/reconciliation and field-service dispatch are future domain areas, not current Python modules or policy nodes (payment reminders are `receivables`).
 
 This is a permission map, not a requirement that every permitted edge be used. `operational_recovery` and `onboarding` legitimately have wider fan-out because they own explicit cross-domain composition. That fan-out must remain visible and contract-only; hiding it outside the owner is worse architecture than showing it.
 

@@ -20,6 +20,9 @@ from request_engine.entrypoints.worker.provider_event_router import (
     ProviderEventRouter,
 )
 from request_engine.entrypoints.worker.queue_turn_events import QueueTurnNoticeHandler
+from request_engine.entrypoints.worker.receivable_notice_events import (
+    PaymentNoticeScheduledHandler,
+)
 from request_engine.modules.booking.adapters.db.notice_reader import PostgresFollowUpRecallGuard
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
 from request_engine.modules.communications.adapters.db.reminder_occurrences import (
@@ -49,6 +52,7 @@ SlotOfferExpiryHandlerFactory = Callable[[SessionFactory], SlotOfferExpirySchedu
 ReservationLifecycleHandlerFactory = Callable[[SessionFactory], ReservationLifecycleOutboxHandler]
 ClosureOfferHandlerFactory = Callable[[SessionFactory], ClosureOfferScheduledHandler]
 QueueTurnNoticeHandlerFactory = Callable[[SessionFactory], QueueTurnNoticeHandler]
+PaymentNoticeHandlerFactory = Callable[[SessionFactory], PaymentNoticeScheduledHandler]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +80,7 @@ def build_worker_process(
     platform_configuration_invalidation: WorkerRuntime | None = None,
     closure_offer_factory: ClosureOfferHandlerFactory | None = None,
     queue_turn_notices_factory: QueueTurnNoticeHandlerFactory | None = None,
+    payment_notice_factory: PaymentNoticeHandlerFactory | None = None,
 ) -> WorkerProcess:
     """Assemble production workers without crossing runtime credential boundaries."""
 
@@ -119,6 +124,11 @@ def build_worker_process(
         closure_offers=(
             closure_offer_factory(domain_session_factory)
             if closure_offer_factory is not None
+            else None
+        ),
+        payment_notices=(
+            payment_notice_factory(domain_session_factory)
+            if payment_notice_factory is not None
             else None
         ),
     )

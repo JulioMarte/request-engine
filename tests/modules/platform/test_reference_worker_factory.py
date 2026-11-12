@@ -144,6 +144,8 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
         "queue.entry_returned.v1",
+        # Payment reminders (0036): Communications withdraws pending payment notices.
+        "receivable.notices_withdrawn.v1",
     }
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}

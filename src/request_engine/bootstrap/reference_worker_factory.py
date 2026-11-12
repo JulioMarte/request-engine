@@ -34,6 +34,11 @@ from request_engine.entrypoints.worker.outbox_runtime import (
 )
 from request_engine.entrypoints.worker.patient_notice_events import PatientNoticeOutboxHandler
 from request_engine.entrypoints.worker.queue_turn_events import QueueTurnNoticeHandler
+from request_engine.entrypoints.worker.receivable_notice_events import (
+    PaymentNoticeComposition,
+    PaymentNoticeScheduledHandler,
+    PaymentNoticeWithdrawHandler,
+)
 from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
 from request_engine.modules.booking.adapters.db.appointment_availability_reader import (
     PostgresAppointmentAvailabilityReader,
@@ -65,6 +70,9 @@ from request_engine.modules.communications.adapters.db.closure_offer_intent impo
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
 )
+from request_engine.modules.communications.adapters.db.payment_notice_intent import (
+    PostgresPaymentNoticeIntent,
+)
 from request_engine.modules.communications.adapters.db.queue_turn_notice_intent import (
     PostgresQueueTurnNoticeIntent,
 )
@@ -95,6 +103,9 @@ from request_engine.modules.queue.adapters.db.slot_offer_commands import (
 from request_engine.modules.queue.adapters.db.turn_notice_reader import PostgresTurnNoticeReader
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
+)
+from request_engine.modules.receivables.adapters.db.receivable_notice_work import (
+    PostgresReceivableNoticeWork,
 )
 from request_engine.platform.db.session import (
     SessionFactory,
@@ -261,7 +272,14 @@ def create_worker() -> WorkerProcess:
             **ClosureOfferDeliveryHandler(
                 _closure_offer_work(domain_sessions, worker_principal_id)
             ).handlers(),
+            **PaymentNoticeWithdrawHandler(PostgresPaymentNoticeIntent(domain_sessions)).handlers(),
         },
+        payment_notice_factory=lambda factory: PaymentNoticeScheduledHandler(
+            PaymentNoticeComposition(
+                work=PostgresReceivableNoticeWork(factory),
+                notices=PostgresPaymentNoticeIntent(factory),
+            )
+        ),
         closure_offer_factory=lambda factory: ClosureOfferScheduledHandler(
             ClosureOfferComposition(
                 work=_closure_offer_work(factory, worker_principal_id),

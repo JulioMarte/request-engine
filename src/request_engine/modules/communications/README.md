@@ -547,3 +547,16 @@ operational-recovery and third-party-consent notices.
 any other http URL is still refused, any value other than `true`/`false`/empty fails
 worker start, and API-managed webhook configuration keeps requiring https. Off by
 default; never set it in production.
+
+## Payment reminders (0036, design cobros §5)
+
+Purposes `payment_due_soon`, `payment_due_today`, `payment_overdue` (organization channel
+purposes; quiet hours apply). Receivables decides what is due and when
+(`docs/architecture/receivables.md`); the worker composes it with
+`contracts/payment_notices.py`, implemented by `adapters/db/payment_notice_intent.py`:
+one task per notice (`source_kind = 'ReceivableNotice'`, dedupe
+`receivable-notice:{notice_id}:v1`, `template_key` = purpose, dispatch spread 0-10 min),
+and `withdraw_payment_notices` cancels still-pending tasks when the amount was paid,
+cancelled, re-planned or the patient opted out. `render_context`: `concept`, `amount`,
+`currency`, `due_date`, `payment_url` (nullable), `patient_name`, `receivable_id`,
+`timezone`. Channels writes the text.
