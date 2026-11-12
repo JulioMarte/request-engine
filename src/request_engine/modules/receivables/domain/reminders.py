@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import time
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from urllib.parse import urlsplit
@@ -151,39 +151,31 @@ def resolve_zone(name: str) -> ZoneInfo:
 
 
 @dataclass(frozen=True, slots=True)
-class PlannedNotice:
+class ReminderStepPlan:
+    """One step of the payment-reminder ladder, relative to the due date's local day."""
+
     purpose: PaymentNoticePurpose
-    ordinal: int
-    due_at: datetime
+    offset_days: int
 
 
-def plan_notices(
-    *, due_date: date, policy: ReminderPolicy, timezone: str, now: datetime
-) -> tuple[PlannedNotice, ...]:
-    """The reminders still ahead for one pending receivable, earliest first.
+def reminder_steps(policy: ReminderPolicy) -> tuple[ReminderStepPlan, ...]:
+    """The policy as a relative ladder (the Communications program, N1).
 
-    ``days_before`` days before, on the due date, then every ``overdue_every_days``
-    up to ``overdue_max`` times, each at ``send_local_time`` in ``timezone``. Moments
-    already past are not planned (a late import does not burst old reminders).
+    ``days_before`` days before the due date, on the due date, then every
+    ``overdue_every_days`` up to ``overdue_max`` times; each at ``send_local_time`` in the
+    effective timezone. Communications expands it against the due date and drops moments
+    already past (a late import does not burst old reminders).
     """
 
     if not policy.enabled:
         return ()
-    zone = resolve_zone(timezone)
-
-    def at(day: date) -> datetime:
-        return datetime.combine(day, policy.send_local_time, tzinfo=zone).astimezone(UTC)
-
-    plan: list[PlannedNotice] = []
+    plan: list[ReminderStepPlan] = []
     if policy.days_before > 0:
-        plan.append(
-            PlannedNotice(
-                PaymentNoticePurpose.DUE_SOON, 1, at(due_date - timedelta(days=policy.days_before))
-            )
-        )
+        plan.append(ReminderStepPlan(PaymentNoticePurpose.DUE_SOON, -policy.days_before))
     if policy.on_due_date:
-        plan.append(PlannedNotice(PaymentNoticePurpose.DUE_TODAY, 1, at(due_date)))
+        plan.append(ReminderStepPlan(PaymentNoticePurpose.DUE_TODAY, 0))
     for ordinal in range(1, policy.overdue_max + 1):
-        day = due_date + timedelta(days=policy.overdue_every_days * ordinal)
-        plan.append(PlannedNotice(PaymentNoticePurpose.OVERDUE, ordinal, at(day)))
-    return tuple(item for item in plan if item.due_at > now)
+        plan.append(
+            ReminderStepPlan(PaymentNoticePurpose.OVERDUE, policy.overdue_every_days * ordinal)
+        )
+    return tuple(plan)

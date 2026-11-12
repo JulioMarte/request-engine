@@ -24,6 +24,7 @@ from request_engine.modules.booking.api.recovery import build_recovery_booking_p
 from request_engine.modules.catalog.api import install_http as install_catalog_http
 from request_engine.modules.catalog.api.copilot import build_copilot_catalog_reader
 from request_engine.modules.communications.api import (
+    build_notification_scheduler,
     build_staff_invitation_delivery_recorder,
     build_third_party_consent_notification,
 )
@@ -118,7 +119,12 @@ def install_business_modules(
         delivery_source=delivery_capacity,
     )
     install_communications_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
-    install_receivables_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
+    install_receivables_http(
+        app,
+        session_factory=session_factory,
+        actor_resolver=actor_resolver,
+        reminder_scheduler=build_notification_scheduler(),
+    )
     onboarding_api.install_http(
         app,
         actor_resolver=actor_resolver,

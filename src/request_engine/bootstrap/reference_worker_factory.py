@@ -104,9 +104,13 @@ from request_engine.modules.queue.adapters.db.turn_notice_reader import Postgres
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
 )
+from request_engine.modules.receivables.adapters.db.receivable_due_check import (
+    PostgresReceivableDueCheck,
+)
 from request_engine.modules.receivables.adapters.db.receivable_notice_work import (
     PostgresReceivableNoticeWork,
 )
+from request_engine.modules.receivables.contracts.notices import RECEIVABLE_SOURCE_KIND
 from request_engine.platform.db.session import (
     SessionFactory,
     create_postgres_engine,
@@ -274,6 +278,7 @@ def create_worker() -> WorkerProcess:
             ).handlers(),
             **PaymentNoticeWithdrawHandler(PostgresPaymentNoticeIntent(domain_sessions)).handlers(),
         },
+        notification_due_checks={RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck()},
         payment_notice_factory=lambda factory: PaymentNoticeScheduledHandler(
             PaymentNoticeComposition(
                 work=PostgresReceivableNoticeWork(factory),

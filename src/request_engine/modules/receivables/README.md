@@ -9,20 +9,24 @@ when to remind them (design `request-engine-app/docs/planes/agente-de-equipo-y-c
 
 | layer | file | what |
 |---|---|---|
-| domain | `domain/reminders.py` | value rules, reminder policy, the notice plan, payment-link allowlist |
+| domain | `domain/reminders.py` | value rules, reminder policy, the relative reminder ladder, payment-link allowlist |
 | application | `application/commands.py`, `errors.py` | commands/queries and ports |
 | adapters | `adapters/db/receivable_commands.py` | ingestion, settle, policy, opt-out (one transaction each) |
 | | `adapters/db/customer_resolution.py` | resolution to existing Parties only |
-| | `adapters/db/receivable_state.py` | shared reads and the (re)plan |
+| | `adapters/db/receivable_state.py` | shared reads and the (re)plan: opens/stops the Communications occurrence |
+| | `adapters/db/receivable_due_check.py` | «still due?» for each reminder step (`SubjectDueCheck` for `Receivable`) |
 | | `adapters/db/receivable_reader.py` | staff and holder reads |
-| | `adapters/db/receivable_notice_work.py` | the worker's send step |
-| contracts | `contracts/notices.py` | ScheduledAction / outbox fact consumed by the worker |
+| | `adapters/db/receivable_notice_work.py` | legacy send step for notices planned before 0039 |
+| contracts | `contracts/notices.py` | program key and source kinds; legacy ScheduledAction / outbox fact |
 | api | `api/` | HTTP operations (`receivables_*`) |
 
-Dependencies: none on other business modules. The worker
-(`entrypoints/worker/receivable_notice_events.py`) composes the send step with
-Communications' `contracts/payment_notices.py`; Party tables are read in SQL only to
-resolve customers and holders (no Party is ever written here).
+Dependencies: `communications.contracts.notification_programs` (N1,
+`docs/architecture/notification-programs.md`): the reminder plan is a Communications
+occurrence opened/stopped in the receivable's own transaction; the scheduler is injected
+by the HTTP composition and the due check registered by `bootstrap/worker.py`. The legacy
+worker step (`entrypoints/worker/receivable_notice_events.py`) only drains notices planned
+before 0039. Party tables are read in SQL only to resolve customers and holders (no Party
+is ever written here).
 
-Lock root: the receivable row (`FOR UPDATE`) for ingestion, settle, opt-out and the send
-step; notice rows after it. No network I/O inside a transaction.
+Lock root: the receivable row (`FOR UPDATE`) for ingestion, settle, opt-out and the step
+due check; occurrence/step rows and tasks after it. No network I/O inside a transaction.

@@ -3,7 +3,8 @@
 Protected guarantee: INV-RECEIVABLE-001 (idempotent ingestion by external_ref; the
 customer resolves only to an existing Party of the business, exactly one match, else
 unresolved and never reminded; payment links only on authorized https domains; the plan
-is 3 days before / on the day / once 3 days late at 09:00 local by default; paid,
+is 3 days before / on the day / once 3 days late at 09:00 local by default, one
+Communications notification occurrence whose steps keep the task identity; paid,
 cancelled, re-planned or opted-out stops every reminder not yet sent, including an
 already written pending task; the holder sees only their own pending amounts; staff
 settle with receivables.manage, the agent only under a staff delegation; an integration
@@ -29,17 +30,11 @@ from httpx import ASGITransport, AsyncClient, Response
 from psycopg import Connection
 
 from request_engine.entrypoints.http.app import create_native_app
-from request_engine.entrypoints.worker.outbox_runtime import OutboxEvent
-from request_engine.entrypoints.worker.receivable_notice_events import (
-    PaymentNoticeComposition,
-    PaymentNoticeScheduledHandler,
-    PaymentNoticeWithdrawHandler,
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    NotificationStepFire,
 )
-from request_engine.modules.communications.adapters.db.payment_notice_intent import (
-    PostgresPaymentNoticeIntent,
-)
-from request_engine.modules.receivables.adapters.db.receivable_notice_work import (
-    PostgresReceivableNoticeWork,
+from request_engine.modules.receivables.adapters.db.receivable_due_check import (
+    PostgresReceivableDueCheck,
 )
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.scheduling.postgres import ScheduledActionLease
@@ -207,54 +202,50 @@ def _local_nine(day: date) -> datetime:
     return datetime.combine(day, time(9, 0), tzinfo=_ZONE).astimezone(UTC)
 
 
-def _lease(conn: PgConnection, notice_id: str) -> ScheduledActionLease:
+def _arrive(conn: PgConnection, step_id: str) -> ScheduledActionLease:
+    """The step's moment arrives: its fire action is leased by a worker (SQL stands in
+    for the clock and the claim loop; the handler under test is the real one)."""
+
+    conn.execute(
+        "UPDATE request_engine.notification_steps SET due_at = clock_timestamp() "
+        "- interval '1 minute' WHERE id = %s",
+        (UUID(step_id),),
+    )
+    claim = uuid4()
     row = conn.execute(
-        "SELECT id, organization_id, payload FROM request_engine.scheduled_actions "
-        "WHERE owner_module = 'receivables' AND subject_id = %s",
-        (UUID(notice_id),),
+        "UPDATE request_engine.scheduled_actions SET status = 'leased', claim_token = %s, "
+        "lease_until = clock_timestamp() + interval '5 minutes', attempt_count = 1 "
+        "WHERE owner_module = 'communications' AND subject_id = %s "
+        "RETURNING id, organization_id, payload",
+        (claim, UUID(step_id)),
     ).fetchone()
     assert row is not None
     return ScheduledActionLease(
         id=row[0],
         organization_id=row[1],
-        claim_token=uuid4(),
-        owner_module="receivables",
-        action_type="payment_notice.send",
+        claim_token=claim,
+        owner_module="communications",
+        action_type="notification_step.fire",
         action_version=1,
-        subject_kind="ReceivableNotice",
-        subject_id=UUID(notice_id),
+        subject_kind="NotificationStep",
+        subject_id=UUID(step_id),
         payload=cast(dict[str, object], row[2]),
         attempt_count=1,
         lease_until=datetime.now(UTC) + timedelta(minutes=5),
     )
 
 
-def _notice_ids(conn: PgConnection, receivable_id: str, status: str) -> list[str]:
+def _step_ids(conn: PgConnection, receivable_id: str, status: str) -> list[str]:
     return [
         str(row[0])
         for row in conn.execute(
-            "SELECT id FROM request_engine.receivable_notices WHERE receivable_id = %s "
-            "AND status = %s ORDER BY due_at",
+            "SELECT s.id FROM request_engine.notification_steps s "
+            "JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id "
+            "WHERE o.source_kind = 'Receivable' AND o.source_id = %s AND s.status = %s "
+            "ORDER BY s.due_at",
             (UUID(receivable_id), status),
         ).fetchall()
     ]
-
-
-async def _withdraw_events(
-    conn: PgConnection, receivable_id: str, handler: PaymentNoticeWithdrawHandler
-) -> list[str]:
-    rows = conn.execute(
-        "SELECT id, organization_id, event_type, schema_version, aggregate_kind, aggregate_id, "
-        "payload FROM request_engine.outbox_messages WHERE aggregate_id = %s "
-        "AND event_type = 'receivable.notices_withdrawn.v1' ORDER BY created_at",
-        (UUID(receivable_id),),
-    ).fetchall()
-    withdrawn: list[str] = []
-    for row in rows:
-        event = OutboxEvent(*row)
-        await handler.handle(event)
-        withdrawn.extend(cast(list[str], event.payload["notice_ids"]))
-    return withdrawn
 
 
 @pytest.mark.asyncio
@@ -319,7 +310,8 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
         assert replay.json()["revision"] == receivable["revision"]
         assert conn.execute(
             "SELECT count(*) FROM request_engine.scheduled_actions WHERE owner_module = "
-            "'receivables' AND organization_id = %s",
+            "'communications' AND action_type = 'notification_step.fire' "
+            "AND organization_id = %s",
             (org,),
         ).fetchone() == (3,)
 
@@ -345,15 +337,25 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
         assert twin_a  # (the twins share a number on purpose)
 
         # The worker sends the first reminder: one task, the agreed render_context.
-        notices = PostgresPaymentNoticeIntent(e2e_session_factory)
-        sender = PaymentNoticeScheduledHandler(
-            PaymentNoticeComposition(
-                work=PostgresReceivableNoticeWork(e2e_session_factory), notices=notices
-            )
+        sender = NotificationStepFire(
+            e2e_session_factory, {"Receivable": PostgresReceivableDueCheck()}
         )
-        first, second, _ = _notice_ids(conn, receivable["receivable_id"], "planned")
-        await sender.handle(_lease(conn, first))
-        await sender.handle(_lease(conn, first))  # retry: same task
+        first, second, _ = _step_ids(conn, receivable["receivable_id"], "planned")
+        await sender.handle(_arrive(conn, first))
+        await sender.handle(_arrive(conn, first))  # retry: same task
+        assert _step_ids(conn, receivable["receivable_id"], "created") == [first]
+        # Same task identity as before the scheduler (source and dedupe per notice).
+        assert conn.execute(
+            "SELECT source_id, dedupe_key, template_key, expires_at - %s::timestamptz "
+            "FROM request_engine.communication_tasks WHERE source_kind = 'ReceivableNotice' "
+            "AND organization_id = %s",
+            (_local_nine(due - timedelta(days=3)), org),
+        ).fetchone() == (
+            UUID(first),
+            f"receivable-notice:{first}:v1",
+            "payment_due_soon",
+            timedelta(days=1),
+        )
         tasks = conn.execute(
             "SELECT purpose, recipient_party_id, render_context, status FROM "
             "request_engine.communication_tasks WHERE source_kind = 'ReceivableNotice' "
@@ -415,17 +417,22 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
         paid = await put("FAC-2026-0001", {**body, "status": "paid"})
         assert paid.status_code == 200, paid.text
         assert paid.json()["status"] == "paid" and paid.json()["planned_notices"] == []
-        assert _notice_ids(conn, receivable["receivable_id"], "planned") == []
-        withdraw = PaymentNoticeWithdrawHandler(notices)
-        assert set(await _withdraw_events(conn, receivable["receivable_id"], withdraw)) >= {
-            first,
-            second,
-        }
+        assert _step_ids(conn, receivable["receivable_id"], "planned") == []
+        # Stopped in the payment's own transaction: no outbox round trip is needed.
         assert conn.execute(
             "SELECT status FROM request_engine.communication_tasks WHERE source_id = %s",
             (UUID(first),),
         ).fetchone() == ("cancelled",)
-        await sender.handle(_lease(conn, second))  # its moment arrives: nothing is written
+        assert conn.execute(
+            "SELECT status FROM request_engine.scheduled_actions WHERE subject_id = %s",
+            (UUID(second),),
+        ).fetchone() == ("cancelled",)
+        assert conn.execute(
+            "SELECT status, stop_reason FROM request_engine.notification_occurrences "
+            "WHERE source_id = %s AND generation = %s",
+            (UUID(receivable["receivable_id"]), str(receivable["revision"])),
+        ).fetchone() == ("stopped", "not_pending")
+        await sender.handle(_arrive(conn, second))  # a racing lease: nothing is written
         assert conn.execute(
             "SELECT count(*) FROM request_engine.communication_tasks WHERE source_kind = "
             "'ReceivableNotice' AND organization_id = %s",
@@ -482,14 +489,14 @@ async def test_ingest_plan_remind_and_stop_on_paid(  # noqa: PLR0915
 
         # Opt-out: Ana asked for no payment reminders; her pending plan stops.
         cedula_debt = by_cedula.json()["receivable_id"]
-        assert _notice_ids(conn, cedula_debt, "planned")
+        assert _step_ids(conn, cedula_debt, "planned")
         opted = await client.put(
             f"/v1/receivables/reminder-opt-outs/{ana}",
             headers=headers(world.recepcion_token, org, ikey("opt-out")),
             json={"opted_out": True},
         )
         assert opted.status_code == 200, opted.text
-        assert _notice_ids(conn, cedula_debt, "planned") == []
+        assert _step_ids(conn, cedula_debt, "planned") == []
 
 
 @pytest.mark.asyncio

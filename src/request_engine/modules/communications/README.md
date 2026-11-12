@@ -573,15 +573,29 @@ any other http URL is still refused, any value other than `true`/`false`/empty f
 worker start, and API-managed webhook configuration keeps requiring https. Off by
 default; never set it in production.
 
-## Payment reminders (0036, design cobros §5)
+## Payment reminders (0036, design cobros §5; scheduler since 0039)
 
 Purposes `payment_due_soon`, `payment_due_today`, `payment_overdue` (organization channel
 purposes; quiet hours apply). Receivables decides what is due and when
-(`docs/architecture/receivables.md`); the worker composes it with
-`contracts/payment_notices.py`, implemented by `adapters/db/payment_notice_intent.py`:
-one task per notice (`source_kind = 'ReceivableNotice'`, dedupe
-`receivable-notice:{notice_id}:v1`, `template_key` = purpose, dispatch spread 0-10 min),
-and `withdraw_payment_notices` cancels still-pending tasks when the amount was paid,
-cancelled, re-planned or the patient opted out. `render_context`: `concept`, `amount`,
-`currency`, `due_date`, `payment_url` (nullable), `patient_name`, `receivable_id`,
-`timezone`. Channels writes the text.
+(`docs/architecture/receivables.md`); since 0039 its plan is a notification occurrence of
+the one scheduler (next section): task `source_kind = 'ReceivableNotice'`, `source_id` =
+step id, dedupe `receivable-notice:{step_id}:v1`, `template_key` = purpose, dispatch
+spread 0-10 min; `render_context`: `concept`, `amount`, `currency`, `due_date`,
+`payment_url` (nullable), `patient_name`, `receivable_id`, `timezone`. Notices planned
+before 0039 drain through `contracts/payment_notices.py` /
+`adapters/db/payment_notice_intent.py` (legacy, expand/migrate/contract). Channels writes
+the text.
+
+## Notification programs: one scheduler of relative ladders (N1, 0039)
+
+`contracts/notification_programs.py`, `adapters/db/notification_scheduler.py`,
+`domain/notification_program.py`; full contract and the migration plan of the other
+producers in `docs/architecture/notification-programs.md`. A domain opens an occurrence
+(subject, generation, anchor, steps) in its own transaction; each step fires through
+ScheduledAction `communications/notification_step.fire` v1, re-checks the owner's
+`SubjectDueCheck` (registered per `source_kind` by `bootstrap/worker.py`; today only
+`Receivable`), and writes at most one task that then follows the ordinary dispatch path
+(quiet hours, channel policy, escalation). A new generation or a domain stop cancels
+planned steps and pending tasks atomically. Optional steps are fatigue-guarded across
+programs. Appointment reminders, attendance requests and follow-up recalls are NOT on the
+scheduler yet (see the architecture doc).

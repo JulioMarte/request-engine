@@ -25,6 +25,9 @@ from request_engine.entrypoints.worker.receivable_notice_events import (
 )
 from request_engine.modules.booking.adapters.db.notice_reader import PostgresFollowUpRecallGuard
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    NotificationStepFire,
+)
 from request_engine.modules.communications.adapters.db.reminder_occurrences import (
     PostgresReminderOccurrenceCommands,
 )
@@ -35,6 +38,9 @@ from request_engine.modules.communications.adapters.worker.staff_invitation_deli
     StaffInvitationDeliveryScheduledHandler,
 )
 from request_engine.modules.communications.contracts.delivery import CommunicationDeliveryProvider
+from request_engine.modules.communications.contracts.notification_programs import (
+    SubjectDueCheck,
+)
 from request_engine.modules.queue.adapters.worker.queue_day import QueueDayRuntime
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
@@ -81,6 +87,7 @@ def build_worker_process(
     closure_offer_factory: ClosureOfferHandlerFactory | None = None,
     queue_turn_notices_factory: QueueTurnNoticeHandlerFactory | None = None,
     payment_notice_factory: PaymentNoticeHandlerFactory | None = None,
+    notification_due_checks: Mapping[str, SubjectDueCheck] | None = None,
 ) -> WorkerProcess:
     """Assemble production workers without crossing runtime credential boundaries."""
 
@@ -130,6 +137,9 @@ def build_worker_process(
             payment_notice_factory(domain_session_factory)
             if payment_notice_factory is not None
             else None
+        ),
+        notification_steps=NotificationStepFire(
+            domain_session_factory, notification_due_checks or {}
         ),
     )
 

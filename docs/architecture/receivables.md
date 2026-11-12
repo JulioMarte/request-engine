@@ -105,22 +105,29 @@ For a pending, resolved, not opted-out receivable the plan is (each at
 | `payment_due_today` | `due_date` (if `on_due_date`) |
 | `payment_overdue` | `due_date + k·overdue_every_days`, k = 1…`overdue_max` |
 
-Each planned notice is a ScheduledAction `receivables/payment_notice.send` v1. At its
-moment Receivables re-checks (still pending, same revision, Party active, policy enabled,
-not opted out) and Communications writes one CommunicationTask:
+Since migration `0039` the plan is one Communications notification occurrence
+(`notification-programs.md`): program `receivables.payment_reminders`, subject
+`Receivable` + receivable id, generation = receivable revision, anchor = the due date's
+local midnight; steps as in the table above with a 1-day delivery window and a 10-minute
+dispatch spread. Each step is a ScheduledAction `communications/notification_step.fire`
+v1. At its moment Communications asks Receivables again (`PostgresReceivableDueCheck`,
+locks the receivable: still pending, same revision, Party active, policy enabled, not
+opted out; otherwise the step is skipped with that reason) and writes one
+CommunicationTask:
 
-* `purpose` = `template_key` = the notice purpose (organization channel purposes: an
+* `purpose` = `template_key` = the step purpose (organization channel purposes: an
   organization row can switch one off or order channels; quiet hours apply at dispatch);
-* `source_kind = "ReceivableNotice"`, `source_id` = notice id, dedupe
-  `receivable-notice:{notice_id}:v1`, `expires_at` = planned moment + 1 day;
+* `source_kind = "ReceivableNotice"`, `source_id` = step id, dedupe
+  `receivable-notice:{step_id}:v1`, `expires_at` = planned moment + 1 day;
 * `render_context` keys: `concept`, `amount` (string, e.g. `"1500.00"`), `currency`,
   `due_date` (ISO date), `payment_url` (nullable), `patient_name`, plus `receivable_id`
   and `timezone` (used by quiet hours).
 
-Stopping: paid/cancelled/re-planned/opt-out cancel the planned notices and emit outbox
-`receivable.notices_withdrawn.v1` `{notice_ids}`; the worker cancels those notices'
-still-pending tasks. A task written in the same instant as a payment is withdrawn when
-its id is recorded.
+Stopping: paid/cancelled/unresolved/re-planned/opt-out stop the occurrence **in the same
+transaction** as the receivable change: planned steps and their actions are cancelled and
+a still-pending task is cancelled with its dispatch action. Notices planned before 0039
+(`receivable_notices`) drain through their legacy `receivables/payment_notice.send` v1
+actions and `receivable.notices_withdrawn.v1` withdrawal.
 
 ## Errors
 
@@ -151,5 +158,7 @@ held since v1):
 * The patient cannot opt out by chat yet (staff record it; a holder path is G2/next).
 * No staff re-link of an unresolved receivable to a Party: the integration re-sends with
   a resolvable key (or staff register the contact point first).
-* Policy changes do not re-plan receivables already planned.
+* Policy changes do not re-plan receivables already planned (the occurrence froze its
+  steps). A stored `notification_programs` row for `receivables.payment_reminders`
+  overrides the policy ladder or switches it off for new plans (no HTTP surface yet).
 * No payment processing, no partial payments, no currency conversion.

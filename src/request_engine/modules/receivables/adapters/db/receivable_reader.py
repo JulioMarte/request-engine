@@ -6,6 +6,9 @@ from uuid import UUID
 
 from sqlalchemy import text
 
+from request_engine.modules.communications.contracts.notification_programs import (
+    NotificationScheduler,
+)
 from request_engine.modules.receivables.adapters.db.receivable_state import (
     RECEIVABLE_COLUMNS,
     RECEIVABLE_FROM,
@@ -42,8 +45,9 @@ _SENDER_PARTIES = """
 
 
 class PostgresReceivableReader:
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(self, session_factory: SessionFactory, scheduler: NotificationScheduler) -> None:
         self._session_factory = session_factory
+        self._scheduler = scheduler
 
     async def list_receivables(
         self, actor: ActorContext, query: ReceivableListQuery
@@ -87,7 +91,9 @@ class PostgresReceivableReader:
                 .all()
             )
             page = rows[: query.limit]
-            notices = await planned_notices(session, org, [row["id"] for row in page])
+            notices = await planned_notices(
+                session, org, [row["id"] for row in page], self._scheduler
+            )
         items = tuple(receivable_from_row(row, notices.get(row["id"], ())) for row in page)
         return ReceivablePage(
             items=items,
@@ -96,7 +102,9 @@ class PostgresReceivableReader:
 
     async def read_receivable(self, actor: ActorContext, receivable_id: UUID) -> Receivable:
         async with actor_transaction(self._session_factory, actor) as session:
-            view = await load_receivable(session, actor.organization_id, receivable_id)
+            view = await load_receivable(
+                session, actor.organization_id, receivable_id, self._scheduler
+            )
         if view is None:
             raise ReceivableNotFound(receivable_id)
         return view

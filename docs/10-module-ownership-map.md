@@ -48,7 +48,7 @@ them; it processes no payment. `payments` (charging, reconciliation) and `dispat
 | `operational_recovery` | immutable recovery proposal/provenance plus recovery-action orchestration over Booking/Catalog/Communications/Live Capacity/Queue owner contracts |
 | `operational_copilot` | bounded typed external operational-tool/admission surface; owns no underlying business truth or conversational runtime |
 | `onboarding` | cross-domain setup/readiness projection over owner-published Tenancy/Catalog/Booking/Queue/Communications facts; owns no source truth |
-| `receivables` | Receivable (amount owed by an existing Party, reported by the billing integration), the per-business reminder policy, opt-outs and the planned payment reminders; Communications writes and delivers them; no payment processing |
+| `receivables` | Receivable (amount owed by an existing Party, reported by the billing integration), the per-business reminder policy, opt-outs and whether a payment reminder is still due; Communications schedules (notification programs), writes and delivers them; no payment processing |
 | `platform` | technical DB/idempotency/outbox/scheduling/audit/events/observability/security mechanics only |
 
 The table is an ownership map, not a mandate to retain today’s filesystem forever. Moving ownership is allowed only through an explicit architecture change that preserves or supersedes affected guarantees and updates executable dependency policy.
@@ -141,7 +141,7 @@ operational_recovery -> booking, catalog, communications, live_capacity, queue
 operational_copilot  -> booking, catalog, discovery, live_capacity,
                         operational_recovery, queue, tenancy
 onboarding            -> booking, catalog, communications, queue, tenancy
-receivables          -> none (the worker composes it with Communications contracts)
+receivables          -> communications (contracts.notification_programs: opens/stops its reminder occurrence in its own transaction, N1)
 ```
 
 `requests -> booking` exists for one contract only: the third-party consent envelope

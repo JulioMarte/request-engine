@@ -17,6 +17,9 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.contracts.notification_programs import (
+    NotificationScheduler,
+)
 from request_engine.modules.receivables.adapters.db.customer_resolution import (
     normalized_reference,
     resolve_customer,
@@ -43,6 +46,7 @@ from request_engine.modules.receivables.application.errors import (
     ReceivableStateConflict,
     ReminderPolicyRevisionConflict,
 )
+from request_engine.modules.receivables.contracts.notices import RECEIVABLE_SOURCE_KIND
 from request_engine.modules.receivables.domain.reminders import (
     ReceivableStatus,
     ReminderPolicy,
@@ -86,8 +90,9 @@ async def _locked(session: AsyncSession, org: UUID, **where: object) -> dict[str
 
 
 class PostgresReceivableCommands:
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(self, session_factory: SessionFactory, scheduler: NotificationScheduler) -> None:
         self._session_factory = session_factory
+        self._scheduler = scheduler
 
     async def upsert(
         self, actor: ActorContext, command: UpsertReceivableCommand
@@ -121,7 +126,9 @@ class PostgresReceivableCommands:
                 fingerprint=request_fingerprint,
             )
             if replay is not None:
-                replayed = await load_receivable(session, org, UUID(str(replay["receivable_id"])))
+                replayed = await load_receivable(
+                    session, org, UUID(str(replay["receivable_id"])), self._scheduler
+                )
                 assert replayed is not None
                 return UpsertReceivableResult(receivable=replayed, created=False, changed=False)
             policy = await read_policy_state(session, org)
@@ -220,7 +227,13 @@ class PostgresReceivableCommands:
                 assert current is not None
             receivable_id = cast(UUID, current["id"])
             if changed:
-                await replan(session, organization_id=org, receivable=current, policy=policy)
+                await replan(
+                    session,
+                    organization_id=org,
+                    receivable=current,
+                    policy=policy,
+                    scheduler=self._scheduler,
+                )
                 await append_audit(
                     session,
                     organization_id=org,
@@ -240,7 +253,7 @@ class PostgresReceivableCommands:
             await complete_idempotency(
                 session, idempotency_id, {"receivable_id": str(receivable_id)}
             )
-            view = await load_receivable(session, org, receivable_id)
+            view = await load_receivable(session, org, receivable_id, self._scheduler)
             assert view is not None
             return UpsertReceivableResult(receivable=view, created=created, changed=changed)
 
@@ -268,7 +281,7 @@ class PostgresReceivableCommands:
                 fingerprint=fingerprint,
             )
             if replay is not None:
-                view = await load_receivable(session, org, command.receivable_id)
+                view = await load_receivable(session, org, command.receivable_id, self._scheduler)
                 if view is None:
                     raise ReceivableNotFound(command.receivable_id)
                 return view
@@ -303,6 +316,7 @@ class PostgresReceivableCommands:
                 organization_id=org,
                 receivable=current,
                 policy=await read_policy_state(session, org),
+                scheduler=self._scheduler,
             )
             await append_audit(
                 session,
@@ -317,7 +331,7 @@ class PostgresReceivableCommands:
             await complete_idempotency(
                 session, idempotency_id, {"receivable_id": str(command.receivable_id)}
             )
-            view = await load_receivable(session, org, command.receivable_id)
+            view = await load_receivable(session, org, command.receivable_id, self._scheduler)
             assert view is not None
             return view
 
@@ -515,6 +529,13 @@ class PostgresReceivableCommands:
                 await withdraw_notices(
                     session, org, receivable_id, [cast(UUID, row[0]) for row in stopped]
                 )
+                await self._scheduler.stop_occurrences(
+                    session,
+                    organization_id=org,
+                    source_kind=RECEIVABLE_SOURCE_KIND,
+                    source_id=receivable_id,
+                    reason="opted_out",
+                )
                 continue
             await session.execute(
                 text(
@@ -525,4 +546,10 @@ class PostgresReceivableCommands:
             )
             current = await _locked(session, org, id=receivable_id)
             assert current is not None
-            await replan(session, organization_id=org, receivable=current, policy=policy)
+            await replan(
+                session,
+                organization_id=org,
+                receivable=current,
+                policy=policy,
+                scheduler=self._scheduler,
+            )

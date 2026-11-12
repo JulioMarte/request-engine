@@ -1,4 +1,14 @@
-"""Payment reminder work the worker composes with Communications (no module imports the other).
+"""Payment reminders: Receivables decides what is due, Communications schedules (N1).
+
+Current path (migration 0039): the receivable's reminder plan is one Communications
+notification occurrence (program ``receivables.payment_reminders``, subject
+``Receivable`` + receivable id, generation = receivable revision) opened and stopped in
+the receivable's own transaction; each step re-checks the receivable through the
+``SubjectDueCheck`` Receivables registers for ``Receivable``
+(``adapters/db/receivable_due_check.py``). Task identity is unchanged: source
+``ReceivableNotice`` + step id, dedupe ``receivable-notice:{step_id}:v1``.
+
+Legacy drain (notices planned before 0039, expand/migrate/contract):
 
 * ScheduledAction ``receivables/payment_notice.send`` v1, payload
   ``{"notice_id", "plan_revision"}``: at the planned moment Receivables re-checks the
@@ -15,6 +25,9 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
+PAYMENT_PROGRAM_KEY = "receivables.payment_reminders"
+RECEIVABLE_SOURCE_KIND = "Receivable"
+PAYMENT_NOTICE_SOURCE_KIND = "ReceivableNotice"
 PAYMENT_NOTICE_SEND_ACTION = "payment_notice.send"
 PAYMENT_NOTICE_ACTION_VERSION = 1
 NOTICES_WITHDRAWN_EVENT = "receivable.notices_withdrawn.v1"

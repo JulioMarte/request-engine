@@ -31,8 +31,10 @@ MODULE_DEPENDENCY_POLICY: dict[str, frozenset[str]] = {
         }
     ),
     "onboarding": frozenset({"booking", "catalog", "communications", "queue", "tenancy"}),
-    # Payment reminders: the worker composes Receivables with Communications contracts.
-    "receivables": frozenset(),
+    # Payment reminders (N1): Receivables opens/stops its reminder occurrence through
+    # communications.contracts.notification_programs IN its own transaction (atomic stop
+    # on paid/cancelled/opt-out) and implements the SubjectDueCheck for ``Receivable``.
+    "receivables": frozenset({"communications"}),
 }
 
 FRAMEWORK_OR_INFRA_PREFIXES = (

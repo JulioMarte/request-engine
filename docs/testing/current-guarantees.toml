@@ -947,3 +947,17 @@ statement = "receivables_upsert (receivables.ingest) is idempotent by (organizat
 severity = "critical"
 required_evidence = ["invariant", "adversarial"]
 risk = ["security", "provenance"]
+
+[[guarantees]]
+id = "INV-NOTIFICATION-PURPOSE-001"
+statement = "Every notification purpose the engine creates is described once in the communications purpose catalog (category, priority, default and allowed channels, reply link, quiet-hours behavior, render_context schema); the organization channel-policy vocabulary, the quiet-hours purpose sets and the payment purposes derive from it; the notification_purposes table (read-only for the application login, referenced by organization_channel_policies.purpose) and the committed docs/contracts/notification-purposes.json equal it."
+severity = "medium"
+required_evidence = ["invariant"]
+risk = ["provenance"]
+
+[[guarantees]]
+id = "INV-NOTIFICATION-PROGRAM-001"
+statement = "A domain opens a notification occurrence (subject, generation, anchor, steps) in its own transaction; replaying the same generation adds nothing; a new generation or a domain stop cancels the planned steps, their fire actions and the still-pending tasks of earlier steps atomically; each step writes at most one CommunicationTask, only after the owner's SubjectDueCheck (which locks the domain root) says it is still due, otherwise it is skipped with a recorded reason and nothing is written; a stored business program overrides or switches off the domain default; tasks written by steps go through quiet hours and the organization channel policy like any task; optional steps are skipped when the recipient already reached the daily fatigue guard counted across every program and purpose, mandatory steps never are."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["provenance"]

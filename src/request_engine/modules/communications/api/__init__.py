@@ -6,6 +6,9 @@ from request_engine.modules.communications.adapters.db.channel_configuration_rea
 from request_engine.modules.communications.adapters.db.communication_summary_reader import (
     PostgresCommunicationSummaryReader,
 )
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    PostgresNotificationScheduler,
+)
 from request_engine.modules.communications.adapters.db.organization_channel_policy_commands import (
     PostgresOrganizationChannelPolicyCommands,
 )
@@ -33,6 +36,9 @@ from request_engine.modules.communications.api.quiet_hours_router import (
 )
 from request_engine.modules.communications.api.router import create_router
 from request_engine.modules.communications.api.summary_router import create_summary_router
+from request_engine.modules.communications.contracts.notification_programs import (
+    NotificationScheduler,
+)
 from request_engine.modules.communications.contracts.staff_invitations import (
     StaffInvitationDeliveryRecorder,
 )
@@ -45,6 +51,12 @@ def build_third_party_consent_notification() -> PostgresThirdPartyConsentNotific
     """Holder consent message intent for the Requests third-party consent envelope."""
 
     return PostgresThirdPartyConsentNotificationIntent()
+
+
+def build_notification_scheduler() -> NotificationScheduler:
+    """The one notification scheduler (N1) other modules call in their own transaction."""
+
+    return PostgresNotificationScheduler()
 
 
 def build_staff_invitation_delivery_recorder() -> StaffInvitationDeliveryRecorder:

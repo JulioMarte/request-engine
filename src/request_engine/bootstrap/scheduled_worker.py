@@ -18,6 +18,9 @@ from request_engine.modules.communications.adapters.db.delivery_store import (
     RECONCILE_ACTION_TYPE,
     RECONCILE_ACTION_VERSION,
 )
+from request_engine.modules.communications.adapters.db.notification_scheduler import (
+    NotificationStepFire,
+)
 from request_engine.modules.communications.adapters.db.reminder_commands import (
     REMINDER_ACTION_TYPE,
     REMINDER_ACTION_VERSION,
@@ -30,6 +33,10 @@ from request_engine.modules.communications.adapters.worker.scheduled_delivery im
 )
 from request_engine.modules.communications.adapters.worker.staff_invitation_delivery import (
     StaffInvitationDeliveryScheduledHandler,
+)
+from request_engine.modules.communications.contracts.notification_programs import (
+    NOTIFICATION_STEP_ACTION,
+    NOTIFICATION_STEP_ACTION_VERSION,
 )
 from request_engine.modules.operational_recovery.adapters.worker.scheduled_assessment import (
     REASSESS_ACTION_TYPE,
@@ -57,6 +64,7 @@ def build_scheduled_action_router(
     staff_invitation_delivery: StaffInvitationDeliveryScheduledHandler | None = None,
     closure_offers: ClosureOfferScheduledHandler | None = None,
     payment_notices: PaymentNoticeScheduledHandler | None = None,
+    notification_steps: NotificationStepFire | None = None,
 ) -> ScheduledActionRouter:
     handlers = {
         ("booking", NO_SHOW_ACTION_TYPE, NO_SHOW_ACTION_VERSION): no_show.handle,
@@ -88,5 +96,9 @@ def build_scheduled_action_router(
     if payment_notices is not None:
         handlers[("receivables", PAYMENT_NOTICE_SEND_ACTION, PAYMENT_NOTICE_ACTION_VERSION)] = (
             payment_notices.handle
+        )
+    if notification_steps is not None:
+        handlers[("communications", NOTIFICATION_STEP_ACTION, NOTIFICATION_STEP_ACTION_VERSION)] = (
+            notification_steps.handle
         )
     return ScheduledActionRouter(handlers)

@@ -1211,3 +1211,13 @@ evidence = ["invariant", "adversarial"]
 guarantee = "INV-RECEIVABLE-001"
 path = "tests/e2e/test_receivables_http.py"
 evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PURPOSE-001"
+path = "tests/db/test_notification_purpose_catalog.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/db/test_notification_program_scheduler.py"
+evidence = ["invariant", "contract"]

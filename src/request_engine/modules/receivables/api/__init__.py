@@ -2,6 +2,9 @@
 
 from fastapi import APIRouter, FastAPI, Request
 
+from request_engine.modules.communications.contracts.notification_programs import (
+    NotificationScheduler,
+)
 from request_engine.modules.receivables.adapters.db.receivable_commands import (
     PostgresReceivableCommands,
 )
@@ -16,7 +19,11 @@ from request_engine.platform.security.http import ActorResolver
 
 
 def install_http(
-    app: FastAPI, *, session_factory: SessionFactory, actor_resolver: ActorResolver
+    app: FastAPI,
+    *,
+    session_factory: SessionFactory,
+    actor_resolver: ActorResolver,
+    reminder_scheduler: NotificationScheduler,
 ) -> None:
     async def authenticated_actor(request: Request) -> ActorContext:
         return await actor_resolver.resolve_actor(request)
@@ -25,8 +32,8 @@ def install_http(
     router = APIRouter(prefix="/v1/receivables", tags=["receivables"])
     add_receivable_routes(
         router,
-        commands=PostgresReceivableCommands(session_factory),
-        reader=PostgresReceivableReader(session_factory),
+        commands=PostgresReceivableCommands(session_factory, reminder_scheduler),
+        reader=PostgresReceivableReader(session_factory, reminder_scheduler),
         authenticated_actor=authenticated_actor,
     )
     app.include_router(router)

@@ -6,7 +6,7 @@ before ``replan``; notice rows are only touched after it.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -14,6 +14,11 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.contracts.notification_programs import (
+    NotificationScheduler,
+    OccurrenceRequest,
+    ProgramStep,
+)
 from request_engine.modules.receivables.application.commands import (
     PlannedNoticeView,
     Receivable,
@@ -21,18 +26,24 @@ from request_engine.modules.receivables.application.commands import (
 )
 from request_engine.modules.receivables.contracts.notices import (
     NOTICES_WITHDRAWN_EVENT,
-    PAYMENT_NOTICE_ACTION_VERSION,
-    PAYMENT_NOTICE_SEND_ACTION,
+    PAYMENT_NOTICE_SOURCE_KIND,
+    PAYMENT_PROGRAM_KEY,
+    RECEIVABLE_SOURCE_KIND,
 )
 from request_engine.modules.receivables.domain.reminders import (
     DEFAULT_TIMEZONE,
     ReceivableStatus,
     ReminderPolicy,
     Resolution,
-    plan_notices,
+    reminder_steps,
+    resolve_zone,
 )
 from request_engine.platform.outbox.postgres import append_outbox
-from request_engine.platform.scheduling.store import schedule_action
+
+# A reminder that could not go out within a day is no longer worth sending.
+NOTICE_LIFETIME = timedelta(days=1)
+# Many reminders share one planned minute (09:00): spread them over 10 minutes.
+NOTICE_DISPATCH_SPREAD = timedelta(minutes=10)
 
 RECEIVABLE_COLUMNS = """
     r.id, r.external_ref, r.party_id, p.display_name AS party_display_name, r.resolution,
@@ -47,8 +58,14 @@ RECEIVABLE_FROM = """
 
 
 async def planned_notices(
-    session: AsyncSession, organization_id: UUID, receivable_ids: list[UUID]
+    session: AsyncSession,
+    organization_id: UUID,
+    receivable_ids: list[UUID],
+    scheduler: NotificationScheduler,
 ) -> dict[UUID, tuple[PlannedNoticeView, ...]]:
+    """Reminders still ahead: notification steps (N1) plus legacy notices planned before
+    0039 for the receivable's current revision (drained by their own actions)."""
+
     if not receivable_ids:
         return {}
     rows = (
@@ -62,7 +79,6 @@ async def planned_notices(
                  WHERE n.organization_id = :org
                    AND n.receivable_id = ANY(CAST(:ids AS uuid[]))
                    AND n.status = 'planned' AND n.plan_revision = r.revision
-                 ORDER BY n.due_at, n.purpose
                 """
             ),
             {"org": organization_id, "ids": [str(value) for value in receivable_ids]},
@@ -73,7 +89,20 @@ async def planned_notices(
         result.setdefault(cast(UUID, receivable_id), []).append(
             PlannedNoticeView(purpose=str(purpose), due_at=cast(datetime, due_at))
         )
-    return {key: tuple(value) for key, value in result.items()}
+    steps = await scheduler.planned_steps(
+        session,
+        organization_id=organization_id,
+        source_kind=RECEIVABLE_SOURCE_KIND,
+        source_ids=tuple(receivable_ids),
+    )
+    for receivable_id, planned in steps.items():
+        result.setdefault(receivable_id, []).extend(
+            PlannedNoticeView(purpose=item.purpose, due_at=item.due_at) for item in planned
+        )
+    return {
+        key: tuple(sorted(value, key=lambda item: (item.due_at, item.purpose)))
+        for key, value in result.items()
+    }
 
 
 def receivable_from_row(row: RowMapping, notices: tuple[PlannedNoticeView, ...] = ()) -> Receivable:
@@ -99,7 +128,10 @@ def receivable_from_row(row: RowMapping, notices: tuple[PlannedNoticeView, ...] 
 
 
 async def load_receivable(
-    session: AsyncSession, organization_id: UUID, receivable_id: UUID
+    session: AsyncSession,
+    organization_id: UUID,
+    receivable_id: UUID,
+    scheduler: NotificationScheduler,
 ) -> Receivable | None:
     row = (
         (
@@ -116,7 +148,7 @@ async def load_receivable(
     )
     if row is None:
         return None
-    notices = await planned_notices(session, organization_id, [receivable_id])
+    notices = await planned_notices(session, organization_id, [receivable_id], scheduler)
     return receivable_from_row(row, notices.get(receivable_id, ()))
 
 
@@ -198,12 +230,17 @@ async def replan(
     organization_id: UUID,
     receivable: dict[str, Any],
     policy: ReminderPolicyState,
+    scheduler: NotificationScheduler,
 ) -> None:
-    """Supersede older plans and plan the current revision's reminders still ahead.
+    """Supersede older plans and open the current revision's reminder occurrence.
 
     ``receivable`` is the locked row after its write: ``id``, ``revision``, ``status``,
-    ``party_id``, ``due_date``. Superseded planned notices are cancelled; they and the
-    already created ones are withdrawn (Communications cancels only still-pending tasks).
+    ``party_id``, ``due_date``. Legacy notices (planned before 0039) of older revisions
+    are cancelled and withdrawn as before. The current plan is one Communications
+    occurrence (program ``receivables.payment_reminders``, generation = revision) whose
+    steps are the policy ladder; opening it stops the previous generation (its planned
+    steps and still-pending tasks) in this same transaction. A receivable that is no
+    longer remindable (paid, cancelled, unresolved, opted out) stops its occurrences.
     """
 
     receivable_id = cast(UUID, receivable["id"])
@@ -227,50 +264,54 @@ async def replan(
         session, organization_id, receivable_id, [cast(UUID, row[0]) for row in superseded]
     )
     party_id = receivable["party_id"]
-    if receivable["status"] != ReceivableStatus.PENDING.value or party_id is None:
-        return
-    if await party_opted_out(session, organization_id, cast(UUID, party_id)):
-        return
-    now = cast(datetime, (await session.execute(text("SELECT clock_timestamp()"))).scalar_one())
-    for item in plan_notices(
-        due_date=receivable["due_date"],
-        policy=policy.policy,
-        timezone=policy.effective_timezone,
-        now=now,
-    ):
-        notice_id = cast(
-            UUID,
-            (
-                await session.execute(
-                    text(
-                        """
-                        INSERT INTO request_engine.receivable_notices (
-                            organization_id, receivable_id, plan_revision, purpose, ordinal,
-                            due_at
-                        ) VALUES (:org, :id, :revision, :purpose, :ordinal, :due_at)
-                        RETURNING id
-                        """
-                    ),
-                    {
-                        "org": organization_id,
-                        "id": receivable_id,
-                        "revision": revision,
-                        "purpose": item.purpose.value,
-                        "ordinal": item.ordinal,
-                        "due_at": item.due_at,
-                    },
-                )
-            ).scalar_one(),
-        )
-        await schedule_action(
+    reason = None
+    if receivable["status"] != ReceivableStatus.PENDING.value:
+        reason = "not_pending"
+    elif party_id is None:
+        reason = "unresolved"
+    elif await party_opted_out(session, organization_id, cast(UUID, party_id)):
+        reason = "opted_out"
+    if reason is not None:
+        await scheduler.stop_occurrences(
             session,
             organization_id=organization_id,
-            owner_module="receivables",
-            action_type=PAYMENT_NOTICE_SEND_ACTION,
-            action_version=PAYMENT_NOTICE_ACTION_VERSION,
-            dedupe_key=f"receivables:payment-notice:{notice_id}:v1",
-            execute_at=item.due_at,
-            payload={"notice_id": str(notice_id), "plan_revision": revision},
-            subject_kind="ReceivableNotice",
-            subject_id=notice_id,
+            source_kind=RECEIVABLE_SOURCE_KIND,
+            source_id=receivable_id,
+            reason=reason,
         )
+        return
+    zone = policy.effective_timezone
+    await scheduler.open_occurrence(
+        session,
+        OccurrenceRequest(
+            organization_id=organization_id,
+            program_key=PAYMENT_PROGRAM_KEY,
+            source_kind=RECEIVABLE_SOURCE_KIND,
+            source_id=receivable_id,
+            generation=str(revision),
+            anchor_at=datetime.combine(
+                cast(date, receivable["due_date"]), time(0, 0), tzinfo=resolve_zone(zone)
+            ),
+            timezone=zone,
+            recipient_party_id=cast(UUID, party_id),
+            steps=program_steps(policy),
+            task_source_kind=PAYMENT_NOTICE_SOURCE_KIND,
+            task_dedupe_prefix="receivable-notice",
+            render_context={"receivable_id": str(receivable_id), "timezone": zone},
+        ),
+    )
+
+
+def program_steps(policy: ReminderPolicyState) -> tuple[ProgramStep, ...]:
+    """The receivables reminder policy as Communications program steps."""
+
+    return tuple(
+        ProgramStep(
+            purpose=item.purpose.value,
+            offset_days=item.offset_days,
+            local_time=policy.policy.send_local_time,
+            expires_after=NOTICE_LIFETIME,
+            dispatch_spread=NOTICE_DISPATCH_SPREAD,
+        )
+        for item in reminder_steps(policy.policy)
+    )
