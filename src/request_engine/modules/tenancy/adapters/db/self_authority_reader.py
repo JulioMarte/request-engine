@@ -59,7 +59,9 @@ class PostgresSelfAuthorityReader:
                     """),
                         {
                             "organization_id": actor.organization_id,
-                            "principal_id": actor.principal_id,
+                            # Delegated mode: the HUMAN delegator's relationships
+                            # are the ones that count (never the AGENT's own).
+                            "principal_id": actor.authority_principal_id,
                             "after": query.after,
                             "page_size": query.limit + 1,
                         },

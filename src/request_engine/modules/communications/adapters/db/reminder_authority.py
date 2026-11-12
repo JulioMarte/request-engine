@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from request_engine.modules.communications.application.errors import (
     ReminderSubjectAuthorityRequired,
 )
+from request_engine.platform.security.operational_authority import (
+    representation_principal_id,
+)
 
 REMINDER_MANAGE_SCOPE = "reminders.manage"
 
@@ -58,7 +61,8 @@ async def require_reminder_subject_authority(
                 ),
                 {
                     "organization_id": organization_id,
-                    "principal_id": principal_id,
+                    # Delegated mode: the HUMAN delegator's Representation counts.
+                    "principal_id": representation_principal_id(organization_id, principal_id),
                     "subject_party_id": subject_party_id,
                     "scope_key": REMINDER_MANAGE_SCOPE,
                 },

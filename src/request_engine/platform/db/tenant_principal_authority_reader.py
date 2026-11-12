@@ -37,6 +37,17 @@ async def require_current_tenant_capability(
         )
     ):
         raise CapabilityRequired(capability)
+    if actor is not None and actor.delegated:
+        await _require_current_delegated_capability(
+            session,
+            organization_id=organization_id,
+            agent_principal_id=principal_id,
+            actor_delegation_id=actor.delegation_id,
+            delegator_principal_id=actor.authority_principal_id,
+            keys=[capability, *definition.legacy_aliases],
+            capability=capability,
+        )
+        return
     principal = await session.execute(
         text("""
             SELECT id FROM request_engine.principals
@@ -61,6 +72,62 @@ async def require_current_tenant_capability(
         },
     )
     if not granted.scalar_one():
+        raise CapabilityRequired(capability)
+
+
+async def _require_current_delegated_capability(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    agent_principal_id: UUID,
+    actor_delegation_id: UUID | None,
+    delegator_principal_id: UUID,
+    keys: list[str],
+    capability: str,
+) -> None:
+    """Delegated mode: the HUMAN delegator's current grant, inside the delegation.
+
+    The serialization root is the delegator Principal (grant mutation bumps it), then
+    the AGENT must still be active and the delegation still active, in its window,
+    naming this AGENT and allowing the capability. Never the AGENT's standing grants.
+    """
+    delegator = await session.execute(
+        text("""
+            SELECT id FROM request_engine.principals
+            WHERE organization_id=:org AND id=:principal AND principal_kind='human'
+              AND principal_plane='tenant' AND active FOR SHARE
+        """),
+        {"org": organization_id, "principal": delegator_principal_id},
+    )
+    if delegator.scalar_one_or_none() is None:
+        raise CapabilityRequired(capability)
+    current = await session.execute(
+        text("""
+            SELECT EXISTS(
+                SELECT 1 FROM request_engine.delegations d
+                  JOIN request_engine.principals agent
+                    ON agent.organization_id=d.organization_id
+                   AND agent.id=d.delegate_principal_id AND agent.active
+                 WHERE d.organization_id=:org AND d.id=:delegation
+                   AND d.delegate_principal_id=:agent
+                   AND d.delegator_principal_id=:principal
+                   AND d.status='active'
+                   AND d.not_before<=clock_timestamp() AND clock_timestamp()<d.expires_at
+                   AND d.allowed_capabilities && CAST(:keys AS text[]))
+            AND EXISTS(SELECT 1 FROM request_engine.principal_authority_grants
+                WHERE organization_id=:org AND principal_id=:principal
+                  AND principal_plane='tenant' AND authority_plane='operational'
+                  AND status='active' AND capability_key=ANY(CAST(:keys AS text[])))
+        """),
+        {
+            "org": organization_id,
+            "delegation": actor_delegation_id,
+            "agent": agent_principal_id,
+            "principal": delegator_principal_id,
+            "keys": keys,
+        },
+    )
+    if not current.scalar_one():
         raise CapabilityRequired(capability)
 
 

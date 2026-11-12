@@ -38,6 +38,7 @@ class DelegationSnapshot:
     status: DelegationStatus
     not_before: datetime
     expires_at: datetime
+    delegator_is_active_human: bool = False
 
 
 class DelegationReader(Protocol):
@@ -47,22 +48,30 @@ class DelegationReader(Protocol):
         self, *, organization_id: UUID, delegation_id: UUID
     ) -> DelegationSnapshot | None: ...
 
-    async def read_delegator_delegable_capabilities(
+    async def read_delegator_operational_capabilities(
         self, *, organization_id: UUID, principal_id: UUID
-    ) -> frozenset[str]: ...
+    ) -> frozenset[str]:
+        """The delegator's CURRENT active operational grants (delegable or not).
+
+        A HUMAN's delegation to the business AGENT lets that agent act for that same
+        person; it is not a re-grant to another Principal, so the ``delegable`` flag
+        (which governs granting authority to others) is not required. Revoking or
+        replacing the person's grant removes it from every delegation at once.
+        """
+        ...
 
 
 def resolve_delegated_capabilities(
     *,
     delegation: DelegationSnapshot,
-    delegator_delegable: frozenset[str],
+    delegator_current: frozenset[str],
     now: datetime,
 ) -> frozenset[str]:
     """Resolve delegated authority by intersection; never union authority sources.
 
     The delegated execution mode replaces the agent's standing authority with
     the intersection of the delegation grant and the delegator's current
-    delegable authority. It must never be unioned with standing authority, and
+    operational authority. It must never be unioned with standing authority, and
     any failed precondition fails closed instead of falling back to standing
     authority. The AGENT Principal-kind ceiling (operational plane only) is
     already enforced where delegated capabilities are granted.
@@ -72,4 +81,6 @@ def resolve_delegated_capabilities(
         raise DelegationNotCurrent("delegation is not active")
     if not (delegation.not_before <= now < delegation.expires_at):
         raise DelegationNotCurrent("delegation is outside its validity window")
-    return delegation.allowed_capabilities & delegator_delegable
+    if not delegation.delegator_is_active_human:
+        raise DelegationNotCurrent("the delegator is no longer an active HUMAN Principal")
+    return delegation.allowed_capabilities & delegator_current

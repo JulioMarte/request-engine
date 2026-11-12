@@ -1,4 +1,7 @@
-"""``appointments_change_subject``: «esta cita es de otra persona» (HUMAN staff only)."""
+"""``appointments_change_subject``: «esta cita es de otra persona».
+
+HUMAN staff, or the business agent under a staff member's delegation.
+"""
 
 from collections.abc import Awaitable, Callable
 from typing import Annotated
@@ -18,7 +21,7 @@ from request_engine.modules.booking.application.commands.change_reservation_subj
 from request_engine.modules.booking.application.errors import HumanStaffRequired
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
-from request_engine.platform.security.context import ActorContext, PrincipalKind
+from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import require_capability
 
 CHANGE_SUBJECT_CAPABILITY = "appointments.change_subject"
@@ -49,7 +52,9 @@ def add_subject_change_routes(
         idempotency_key: IdempotencyKey,
     ) -> ReservationView:
         require_capability(actor, CHANGE_SUBJECT_CAPABILITY)
-        if actor.principal_kind is not PrincipalKind.HUMAN:
+        # HUMAN staff, or the business AGENT under the delegation of a staff member who
+        # holds the capability (the audit names both). Never the agent's own authority.
+        if not actor.acts_as_human_staff:
             raise HumanStaffRequired(actor.principal_id)
         reservation = await change_reservation_subject(
             handler,
@@ -74,8 +79,9 @@ def add_subject_change_routes(
         operation_id="appointments_change_subject",
         summary="Move an appointment to the right patient",
         description=(
-            "«Esta cita es de otra persona». HUMAN staff only (403 human_staff_required for "
-            "an agent). Keeps time, Resources, service and Location; requires the "
+            "«Esta cita es de otra persona». HUMAN staff only, or the business agent under a "
+            "staff member's delegation (X-RE-Delegation-ID); 403 human_staff_required for an "
+            "agent on its own authority. Keeps time, Resources, service and Location; requires the "
             "Reservation's current revision. The old patient's attendance answer stops "
             "counting, pending reminders follow the new patient, booked-by provenance is "
             "kept and authority is recomputed against the new patient. Errors: 404 "

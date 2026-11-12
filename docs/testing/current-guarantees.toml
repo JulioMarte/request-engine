@@ -817,7 +817,7 @@ risk = ["security"]
 
 [[guarantees]]
 id = "INV-RESERVATION-SUBJECT-CHANGE-001"
-statement = "appointments_change_subject (HUMAN staff with appointments.change_subject; an AGENT gets 403 human_staff_required) moves a confirmed, not started, not served, not checked-in, not queued appointment to another active Party of the same organization under the Reservation lock and expected revision, keeping time, claims, commercial commitment and booked-by provenance; it records old and new subject (reservation_subject_changes and audit) and emits reservation.subject_changed.v1; the old subject's attendance answer stops counting (responses before subject_changed_at are history), the old subject's customer arrival estimate is superseded, pending reminders addressed to the old subject are withdrawn and re-planned for the new one, and authority is recomputed against the new subject."
+statement = "appointments_change_subject (HUMAN staff with appointments.change_subject, or the business AGENT under such a staff member's delegation (INV-STAFF-DELEGATION-001); an AGENT on its own authority gets 403 human_staff_required) moves a confirmed, not started, not served, not checked-in, not queued appointment to another active Party of the same organization under the Reservation lock and expected revision, keeping time, claims, commercial commitment and booked-by provenance; it records old and new subject (reservation_subject_changes and audit) and emits reservation.subject_changed.v1; the old subject's attendance answer stops counting (responses before subject_changed_at are history), the old subject's customer arrival estimate is superseded, pending reminders addressed to the old subject are withdrawn and re-planned for the new one, and authority is recomputed against the new subject."
 severity = "critical"
 required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
@@ -933,3 +933,10 @@ statement = "Turn estimates are advisory ranges computed by the engine (never a 
 severity = "medium"
 required_evidence = ["contract"]
 risk = ["provenance"]
+
+[[guarantees]]
+id = "INV-STAFF-DELEGATION-001"
+statement = "An AGENT request carrying X-RE-Delegation-ID executes with exactly the delegation's allowed capabilities intersected with the HUMAN delegator's current active operational grants (then the agent policy allowed/denied lists, risk ceiling and budget), never unioned with the agent's standing grants; owner checks (operational Representations, the principal's own Party Representation, in-transaction standing-grant re-checks and authority_read_self) evaluate the delegator; HUMAN-staff-only operations admit the delegated agent as that staff member and refuse the bare agent; a HUMAN may delegate to a tenant AGENT any operational capability it actively holds (delegable not required) but to any other principal only delegable ones; an unknown, foreign, expired, revoked or other-principal delegation, an inactive or non-HUMAN delegator, or a HUMAN presenting the header fails closed with 403 delegation_invalid; removing the person's grant removes it from the next delegated request; every audit record written under a delegation names both the executing AGENT and the delegator."
+severity = "critical"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security"]

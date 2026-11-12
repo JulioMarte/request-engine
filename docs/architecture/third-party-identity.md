@@ -345,9 +345,11 @@ address in the app BFF.
 
 Migration `0023_reservation_subject_change`, operation `appointments_change_subject`
 (`POST /v1/appointments/{reservation_id}/change-subject`, capability
-`appointments.change_subject`, policy v14). HUMAN staff only: an AGENT gets
-`403 human_staff_required` even if granted, so the assistant can never re-assign whose
-appointment it is. Guarantee `INV-RESERVATION-SUBJECT-CHANGE-001`.
+`appointments.change_subject`, policy v14). HUMAN staff only: an AGENT on its own
+authority gets `403 human_staff_required` even if granted, so the patient assistant can
+never re-assign whose appointment it is. Since migration `0035` the business agent may do
+it only under a staff member's delegation (`X-RE-Delegation-ID`) when that person holds
+the capability; see `staff-delegation-via-agent.md`. Guarantee `INV-RESERVATION-SUBJECT-CHANGE-001`.
 
 What the change means for the authority rules above:
 

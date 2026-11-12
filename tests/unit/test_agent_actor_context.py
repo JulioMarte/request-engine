@@ -50,6 +50,7 @@ def test_actor_context_preserves_agent_subject_and_delegation_attribution() -> N
         capabilities=frozenset({"appointments.reschedule"}),
         subject_principal_id=human_id,
         delegation_id=delegation_id,
+        delegator_principal_id=human_id,
         authority_revision=7,
         interaction_id="task-42",
     )
@@ -57,6 +58,26 @@ def test_actor_context_preserves_agent_subject_and_delegation_attribution() -> N
     assert actor.principal_id == agent_id
     assert actor.subject_principal_id == human_id
     assert actor.delegation_id == delegation_id
+    # Delegated mode: the HUMAN delegator's authority counts and the agent acts as staff.
+    assert actor.delegated
+    assert actor.authority_principal_id == human_id
+    assert actor.acts_as_human_staff
+    with pytest.raises(ValueError, match="set together"):
+        ActorContext(
+            organization_id=organization_id,
+            principal_id=agent_id,
+            principal_kind=PrincipalKind.AGENT,
+            capabilities=frozenset(),
+            delegation_id=delegation_id,
+        )
+    standing = ActorContext(
+        organization_id=organization_id,
+        principal_id=agent_id,
+        principal_kind=PrincipalKind.AGENT,
+        capabilities=frozenset(),
+    )
+    assert standing.authority_principal_id == agent_id
+    assert not standing.acts_as_human_staff
     assert actor.authority_revision == 7
     assert actor.interaction_id == "task-42"
 

@@ -668,6 +668,12 @@ EffectiveDelegatedAgentAuthority =
     ∩ CurrentContextPolicy
 ```
 
+Current refinement (migration `0035`, owner decision 2026-11-12): when a HUMAN delegates
+to a tenant AGENT, the delegator term is the person's *current active operational*
+authority, delegable or not — the agent acts for that same person, it is not a re-grant
+to another Principal — and owner checks evaluate the delegator's Representations. See
+`staff-delegation-via-agent.md`.
+
 If the agent has its own standing authority, implementation must clearly distinguish whether an operation is being attempted under standing authority or under delegated task authority. Do not silently union unrelated authority sources in a way that defeats constraints.
 
 A delegated action must fail if:

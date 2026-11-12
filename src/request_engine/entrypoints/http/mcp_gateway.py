@@ -29,6 +29,7 @@ from request_engine.entrypoints.http.mcp_tools import (
     build_inner_call,
     project_tool,
 )
+from request_engine.platform.security.delegation_http import DELEGATION_HEADER
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26")
 LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0]
@@ -164,6 +165,11 @@ class _Connection:
             TENANT_HEADER: str(organization_id),
             "Accept": "application/json",
         }
+        # Delegated mode travels with the caller: each tools/call re-resolves it through
+        # the same actor resolver (the header never selects authority by itself).
+        delegation = request.headers.get(DELEGATION_HEADER)
+        if delegation is not None:
+            self._headers[DELEGATION_HEADER] = delegation
 
     async def _send(
         self,

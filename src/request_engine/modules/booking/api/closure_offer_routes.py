@@ -28,7 +28,7 @@ from request_engine.modules.booking.application.errors import HumanStaffRequired
 from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
-from request_engine.platform.security.context import ActorContext, PrincipalKind
+from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import require_capability
 from request_engine.platform.security.inbound_contact import (
     InboundContactHeader,
@@ -227,7 +227,8 @@ class ResolveClosureOfferBody(BaseModel):
 
 def _require_human(actor: ActorContext, capability: str) -> None:
     require_capability(actor, capability)
-    if actor.principal_kind is not PrincipalKind.HUMAN:
+    # HUMAN staff, or the business AGENT under that staff member's delegation.
+    if not actor.acts_as_human_staff:
         raise HumanStaffRequired(actor.principal_id)
 
 
@@ -252,7 +253,8 @@ def add_closure_offer_routes(  # noqa: C901 - one cohesive route table
         response: Response,
     ) -> ClosureOfferRunView:
         require_capability(actor, START)
-        is_agent = actor.principal_kind is not PrincipalKind.HUMAN
+        # A delegated AGENT acts as the delegating staff member (operator mode).
+        is_agent = not actor.acts_as_human_staff
         if is_agent and body.authority_party_id is None:
             raise HumanStaffRequired(actor.principal_id)
         run, created = await commands.start(
@@ -436,7 +438,10 @@ def add_closure_offer_routes(  # noqa: C901 - one cohesive route table
         methods=["POST"],
         operation_id="appointments_closure_offers_stop",
         summary="Stop sending; the patients not yet notified go to the call list",
-        description="HUMAN staff only. Sending also stops by itself on a WhatsApp warning.",
+        description=(
+            "HUMAN staff (or the agent under their delegation). Sending also stops by "
+            "itself on a WhatsApp warning."
+        ),
         response_model=ClosureOfferRunView,
         responses=_ERRORS,
     )
@@ -448,7 +453,9 @@ def add_closure_offer_routes(  # noqa: C901 - one cohesive route table
         methods=["POST"],
         operation_id="appointments_closure_offer_resolve",
         summary="Record that staff handled a patient of the call list",
-        description="HUMAN staff only. Releases the patient's held times.",
+        description=(
+            "HUMAN staff (or the agent under their delegation). Releases the patient's held times."
+        ),
         response_model=ClosureOfferItemView,
         responses=_ERRORS,
     )

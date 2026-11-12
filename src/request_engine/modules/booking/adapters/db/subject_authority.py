@@ -12,6 +12,9 @@ from request_engine.modules.booking.application.errors import (
 from request_engine.modules.booking.contracts.arrival_estimates import ArrivalEstimateSource
 from request_engine.modules.tenancy.contracts.authority import AuthorityKind
 from request_engine.platform.security.inbound_contact import InboundContact
+from request_engine.platform.security.operational_authority import (
+    representation_principal_id,
+)
 
 _MANAGE = "appointments.manage"
 _BOOK = "appointments.book"
@@ -165,7 +168,8 @@ async def require_subject_authority(
                 ),
                 {
                     "organization_id": organization_id,
-                    "principal_id": principal_id,
+                    # Delegated mode: the HUMAN delegator's Representation counts.
+                    "principal_id": representation_principal_id(organization_id, principal_id),
                     "subject_party_id": subject_party_id,
                     "scope_key": scope_key,
                 },

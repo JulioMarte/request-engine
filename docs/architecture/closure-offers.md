@@ -49,8 +49,9 @@ paced send time the engine:
 
 The patient assistant never starts a run: it does not hold the business Party
 Representation (the owner's bot uses the same AGENT principal today but sends
-`authority_party_id`; the T5 delegation `X-RE-Delegation-ID` will make the approver's
-identity explicit). Accept is a reschedule into the held time: same subject authority,
+`authority_party_id`). Under a staff member's delegation (`X-RE-Delegation-ID`,
+`staff-delegation-via-agent.md`) the agent acts as that person: start runs in operator
+mode and stop/resolve are admitted like HUMAN staff. Accept is a reschedule into the held time: same subject authority,
 revision and served rules; the event is `reservation.rescheduled.v1` with
 `initiated_by` `customer` (no business notice) or `business` (staff on the phone: the
 patient gets the usual «le movimos la cita»).

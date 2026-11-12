@@ -101,10 +101,12 @@ async def set_actor_context(session: AsyncSession, actor: ActorContext) -> None:
                 set_config('request_engine.principal_kind', :principal_kind, true),
                 set_config('request_engine.authentication_method', :authentication_method, true),
                 set_config('request_engine.correlation_id', :correlation_id, true),
-                set_config('request_engine.credential_id', :credential_id, true)
+                set_config('request_engine.credential_id', :credential_id, true),
+                set_config('request_engine.delegation_id', :delegation_id, true)
             """
         ),
         {
+            "delegation_id": str(actor.delegation_id or ""),
             "organization_id": str(actor.organization_id),
             "principal_id": str(actor.principal_id),
             "principal_kind": actor.principal_kind.value,

@@ -260,17 +260,38 @@ AGENT_UNCLASSIFIED_COMMANDS: dict[str, str] = {
     "parties.confirm_contact_point": "verification is monotone; only a human operator attests",
     "parties.add_administrative_identifier": "not restored by rollback_identity",
     "parties.deactivate": "hides the client record from every lookup; owner decision pending",
-    "communications.configure": "patient-notice policy (anti-ban, quiet hours); owner decides",
+    "communications.configure": (
+        "standing agent: patient-notice policy (anti-ban, quiet hours); owner decides"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
     "discovery.manage": "public marketplace publication; owner decides",
     "identity_exchange.publish": "cross-tenant identity",
     "identity_exchange.match": "cross-tenant identity",
     "identity_exchange.adopt": "cross-tenant identity",
-    "queue.configure": "queue setup; owner decision pending",
-    "queue.call_next": "physical front-desk action; owner decision pending",
-    "queue.skip": "physical front-desk action; owner decision pending",
-    "queue.mark_no_show": "consequences for the client; owner decision pending",
-    "queue.operator_select": "physical front-desk action; owner decision pending",
-    "queue.return_to_waiting": "physical front-desk action (un-calling); owner decision pending",
+    "queue.configure": (
+        "standing agent: queue setup; owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
+    "queue.call_next": (
+        "standing agent: physical front-desk action; owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
+    "queue.skip": (
+        "standing agent: physical front-desk action; owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
+    "queue.mark_no_show": (
+        "standing agent: consequences for the client; owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
+    "queue.operator_select": (
+        "standing agent: physical front-desk action; owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
+    "queue.return_to_waiting": (
+        "standing agent: physical front-desk action (un-calling); owner decision pending"
+        "; admissible only under a staff delegation (delegated_execution.py)"
+    ),
     "queue.classify_expected_workload": "semantics not reviewed for agents",
     "queue.manage_intake": "no HTTP operation",
     "service_session.start": "professional's own floor action",
