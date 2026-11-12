@@ -13,6 +13,7 @@ from request_engine.modules.catalog.application.commands import (
     set_offering_version_booking_policy as policy_commands,
 )
 from request_engine.modules.catalog.application.commands.bootstrap_catalog import (
+    DEFAULT_RESERVATION_POLICY,
     CatalogBootstrapHandler,
     ChannelPolicyInput,
     CreateOfferingCommand,
@@ -90,7 +91,16 @@ class OfferingBody(BaseModel):
     requestable: bool = True
     slot_step_minutes: int = Field(default=30, gt=0, le=1440)
     requirements: tuple[OfferingRequirementBody, ...] = ()
-    reservation_policy: ReservationPolicyBody = ReservationPolicyBody()
+    reservation_policy: ReservationPolicyBody | None = Field(
+        default=None,
+        description=(
+            "Initial booking policy. Omitted or null on a bookable offering: the "
+            "«Equilibrado» default (booking "
+            "confirmation, no separate reminder, attendance request 1440 minutes before, "
+            "channels whatsapp then email, decline keeps the appointment). An explicit "
+            "object, even with everything off, is stored as sent."
+        ),
+    )
     unit_label: str | None = Field(
         default=None,
         min_length=1,
@@ -192,6 +202,37 @@ def _policy_input(policy: BookingPolicyBody) -> policy_commands.BookingPolicyInp
     )
 
 
+def _reservation_policy_input(
+    policy: ReservationPolicyBody | None, *, bookable: bool
+) -> ReservationPolicyInput:
+    """The caller's policy as sent; none at all means the «Equilibrado» default for a
+    bookable service (a product that is never booked keeps every message off)."""
+
+    if policy is None:
+        return DEFAULT_RESERVATION_POLICY if bookable else ReservationPolicyInput()
+    channels = policy.channel_policy
+    return ReservationPolicyInput(
+        confirmation=policy.confirmation,
+        reminders_before_minutes=policy.reminders_before_minutes,
+        channel_policy=(
+            ChannelPolicyInput(
+                channels=channels.channels,
+                provider_key=channels.provider_key,
+                reconcile_after_seconds=channels.reconcile_after_seconds,
+                retry_after_seconds=channels.retry_after_seconds,
+            )
+            if channels is not None
+            else None
+        ),
+        attendance_confirmation_required=policy.attendance_confirmation_required,
+        attendance_request_before_minutes=policy.attendance_request_before_minutes,
+        decline_action=policy.decline_action,
+        no_show_after_minutes=policy.no_show_after_minutes,
+        slot_recovery_enabled=policy.slot_recovery_enabled,
+        slot_recovery_minimum_lead_minutes=policy.slot_recovery_minimum_lead_minutes,
+    )
+
+
 def create_bootstrap_router(
     *,
     handler: CatalogBootstrapHandler,
@@ -228,17 +269,6 @@ def create_bootstrap_router(
         current: Annotated[ActorContext, Depends(actor)],
     ) -> OfferingBootstrapView:
         require_capability(current, "catalog.manage")
-        policy = body.reservation_policy
-        channel_policy = (
-            ChannelPolicyInput(
-                channels=policy.channel_policy.channels,
-                provider_key=policy.channel_policy.provider_key,
-                reconcile_after_seconds=policy.channel_policy.reconcile_after_seconds,
-                retry_after_seconds=policy.channel_policy.retry_after_seconds,
-            )
-            if policy.channel_policy is not None
-            else None
-        )
         result = await create_offering(
             handler,
             CreateOfferingCommand(
@@ -256,16 +286,8 @@ def create_bootstrap_router(
                     OfferingRequirementInput(item.capability_id, item.quantity)
                     for item in body.requirements
                 ),
-                reservation_policy=ReservationPolicyInput(
-                    confirmation=policy.confirmation,
-                    reminders_before_minutes=policy.reminders_before_minutes,
-                    channel_policy=channel_policy,
-                    attendance_confirmation_required=policy.attendance_confirmation_required,
-                    attendance_request_before_minutes=policy.attendance_request_before_minutes,
-                    decline_action=policy.decline_action,
-                    no_show_after_minutes=policy.no_show_after_minutes,
-                    slot_recovery_enabled=policy.slot_recovery_enabled,
-                    slot_recovery_minimum_lead_minutes=(policy.slot_recovery_minimum_lead_minutes),
+                reservation_policy=_reservation_policy_input(
+                    body.reservation_policy, bookable=body.bookable
                 ),
                 idempotency_key=idempotency_key,
                 unit_label=body.unit_label,

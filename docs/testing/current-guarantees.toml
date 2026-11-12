@@ -760,6 +760,20 @@ required_evidence = ["invariant", "contract"]
 risk = ["security", "provenance"]
 
 [[guarantees]]
+id = "INV-DEFAULT-BOOKING-POLICY-001"
+statement = "A bookable offering created through catalog_manage_offerings without reservation_policy (omitted or null) stores the Equilibrado booking policy: communications.confirmation true, no reminders_before_minutes, attendance.confirmation_required true with attendance_request_before_minutes 1440, decline_action keep, no_response_action keep, channel_policy channels exactly [whatsapp, email] with retry 60 and reconcile 300 seconds, slot recovery off; an explicit reservation_policy (including an empty object, everything off) is stored as sent and never merged with the default; a non-bookable offering without a policy keeps every message off; existing offering versions are never rewritten by the default."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["availability"]
+
+[[guarantees]]
+id = "INV-BOOKING-ORIGIN-CONTEXT-001"
+statement = "Every Reservation lifecycle task (appointment_confirmation, appointment_reminder, attendance_confirmation_request) carries render_context.booked_via = inbound_contact and booked_by_contact {channel, value} equal to the Reservation's immutable attested booking contact in canonical ContactPoint form when the booking command carried an admitted X-RE-Inbound-Contact, and booked_via = business with booked_by_contact null otherwise; Outbox replay creates no new task."
+severity = "medium"
+required_evidence = ["contract"]
+risk = ["provenance"]
+
+[[guarantees]]
 id = "INV-CHANNEL-PURPOSE-DISABLED-001"
 statement = "An organization channel policy with enabled false for a purpose stops NEW intents for it without failing worker work: the Reservation lifecycle reconcile creates no appointment_confirmation / appointment_reminder / attendance_confirmation_request task for the disabled purpose and still completes (and publishes) the Outbox fact, keeping a task created before the switch (its frozen snapshot keeps delivering) unless the Reservation change made it stale; a ReminderPlan occurrence of a disabled purpose is skipped with purpose_disabled while the plan's next occurrence stays scheduled; with slot_offer_available disabled the released-slot and offer-chain paths issue no SlotOffer, hold or notice and leave the SlotOpportunity open instead of raising; explicit commands (communications.create_task, the third-party consent envelope) keep rejecting with channel_purpose_disabled."
 severity = "high"

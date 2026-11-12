@@ -1048,6 +1048,16 @@ path = "tests/modules/communications/test_quiet_hours.py"
 evidence = ["invariant"]
 
 [[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-BOOKING-ORIGIN-CONTEXT-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["contract"]
+
+[[proofs]]
 guarantee = "INV-SEND-SPREAD-001"
 path = "tests/e2e/test_send_spreading.py"
 evidence = ["invariant", "contract"]

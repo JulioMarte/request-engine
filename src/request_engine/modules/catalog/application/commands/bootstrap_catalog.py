@@ -51,6 +51,26 @@ class ReservationPolicyInput:
     slot_recovery_minimum_lead_minutes: int = 30
 
 
+# «Equilibrado» (owner decision 2026-11-11): the booking policy of a new service when the
+# creator sent none. Messages only, informative without bombarding: the booking
+# confirmation right away, no separate reminder, and one attendance request the day
+# before (it doubles as the reminder: channels writes day, hour and place). Channels are
+# what apps/channels carries today, WhatsApp first and email second; SMS is not carried
+# yet (``channel_not_configured``) and calls stay off. An unanswered request changes
+# nothing (``no_response_action`` is ``keep``) and a «no» keeps the appointment
+# (``decline_action`` ``keep``) for staff to act on. An explicit policy, even all off,
+# is stored as sent; existing services are never rewritten by this default.
+DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES = 1440
+DEFAULT_RESERVATION_POLICY = ReservationPolicyInput(
+    confirmation=True,
+    reminders_before_minutes=(),
+    channel_policy=ChannelPolicyInput(channels=("whatsapp", "email")),
+    attendance_confirmation_required=True,
+    attendance_request_before_minutes=DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES,
+    decline_action="keep",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CreateOfferingCommand:
     organization_id: UUID

@@ -358,7 +358,64 @@ replaced (reminders and confirmations for an old start time, a notice for an old
 
 Lifecycle tasks (`appointment_confirmation`, `appointment_reminder`,
 `attendance_confirmation_request`) carry `reservation_id`, `start_at`, `end_at`,
-`location_id`, `timezone` (0016) and, for reminders, `minutes_before`.
+`location_id`, `timezone` (0016), the booking origin (2026-11-11, below) and, for
+reminders, `minutes_before`.
+
+**Booking origin (for channels).** Every lifecycle task carries:
+
+- `booked_via`: `"inbound_contact"` when the booking command carried an admitted
+  `X-RE-Inbound-Contact` (the patient or someone for them booked by chat), else
+  `"business"` (staff panel, owner or agent tool without the header, waitlist offer
+  acceptance, integrations; the Reservation does not record which of these);
+- `booked_by_contact`: `{"channel": "whatsapp"|"phone"|"email", "value": "<canonical>"}`
+  for `inbound_contact`, else `null`. `value` is the immutable, attested booking contact
+  of the Reservation in the canonical form of a ContactPoint `normalized_value`
+  (`+E164` for numbers) — the same form as the delivery `destination`.
+
+Use in apps/channels: when `purpose = appointment_confirmation`, `booked_via =
+"inbound_contact"`, the delivery channel is `whatsapp` and `destination` equals
+`booked_by_contact.value`, the assistant already summarized the booking in that chat, so
+channels may settle the delivery without sending a second message. The engine still
+creates the task (it does not know the destination until dispatch). Both fields come
+from immutable Reservation columns, so a replayed reconcile keeps the same dedupe
+identity; a task recorded before these fields existed is kept as is (dedupe conflict
+treated as the same intent).
+
+**Default policy of a new service («Equilibrado», 2026-11-11).** A bookable service
+created without a booking policy (`catalog_manage_offerings` with `reservation_policy`
+omitted or `null`) gets: `communications.confirmation = true`, no
+`reminders_before_minutes`, `attendance.confirmation_required = true` with
+`attendance_request_before_minutes = 1440`, `decline_action = keep`,
+`no_response_action = keep`, `channel_policy.channels = ["whatsapp", "email"]` (retry
+60 s, reconcile 300 s). Messages only: SMS is not carried by apps/channels yet
+(`channel_not_configured`) and calls stay off. Semantics:
+
+- the confirmation is created when the booking fact is reconciled and dispatched right
+  away; reminders and the attendance request are created only if their instant
+  (`start_at - offset`) is still in the future when the booking (or reschedule) is
+  reconciled. A booking made closer than the lead time gets **no** attendance request
+  (it is skipped, never sent late or immediately); the confirmation still goes;
+- a reminder and an attendance request at the same lead are two different tasks and
+  two messages; the default therefore has no separate reminder: the attendance request
+  doubles as the reminder (channels writes day, hour and place);
+- an unanswered attendance request changes nothing (`no_response_action` supports only
+  `keep`); a «no» is recorded and keeps the appointment (`decline_action = keep`) for
+  staff or the agent to act on; `decline_action = cancel` would cancel and release the
+  slot on a «no» and is not the default;
+- an explicit policy, even with everything off, is stored as sent; a product that is
+  never bookable keeps everything off; existing services are not rewritten (the app
+  offers «aplicar a todos» through `catalog_manage_offering_version_booking_policy`).
+
+`PATIENT_TRANSACTIONAL_CONTACT_CHANNELS` (`whatsapp, sms, email`) is unchanged: it is
+the *sentinel* of tasks with no task-level policy (slot offers, recovery, patient and
+queue notices) that makes dispatch defer to the organization's per-purpose policy, and
+in-flight tasks are recognised by that exact set. Booking-policy tasks never use the
+sentinel (their policy carries retry/reconcile), so the service default above is what
+governs appointment messages. The `sms` hop in the sentinel only matters for a patient
+whose only verified number is a `phone` ContactPoint (one `channel_not_configured`
+attempt, then the next channel); an organization that wants no SMS hop configures the
+purpose policy. With the default `["whatsapp", "email"]`, a patient whose only verified
+contact is a `phone` ContactPoint is not reached by appointment messages.
 
 render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
 `timezone` (IANA: Location, else organization default, else UTC), `service_name`,

@@ -32,6 +32,15 @@ class ReservationLifecycleSnapshot:
     # When staff last moved the appointment to another patient (None = never). Reminder
     # intents of a changed subject are keyed by it so they follow the new patient.
     subject_changed_at: datetime | None = None
+    # How the appointment was booked, from the Reservation's immutable booking contact:
+    # "inbound_contact" when the booking command carried an admitted
+    # ``X-RE-Inbound-Contact`` (that contact is ``booked_by_contact_*``, canonical form
+    # as a ContactPoint's normalized value), else "business" (staff panel, owner or
+    # agent tool without the header, waitlist offer acceptance, integrations; the
+    # engine does not persist which).
+    booked_via: str = "business"
+    booked_by_contact_channel: str | None = None
+    booked_by_contact_value: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

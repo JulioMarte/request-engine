@@ -48,7 +48,13 @@ authority owner:
 
 - `POST /v1/catalog/resource-capabilities` and `POST /v1/catalog/offerings`
   (`catalog.manage`) create the capability vocabulary and one Offering plus
-  its initial immutable OfferingVersion and requirements in one transaction;
+  its initial immutable OfferingVersion and requirements in one transaction.
+  A bookable offering created without `reservation_policy` (omitted or `null`, as the
+  panel, the owner bot by chat, onboarding and the dev seed send it) gets the
+  «Equilibrado» default `DEFAULT_RESERVATION_POLICY`
+  (`application/commands/bootstrap_catalog.py`; semantics in the Communications
+  README, "Default policy of a new service"); an explicit policy, even all off, is
+  stored as sent, and a never-bookable product keeps every message off;
 - `PUT /v1/catalog/offerings/{id}/booking-policy` (`catalog.manage`) appends
   an override revision to the append-only
   `offering_version_booking_policies` ledger (migration 0033). The effective

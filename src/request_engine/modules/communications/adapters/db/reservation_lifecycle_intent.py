@@ -151,6 +151,18 @@ def _desired_communications(
         "location_id": str(snapshot.location_id) if snapshot.location_id else None,
         # Local clock for organization quiet hours (Location, else organization default).
         "timezone": snapshot.timezone,
+        # Booking origin (immutable Reservation facts): channels skips a WhatsApp
+        # confirmation that would repeat the assistant's in-chat summary when the
+        # destination is the very contact that booked (README, "Booking origin").
+        "booked_via": snapshot.booked_via,
+        "booked_by_contact": (
+            {
+                "channel": snapshot.booked_by_contact_channel,
+                "value": snapshot.booked_by_contact_value,
+            }
+            if snapshot.booked_by_contact_channel is not None
+            else None
+        ),
     }
     # After staff moved the appointment to another patient (``subject_changed_at``), the
     # intents are new ones for the new recipient: the old patient's keys were withdrawn.
