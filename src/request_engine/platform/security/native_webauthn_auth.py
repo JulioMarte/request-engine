@@ -72,6 +72,25 @@ class WebAuthnCredentialRecord:
     user_verified: bool
     status: str
     user_handle: bytes | None = None
+    # Relying party the credential was registered for; None = registered before RP
+    # tracking (migration 0048), read as the deployment's default RP.
+    rp_id: str | None = None
+
+
+def active_credential_ids_for_rp(
+    records: Sequence[WebAuthnCredentialRecord], *, rp_id: str, default_rp_id: str
+) -> list[bytes]:
+    """Active credential ids registered for ``rp_id`` (ADR 0025).
+
+    A browser can only use a credential of the ceremony's RP; offering the others in an
+    allow/exclude list is noise (and the browser may report "no passkey" confusingly).
+    """
+
+    return [
+        record.credential_id
+        for record in records
+        if record.status == "active" and (record.rp_id or default_rp_id) == rp_id
+    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +147,8 @@ class WebAuthnCeremonyStore(Protocol):
         backup_eligible: bool,
         backup_state: bool,
         user_verified: bool,
+        rp_id: str | None = None,
+        friendly_name: str | None = None,
     ) -> bool: ...
 
     async def finalize_authentication(
@@ -231,12 +252,16 @@ class NativeWebAuthnAuthService:
     ) -> WebAuthnCeremonyStarted:
         existing = await self._store.read_credentials(native_identity_id=native_identity_id)
         user_handle = _user_handle(native_identity_id)
+        # Several passkeys per person (ADR 0025): the exclude list only stops the SAME
+        # authenticator from registering twice for this RP; any other device may register.
         options = self._webauthn.begin_registration(
             user_handle=user_handle,
             user_name=f"native-{native_identity_id}",
-            exclude_credential_ids=[
-                record.credential_id for record in existing if record.status == "active"
-            ],
+            exclude_credential_ids=active_credential_ids_for_rp(
+                existing,
+                rp_id=self._webauthn.rp_id_for(origin),
+                default_rp_id=self._policy.rp_id,
+            ),
             origin=origin,
         )
         await self._persist_challenge(
@@ -252,6 +277,7 @@ class NativeWebAuthnAuthService:
         *,
         credential: Mapping[str, Any],
         native_identity_id: UUID | None = None,
+        friendly_name: str | None = None,
     ) -> UUID:
         challenge = extract_registration_challenge(credential)
         digest = challenge_digest(challenge)
@@ -277,6 +303,8 @@ class NativeWebAuthnAuthService:
             backup_eligible=verified.backup_eligible,
             backup_state=verified.backup_state,
             user_verified=verified.user_verified,
+            rp_id=verified.rp_id or None,
+            friendly_name=friendly_name,
         )
         if not finalized:
             raise WebAuthnCeremonyError("webauthn_registration_rejected")
@@ -287,9 +315,11 @@ class NativeWebAuthnAuthService:
     ) -> WebAuthnCeremonyStarted:
         existing = await self._store.read_credentials(native_identity_id=native_identity_id)
         options = self._webauthn.begin_authentication(
-            allow_credential_ids=[
-                record.credential_id for record in existing if record.status == "active"
-            ],
+            allow_credential_ids=active_credential_ids_for_rp(
+                existing,
+                rp_id=self._webauthn.rp_id_for(origin),
+                default_rp_id=self._policy.rp_id,
+            ),
             origin=origin,
         )
         await self._persist_challenge(
@@ -617,4 +647,5 @@ __all__ = [
     "WebAuthnCeremonyStore",
     "WebAuthnChallengeScope",
     "WebAuthnCredentialRecord",
+    "active_credential_ids_for_rp",
 ]

@@ -190,7 +190,7 @@ uv run pytest \
   tests/db/test_webauthn_concurrency.py \
   tests/db/test_webauthn_challenge_retention.py \
   tests/db/test_webauthn_action_proofs.py \
-  tests/db/test_platform_action_proofs.py \
+  tests/db/test_platform_action_proofs.py   tests/db/test_webauthn_self_service.py \
   -q -m postgres --tb=short --durations=20 \
   --junitxml="$ARTIFACT_DIR/principal-authority.xml"
 

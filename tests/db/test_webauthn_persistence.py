@@ -675,7 +675,7 @@ _LEAST_PRIVILEGE_FUNCTIONS = (
     "read_active_webauthn_identity(uuid, text)",
     (
         "finalize_webauthn_registration(bytea, uuid, bytea, bytea, bigint, text, "
-        "boolean, boolean, boolean)"
+        "boolean, boolean, boolean, text, text)"
     ),
     (
         "finalize_setup_webauthn_registration(bytea, uuid, bytea, bytea, bigint, text, "

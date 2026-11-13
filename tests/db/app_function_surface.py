@@ -347,7 +347,7 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
         "request_auth.finalize_webauthn_registration(p_challenge_digest bytea, "
         "p_credential_row_id uuid, p_credential_id_bytes bytea, p_public_key bytea, "
         "p_sign_count bigint, p_aaguid text, p_backup_eligible boolean, p_backup_state "
-        "boolean, p_user_verified boolean)"
+        "boolean, p_user_verified boolean, p_rp_id text, p_friendly_name text)"
     ),
     (
         "request_auth.finalize_webauthn_step_up(p_challenge_digest bytea, p_credential_row_id "
@@ -385,6 +385,39 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
     "request_auth.read_webauthn_credential(p_credential_id_bytes bytea)",
     "request_auth.read_webauthn_credential_for_assertion(p_credential_id_bytes bytea)",
     "request_auth.read_webauthn_credentials(p_native_identity_id uuid)",
+    # 0045/0047 (ADR 0023/0024): action-bound passkey proofs. Granted by those reviewed
+    # migrations; the inventory was not updated with them at the time (found in 0048).
+    (
+        "request_auth.create_webauthn_action_challenge(p_id uuid, p_session_id uuid, "
+        "p_native_identity_id uuid, p_organization_id uuid, p_principal_id uuid, "
+        "p_action_kind text, p_action_digest bytea, p_challenge_digest bytea, "
+        "p_expires_at timestamp with time zone)"
+    ),
+    (
+        "request_auth.create_webauthn_platform_action_challenge(p_id uuid, p_session_id uuid, "
+        "p_native_identity_id uuid, p_principal_id uuid, p_action_kind text, "
+        "p_action_digest bytea, p_challenge_digest bytea, "
+        "p_expires_at timestamp with time zone)"
+    ),
+    (
+        "request_auth.finalize_webauthn_action_proof(p_challenge_digest bytea, "
+        "p_credential_row_id uuid, p_session_id uuid, p_native_identity_id uuid, "
+        "p_sign_count bigint, p_backup_eligible boolean, p_user_verified boolean, "
+        "p_proof_digest bytea, p_proof_expires_at timestamp with time zone)"
+    ),
+    "request_auth.read_webauthn_action_challenge(p_challenge_digest bytea)",
+    (
+        "request_cmd.consume_webauthn_action_proof(p_proof_id uuid, p_proof_digest bytea, "
+        "p_action_kind text, p_action_digest bytea, p_command text)"
+    ),
+    # 0048 (ADR 0025): the bearer session is the only selector; rename/revoke re-check a
+    # <= 5 min proof and revoke refuses the last passkey of a password-less identity.
+    "request_auth.read_own_webauthn_credentials(p_session_id uuid)",
+    (
+        "request_auth.rename_own_webauthn_credential(p_session_id uuid, "
+        "p_credential_row_id uuid, p_friendly_name text)"
+    ),
+    "request_auth.revoke_own_webauthn_credential(p_session_id uuid, p_credential_row_id uuid)",
     "request_auth.read_workload_credential(p_credential_id uuid)",
     (
         "request_auth.reauthenticate_native_session(p_session_id uuid, p_credential_id uuid, "

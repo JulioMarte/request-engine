@@ -15,6 +15,16 @@ built for the RP of the origin the caller reports (unknown origin -> rejected; n
 origin -> the default RP, for callers that predate the mapping). Verification never
 trusts that report: the RP is re-derived from the origin inside the signed client
 data, which must be allowlisted, and the authenticator's RP-ID hash must match it.
+
+Which authenticators are accepted (ADR 0025): ``userVerification`` is ``required``, which
+WebAuthn satisfies with ANY user verification the authenticator performs — fingerprint,
+face, or the device PIN/pattern/password. The relying party only sees the UV flag, never
+the method, so nothing here (or anywhere in Request Engine) can or does demand biometrics.
+No ``authenticatorAttachment`` is ever sent: platform authenticators (the phone or
+computer itself) and cross-platform ones (security keys, a phone used through the QR /
+hybrid flow) are all allowed. ``residentKey`` is ``required`` because sign-in is
+usernameless (discoverable credentials); a security key must therefore support
+discoverable credentials (every FIDO2 key does; U2F-only keys do not).
 """
 
 from __future__ import annotations
@@ -35,6 +45,7 @@ from fido2.webauthn import (
     AttestationConveyancePreference,
     AttestedCredentialData,
     AuthenticationResponse,
+    AuthenticatorAttachment,
     AuthenticatorData,
     CredentialCreationOptions,
     CredentialRequestOptions,
@@ -66,6 +77,7 @@ class _CeremonyServer(Protocol):
         *,
         resident_key_requirement: ResidentKeyRequirement | None = None,
         user_verification: UserVerificationRequirement | None = None,
+        authenticator_attachment: AuthenticatorAttachment | None = None,
         challenge: bytes | None = None,
     ) -> tuple[CredentialCreationOptions, object]: ...
 
@@ -215,6 +227,9 @@ class VerifiedRegistration:
     backup_eligible: bool
     backup_state: bool
     user_verified: bool
+    # The relying party the signed client origin maps to (ADR 0025): stored per credential
+    # so later ceremonies offer only the credentials of their own RP.
+    rp_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,13 +398,16 @@ class WebAuthnService:
             )
         return rp_id
 
-    def _verifying_server(self, client_origin: str) -> _CeremonyServer:
+    def _verifying_rp_id(self, client_origin: str) -> str:
         rp_id = self._policy.rp_id_for_origin(client_origin)
         if rp_id is None:
             raise WebAuthnVerificationError(
                 "webauthn_origin_unknown", "The signed client origin is not allowed"
             )
-        return self._servers[rp_id]
+        return rp_id
+
+    def _verifying_server(self, client_origin: str) -> _CeremonyServer:
+        return self._servers[self._verifying_rp_id(client_origin)]
 
     def begin_registration(
         self,
@@ -418,6 +436,8 @@ class WebAuthnService:
             credentials=exclude or None,
             resident_key_requirement=ResidentKeyRequirement.REQUIRED,
             user_verification=_user_verification(self._policy),
+            # Deliberately unset: platform AND cross-platform authenticators (ADR 0025).
+            authenticator_attachment=None,
             challenge=raw_challenge,
         )
         return RegistrationOptions(
@@ -438,9 +458,9 @@ class WebAuthnService:
             raise WebAuthnVerificationError(
                 "webauthn_verification_failed", "Registration verification failed"
             ) from exc
-        server = self._verifying_server(client_origin)
+        rp_id = self._verifying_rp_id(client_origin)
         try:
-            auth_data = server.register_complete(state, credential)
+            auth_data = self._servers[rp_id].register_complete(state, credential)
         except _VERIFICATION_ERRORS as exc:
             raise WebAuthnVerificationError(
                 "webauthn_verification_failed", "Registration verification failed"
@@ -463,6 +483,7 @@ class WebAuthnService:
             backup_eligible=bool(auth_data.is_backup_eligible()),
             backup_state=bool(auth_data.is_backed_up()),
             user_verified=bool(auth_data.is_user_verified()),
+            rp_id=rp_id,
         )
 
     def begin_authentication(

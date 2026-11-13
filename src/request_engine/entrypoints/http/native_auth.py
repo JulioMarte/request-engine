@@ -21,9 +21,11 @@ from request_engine.platform.security.authentication import AuthenticatedSubject
 from request_engine.platform.security.freshness import (
     REAUTHENTICATION_WINDOW,
     PhishingResistantAuthenticationRequired,
+    ReauthenticationRequired,
     RecentAuthenticationRequired,
     RecoveryCompletionRequired,
     require_recent_admin_authentication,
+    require_recent_authentication,
 )
 from request_engine.platform.security.native_auth import (
     CredentialInvalid,
@@ -51,6 +53,16 @@ from request_engine.platform.security.native_session import (
 from request_engine.platform.security.native_webauthn_auth import (
     NativeWebAuthnAuthService,
     WebAuthnCeremonyError,
+)
+from request_engine.platform.security.native_webauthn_credentials import (
+    LastPasskeyRequired,
+    NativeWebAuthnCredentialService,
+    PasskeyNameInvalid,
+    PasskeyNotFound,
+    PasskeyReauthenticationRequired,
+    PasskeySessionInvalid,
+    normalize_friendly_name,
+    passkey_label_from_user_agent,
 )
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.recovery_codes import (
@@ -205,6 +217,43 @@ class NativeWebAuthnRegistrationBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     credential: dict[str, Any]
+    # Optional label ("Android · Chrome"); when omitted it is derived from the
+    # User-Agent header. Editable later (ADR 0025).
+    friendly_name: str | None = Field(default=None, max_length=200)
+
+
+class NativeWebAuthnCredentialView(BaseModel):
+    credential_id: UUID
+    name: str | None = Field(description="Owner-chosen label; null when none was recorded.")
+    rp_id: str = Field(
+        description=(
+            "Relying party (browser domain) the passkey belongs to. A passkey works only on "
+            "its own domain. Passkeys registered before RP tracking report the default RP."
+        )
+    )
+    created_at: datetime
+    last_used_at: datetime | None
+    synced: bool = Field(description="The authenticator reports a backed-up (synced) passkey.")
+    current_session: bool = Field(description="This session signed in with this passkey.")
+    revocable: bool = Field(
+        description="False when it is the last passkey of an account without a password."
+    )
+
+
+class NativeWebAuthnCredentialListView(BaseModel):
+    credentials: list[NativeWebAuthnCredentialView]
+
+
+class NativeWebAuthnCredentialRenameBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+
+
+class NativeWebAuthnCredentialRevokedView(BaseModel):
+    current_session_revoked: bool = Field(
+        description="The calling session had signed in with that passkey and was ended too."
+    )
 
 
 class NativeWebAuthnRegistrationView(BaseModel):
@@ -264,6 +313,7 @@ def create_native_auth_router(
     webauthn_auth: NativeWebAuthnAuthService | None = None,
     recovery_codes: NativeRecoveryCodeService | None = None,
     recovery_addresses: NativeRecoveryAddressService | None = None,
+    webauthn_credentials: NativeWebAuthnCredentialService | None = None,
     allow_identity_enrollment: bool = True,
 ) -> APIRouter:
     router = APIRouter(prefix="/auth/native", tags=["Native authentication"])
@@ -629,20 +679,110 @@ def create_native_auth_router(
         payload: NativeWebAuthnRegistrationBody,
         request: Request,
         response: Response,
-    ) -> NativeWebAuthnRegistrationView:
+    ) -> NativeWebAuthnRegistrationView | JSONResponse:
         assert webauthn_auth is not None
         raw_token = bearer_token(request)
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
         native_identity_id = UUID(subject.subject_id)
+        if payload.friendly_name is not None:
+            try:
+                friendly_name: str | None = normalize_friendly_name(payload.friendly_name)
+            except PasskeyNameInvalid:
+                return _passkey_error(422, "passkey_name_invalid", "the passkey name is invalid")
+        else:
+            friendly_name = passkey_label_from_user_agent(request.headers.get("user-agent"))
         try:
             credential_id = await webauthn_auth.complete_registration(
                 credential=payload.credential,
                 native_identity_id=native_identity_id,
+                friendly_name=friendly_name,
             )
         except (WebAuthnCeremonyError, WebAuthnInputError) as exc:
             raise CredentialInvalid("native WebAuthn registration was rejected") from exc
         _prevent_secret_caching(response)
         return NativeWebAuthnRegistrationView(credential_id=credential_id)
+
+    async def list_own_passkeys(
+        request: Request, response: Response
+    ) -> NativeWebAuthnCredentialListView:
+        assert webauthn_credentials is not None
+        raw_token = bearer_token(request)
+        parsed = parse_opaque_token(raw_token)
+        await authenticator.authenticate(NativeSessionEvidence(raw_token))
+        rows = await webauthn_credentials.list_own(session_id=parsed.token_id)
+        _prevent_secret_caching(response)
+        return NativeWebAuthnCredentialListView(
+            credentials=[
+                NativeWebAuthnCredentialView(
+                    credential_id=row.id,
+                    name=row.friendly_name,
+                    rp_id=row.rp_id or webauthn_credentials.default_rp_id,
+                    created_at=row.created_at,
+                    last_used_at=row.last_used_at,
+                    synced=row.backup_state,
+                    current_session=row.signed_in_with,
+                    revocable=row.revocable,
+                )
+                for row in rows
+            ]
+        )
+
+    async def rename_own_passkey(
+        credential_id: UUID,
+        payload: NativeWebAuthnCredentialRenameBody,
+        request: Request,
+    ) -> Response:
+        assert webauthn_credentials is not None
+        raw_token = bearer_token(request)
+        parsed = parse_opaque_token(raw_token)
+        subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
+        _require_recent_native_subject(subject)
+        try:
+            await webauthn_credentials.rename(
+                session_id=parsed.token_id, credential_row_id=credential_id, name=payload.name
+            )
+        except PasskeyNameInvalid:
+            return _passkey_error(422, "passkey_name_invalid", "the passkey name is invalid")
+        except PasskeyNotFound:
+            return _passkey_error(404, "passkey_not_found", "the passkey is unavailable")
+        except PasskeyReauthenticationRequired as exc:
+            raise ReauthenticationRequired("recent reauthentication is required") from exc
+        except PasskeySessionInvalid as exc:
+            raise CredentialInvalid("native session is not usable") from exc
+        response = Response(status_code=status.HTTP_204_NO_CONTENT)
+        _prevent_secret_caching(response)
+        return response
+
+    async def revoke_own_passkey(
+        credential_id: UUID,
+        request: Request,
+        response: Response,
+    ) -> NativeWebAuthnCredentialRevokedView | JSONResponse:
+        assert webauthn_credentials is not None
+        raw_token = bearer_token(request)
+        parsed = parse_opaque_token(raw_token)
+        subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
+        _require_recent_native_subject(subject)
+        try:
+            revoked = await webauthn_credentials.revoke(
+                session_id=parsed.token_id, credential_row_id=credential_id
+            )
+        except PasskeyNotFound:
+            return _passkey_error(404, "passkey_not_found", "the passkey is unavailable")
+        except LastPasskeyRequired:
+            return _passkey_error(
+                409,
+                "passkey_last_credential",
+                "the account has no password; keep at least one passkey",
+            )
+        except PasskeyReauthenticationRequired as exc:
+            raise ReauthenticationRequired("recent reauthentication is required") from exc
+        except PasskeySessionInvalid as exc:
+            raise CredentialInvalid("native session is not usable") from exc
+        _prevent_secret_caching(response)
+        return NativeWebAuthnCredentialRevokedView(
+            current_session_revoked=revoked.current_session_revoked
+        )
 
     async def issue_current_recovery_codes(
         request: Request,
@@ -1016,6 +1156,10 @@ def create_native_auth_router(
                 "was possible."
             ),
         )
+    if webauthn_credentials is not None:
+        _register_passkey_management_routes(
+            router, list_own=list_own_passkeys, rename=rename_own_passkey, revoke=revoke_own_passkey
+        )
     if webauthn_login is not None:
         _register_webauthn_routes(
             router,
@@ -1043,6 +1187,9 @@ def create_native_auth_router(
         webauthn_register_current_identity,
         webauthn_step_up_options,
         webauthn_step_up,
+        list_own_passkeys,
+        rename_own_passkey,
+        revoke_own_passkey,
     )
     for route in router.routes:
         if not isinstance(route, APIRoute):
@@ -1179,6 +1326,85 @@ def _register_webauthn_routes(
     )
 
 
+_PASSKEY_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorEnvelope, "description": "Session is invalid"},
+    403: {
+        "model": ErrorEnvelope,
+        "description": "reauthentication_required: the last proof is older than five minutes",
+    },
+    404: {"model": ErrorEnvelope, "description": "passkey_not_found"},
+}
+
+
+def _register_passkey_management_routes(
+    router: APIRouter, *, list_own: Any, rename: Any, revoke: Any
+) -> None:
+    router.add_api_route(
+        "/sessions/current/webauthn/credentials",
+        list_own,
+        methods=["GET"],
+        operation_id="nativeWebAuthnCurrentCredentialList",
+        response_model=NativeWebAuthnCredentialListView,
+        summary="List the passkeys of the current native identity",
+        description=(
+            "Every active passkey of the bearer session's identity (one per phone, computer "
+            "or security key), oldest first, with its name, relying party (browser domain), "
+            "creation and last-use time. The session is the only selector."
+        ),
+        responses={401: {"model": ErrorEnvelope, "description": "Session is invalid"}},
+    )
+    router.add_api_route(
+        "/sessions/current/webauthn/credentials/{credential_id}",
+        rename,
+        methods=["PATCH"],
+        operation_id="nativeWebAuthnCurrentCredentialRename",
+        status_code=status.HTTP_204_NO_CONTENT,
+        response_model=None,
+        summary="Rename one of the current identity's passkeys",
+        description=(
+            "Requires a credential proof (password or passkey) of at most five minutes; "
+            "otherwise 403 reauthentication_required. Names are trimmed, 1-64 characters, "
+            "without control characters (422 passkey_name_invalid). Recorded as a fact."
+        ),
+        responses={**_PASSKEY_ERRORS, 422: {"model": ErrorEnvelope}},
+    )
+    router.add_api_route(
+        "/sessions/current/webauthn/credentials/{credential_id}",
+        revoke,
+        methods=["DELETE"],
+        operation_id="nativeWebAuthnCurrentCredentialRevoke",
+        response_model=NativeWebAuthnCredentialRevokedView,
+        summary="Remove one of the current identity's passkeys",
+        description=(
+            "Requires a credential proof of at most five minutes (403 "
+            "reauthentication_required). Refuses the last passkey of an account without a "
+            "password (409 passkey_last_credential). Sessions that signed in with that passkey, "
+            "and other sessions proven by a passkey through step-up, are ended; the calling "
+            "session survives unless it signed in with that passkey "
+            "(current_session_revoked). Recorded as a fact."
+        ),
+        responses={
+            **_PASSKEY_ERRORS,
+            409: {"model": ErrorEnvelope, "description": "passkey_last_credential"},
+        },
+    )
+
+
+def _passkey_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": {
+                "code": code,
+                "message": message,
+                "retryable": False,
+                "resolution": "fix_request",
+            }
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def _require_recent_phishing_resistant_subject(subject: AuthenticatedSubject) -> None:
     assurance = subject.metadata.get("authentication_assurance")
     user_verified = subject.metadata.get("user_verified") == "true"
@@ -1224,6 +1450,30 @@ def _require_recent_admin_subject(subject: AuthenticatedSubject) -> None:
     except ValueError:
         authenticated_at = None
     require_recent_admin_authentication(
+        _NativeSubjectFreshness(
+            authentication_assurance=assurance,
+            user_verified=metadata.get("user_verified") == "true",
+            recovery_derived=metadata.get("recovery_derived") == "true",
+            recovery_restricted=metadata.get("recovery_restricted") == "true",
+            authenticated_at=authenticated_at,
+        ),
+        now=datetime.now(UTC),
+    )
+
+
+def _require_recent_native_subject(subject: AuthenticatedSubject) -> None:
+    """Any credential proof of at most five minutes (password or passkey), never recovery."""
+
+    metadata = subject.metadata
+    try:
+        assurance = AuthenticationAssurance(metadata.get("authentication_assurance"))
+    except ValueError:
+        assurance = None
+    try:
+        authenticated_at = datetime.fromisoformat(metadata.get("authenticated_at", ""))
+    except ValueError:
+        authenticated_at = None
+    require_recent_authentication(
         _NativeSubjectFreshness(
             authentication_assurance=assurance,
             user_verified=metadata.get("user_verified") == "true",

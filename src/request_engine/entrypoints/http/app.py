@@ -73,6 +73,9 @@ from request_engine.platform.security.native_webauthn_action import (
     NativeWebAuthnActionProofService,
 )
 from request_engine.platform.security.native_webauthn_auth import NativeWebAuthnAuthService
+from request_engine.platform.security.native_webauthn_credentials import (
+    NativeWebAuthnCredentialService,
+)
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.oidc_http import OidcHttpSubjectResolver
 from request_engine.platform.security.oidc_link import OidcLinkVerifier
@@ -123,6 +126,7 @@ def create_app(
     native_webauthn_login: NativeWebAuthnLoginService | None = None,
     native_webauthn_auth: NativeWebAuthnAuthService | None = None,
     native_webauthn_action: NativeWebAuthnActionProofService | None = None,
+    native_webauthn_credentials: NativeWebAuthnCredentialService | None = None,
     identity_link_verifier: OidcLinkVerifier | None = None,
     provider_callback_authenticator: ProviderCallbackAuthenticator | None = None,
     change_feed_settings: ChangeFeedSettings | None = None,
@@ -214,6 +218,7 @@ def create_app(
                 webauthn_auth=native_webauthn_auth,
                 recovery_codes=native_recovery_codes,
                 recovery_addresses=native_recovery_addresses,
+                webauthn_credentials=native_webauthn_credentials,
             )
         )
         if native_webauthn_action is not None:
@@ -409,6 +414,13 @@ def create_native_app(
         ),
         native_webauthn_login=webauthn_login,
         native_webauthn_auth=webauthn_auth,
+        native_webauthn_credentials=(
+            None
+            if webauthn_store is None or webauthn_policy is None
+            else NativeWebAuthnCredentialService(
+                store=webauthn_store, default_rp_id=webauthn_policy.rp_id
+            )
+        ),
         native_webauthn_action=(
             None
             if webauthn_store is None or webauthn_policy is None

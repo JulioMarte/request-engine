@@ -44,6 +44,8 @@ PRIVATE_GLOBAL_TABLES = {
     "setup_sessions",
     "webauthn_challenges",
     "webauthn_credentials",
+    # 0048 (ADR 0025): append-only passkey register/rename/revoke facts, definer writes only.
+    "webauthn_credential_facts",
     "shared_capacity_authority_events",
     "shared_capacity_bindings",
     "shared_capacity_claim_links",

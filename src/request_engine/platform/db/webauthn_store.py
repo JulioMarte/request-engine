@@ -25,6 +25,7 @@ from request_engine.platform.security.native_webauthn_auth import (
     WebAuthnChallengeScope,
     WebAuthnCredentialRecord,
 )
+from request_engine.platform.security.native_webauthn_credentials import OwnWebAuthnCredential
 
 
 class PostgresWebAuthnStore:
@@ -152,7 +153,8 @@ class PostgresWebAuthnStore:
                         text(
                             """
                             SELECT id, credential_id, public_key, sign_count, aaguid,
-                                   backup_eligible, backup_state, user_verified, status
+                                   backup_eligible, backup_state, user_verified, status,
+                                   rp_id
                               FROM request_auth.read_webauthn_credentials(
                                   :native_identity_id
                               )
@@ -180,6 +182,8 @@ class PostgresWebAuthnStore:
         backup_eligible: bool,
         backup_state: bool,
         user_verified: bool,
+        rp_id: str | None = None,
+        friendly_name: str | None = None,
     ) -> bool:
         async with self._session_factory() as session, session.begin():
             value = await session.scalar(
@@ -188,7 +192,7 @@ class PostgresWebAuthnStore:
                     SELECT request_auth.finalize_webauthn_registration(
                         :challenge_digest, :credential_row_id, :credential_id,
                         :public_key, :sign_count, :aaguid, :backup_eligible,
-                        :backup_state, :user_verified
+                        :backup_state, :user_verified, :rp_id, :friendly_name
                     )
                     """
                 ),
@@ -202,6 +206,8 @@ class PostgresWebAuthnStore:
                     "backup_eligible": backup_eligible,
                     "backup_state": backup_state,
                     "user_verified": user_verified,
+                    "rp_id": rp_id,
+                    "friendly_name": friendly_name,
                 },
             )
         return value is True
@@ -392,6 +398,59 @@ class PostgresWebAuthnStore:
             )
         return revoked is True
 
+    async def read_own_credentials(self, *, session_id: UUID) -> tuple[OwnWebAuthnCredential, ...]:
+        async with self._session_factory() as session, session.begin():
+            rows = (
+                (
+                    await session.execute(
+                        text(
+                            "SELECT id, friendly_name, rp_id, created_at, last_used_at,"
+                            " backup_eligible, backup_state, signed_in_with, revocable"
+                            " FROM request_auth.read_own_webauthn_credentials(:session_id)"
+                        ),
+                        {"session_id": session_id},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return tuple(
+            OwnWebAuthnCredential(
+                id=UUID(str(row["id"])),
+                friendly_name=None if row["friendly_name"] is None else str(row["friendly_name"]),
+                rp_id=None if row["rp_id"] is None else str(row["rp_id"]),
+                created_at=_timestamp(row["created_at"], "credential creation"),
+                last_used_at=(
+                    None
+                    if row["last_used_at"] is None
+                    else _timestamp(row["last_used_at"], "credential use")
+                ),
+                backup_eligible=bool(row["backup_eligible"]),
+                backup_state=bool(row["backup_state"]),
+                signed_in_with=bool(row["signed_in_with"]),
+                revocable=bool(row["revocable"]),
+            )
+            for row in rows
+        )
+
+    async def rename_own_credential(
+        self, *, session_id: UUID, credential_row_id: UUID, friendly_name: str
+    ) -> str:
+        async with self._session_factory() as session, session.begin():
+            value = await session.scalar(
+                text("SELECT request_auth.rename_own_webauthn_credential(:s, :c, :n)"),
+                {"s": session_id, "c": credential_row_id, "n": friendly_name},
+            )
+        return str(value)
+
+    async def revoke_own_credential(self, *, session_id: UUID, credential_row_id: UUID) -> str:
+        async with self._session_factory() as session, session.begin():
+            value = await session.scalar(
+                text("SELECT request_auth.revoke_own_webauthn_credential(:s, :c)"),
+                {"s": session_id, "c": credential_row_id},
+            )
+        return str(value)
+
     async def create_action_challenge(
         self,
         *,
@@ -511,6 +570,7 @@ def _record(row: Mapping[str, Any]) -> WebAuthnCredentialRecord:
         user_verified=bool(row["user_verified"]),
         status=str(row["status"]),
         user_handle=(None if row.get("user_handle") is None else bytes(row["user_handle"])),
+        rp_id=None if row.get("rp_id") is None else str(row["rp_id"]),
     )
 
 

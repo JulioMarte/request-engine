@@ -73,6 +73,9 @@ from request_engine.platform.security.native_webauthn_action import (
     NativeWebAuthnActionProofService,
 )
 from request_engine.platform.security.native_webauthn_auth import NativeWebAuthnAuthService
+from request_engine.platform.security.native_webauthn_credentials import (
+    NativeWebAuthnCredentialService,
+)
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.recovery_codes import NativeRecoveryCodeService
 from request_engine.platform.security.webauthn import WebAuthnPolicy
@@ -151,6 +154,10 @@ def create_platform_control_app(
             recovery_addresses=NativeRecoveryAddressService(
                 store=PostgresNativeRecoveryAddressStore(auth_session_factory),
                 messenger=native_recovery_messenger,
+            ),
+            webauthn_credentials=NativeWebAuthnCredentialService(
+                store=webauthn_store,
+                default_rp_id=(webauthn_policy or _DEFAULT_WEBAUTHN_POLICY).rp_id,
             ),
             allow_identity_enrollment=False,
         )

@@ -31,6 +31,7 @@ from request_engine.platform.security.native_auth import issue_opaque_token
 from request_engine.platform.security.native_webauthn_auth import (
     WebAuthnCeremonyError,
     WebAuthnCredentialRecord,
+    active_credential_ids_for_rp,
 )
 from request_engine.platform.security.webauthn import (
     WebAuthnPolicy,
@@ -121,6 +122,7 @@ class NativeWebAuthnActionProofService:
     ) -> None:
         # An action approval always demands user verification, whatever the login policy.
         self._webauthn = WebAuthnService(replace(policy, user_verification_required=True))
+        self._default_rp_id = policy.rp_id
         self._challenge_ttl = min(ACTION_PROOF_TTL, timedelta(seconds=policy.challenge_ttl_seconds))
         self._store = store
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -133,11 +135,13 @@ class NativeWebAuthnActionProofService:
         binding: ActionBinding,
         origin: str | None = None,
     ) -> ActionCeremonyStarted:
-        credentials = [
-            record.credential_id
-            for record in await self._store.read_credentials(native_identity_id=native_identity_id)
-            if record.status == "active"
-        ]
+        # Only the credentials of the ceremony's relying party (ADR 0025): a passkey made
+        # on another browser origin cannot answer here.
+        credentials = active_credential_ids_for_rp(
+            await self._store.read_credentials(native_identity_id=native_identity_id),
+            rp_id=self._webauthn.rp_id_for(origin),
+            default_rp_id=self._default_rp_id,
+        )
         if not credentials:
             raise WebAuthnCeremonyError("webauthn_credential_unknown")
         digest = action_digest(binding)

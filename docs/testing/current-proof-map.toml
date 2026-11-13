@@ -892,6 +892,21 @@ path = "tests/e2e/test_platform_action_proof_http.py"
 evidence = ["contract", "adversarial", "security"]
 
 [[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/db/test_webauthn_self_service.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/e2e/test_native_passkey_self_service_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/unit/platform/security/test_passkey_self_service.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-STAFF-INVITATION-ROLE-001"
 path = "tests/db/test_staff_invitation_roles.py"
 evidence = ["invariant", "adversarial", "contract"]

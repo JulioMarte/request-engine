@@ -703,6 +703,13 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-WEBAUTHN-SELF-SERVICE-001"
+statement = "A native identity may hold several active passkeys (registration excludes only credentials of the same RP already held by that identity) and every one of them signs in, steps up and signs action proofs. Every registration records the RP its signed client origin maps to and a validated name (1-64 trimmed printable characters, from the request or the User-Agent); allow and exclude lists carry only credentials of the ceremony's RP (NULL = registered before 0048 = the default RP). Registration options never set authenticatorAttachment and always require user verification (any method). The person lists, renames and revokes only the bearer session's identity's passkeys (another identity's is 404 passkey_not_found); rename and revoke require a credential proof of at most five minutes that is not recovery-derived (403 reauthentication_required, re-checked by PostgreSQL); PostgreSQL refuses to revoke the last active passkey of an identity without an active password (409 passkey_last_credential), serialized on the identity row so concurrent revokes cannot both succeed; a revoke ends the sessions that signed in with that passkey and the identity's other passkey-stepped-up sessions, never the acting session unless it signed in with that passkey; each registration, rename and revoke appends a private immutable fact (ADR 0025)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"
