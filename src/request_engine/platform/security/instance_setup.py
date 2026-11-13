@@ -215,9 +215,11 @@ class InstanceSetupService:
             raise SetupStepInvalid("setup identity could not be recorded")
 
     async def begin_webauthn_registration(
-        self, *, setup_session_id: UUID
+        self, *, setup_session_id: UUID, origin: str | None = None
     ) -> WebAuthnCeremonyStarted:
-        return await self._webauthn.begin_setup_registration(setup_session_id=setup_session_id)
+        return await self._webauthn.begin_setup_registration(
+            setup_session_id=setup_session_id, origin=origin
+        )
 
     async def complete_webauthn_registration(
         self, *, setup_session_id: UUID, credential: Mapping[str, Any]

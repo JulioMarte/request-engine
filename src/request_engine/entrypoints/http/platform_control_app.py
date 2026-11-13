@@ -32,6 +32,9 @@ from request_engine.modules.tenancy.api.platform_account_invitations import (
     AccountInvitationMailer,
     install_platform_account_invitations_http,
 )
+from request_engine.modules.tenancy.api.platform_action_proofs import (
+    create_platform_action_proof_router,
+)
 from request_engine.modules.tenancy.api.platform_native_identity_management import (
     install_native_identity_management_http,
 )
@@ -65,6 +68,9 @@ from request_engine.platform.security.instance_setup import InstanceSetupService
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressService,
     NativeRecoveryMessenger,
+)
+from request_engine.platform.security.native_webauthn_action import (
+    NativeWebAuthnActionProofService,
 )
 from request_engine.platform.security.native_webauthn_auth import NativeWebAuthnAuthService
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
@@ -198,6 +204,17 @@ def create_platform_control_app(
         read_session_factory=platform_read_session_factory,
         actor_resolver=runtime.platform_actor_resolver,
         mailer=account_invitation_mailer,
+    )
+    # ADR 0024: passkey approval bound to one exact platform action, resolved through
+    # the same platform actor chain the approved command uses.
+    app.include_router(
+        create_platform_action_proof_router(
+            authenticator=runtime.authenticator,
+            service=NativeWebAuthnActionProofService(
+                policy=webauthn_policy or _DEFAULT_WEBAUTHN_POLICY, store=webauthn_store
+            ),
+            platform_actor=runtime.platform_actor_resolver.resolve_platform_actor,
+        )
     )
     install_platform_controller_policy_adoption_http(
         app,

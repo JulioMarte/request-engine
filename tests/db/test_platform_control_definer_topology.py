@@ -672,6 +672,8 @@ _SELF_SERVICE_ACCOUNT_COLUMNS = {
             "expires_at",
             "accepted_at",
             "revoked_at",
+            # 0047 (ADR 0024): readable and insertable, never updatable (immutable).
+            "recipient_phone_e164",
         )
     },
     *{
@@ -689,6 +691,7 @@ _SELF_SERVICE_ACCOUNT_COLUMNS = {
             "idempotency_key_digest",
             "intent_digest",
             "expires_at",
+            "recipient_phone_e164",
         )
     },
     *{

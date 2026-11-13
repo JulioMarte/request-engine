@@ -398,32 +398,40 @@ class PostgresWebAuthnStore:
         challenge_id: UUID,
         session_id: UUID,
         native_identity_id: UUID,
-        organization_id: UUID,
+        organization_id: UUID | None,
         principal_id: UUID,
         action_kind: str,
         action_digest: bytes,
         challenge_digest: bytes,
         expires_at: datetime,
     ) -> bool:
-        async with self._session_factory() as session, session.begin():
-            created = await session.scalar(
-                text(
-                    "SELECT request_auth.create_webauthn_action_challenge("
-                    ":id,:session_id,:identity,:organization_id,:principal_id,"
-                    ":kind,:action_digest,:challenge_digest,:expires_at)"
-                ),
-                {
-                    "id": challenge_id,
-                    "session_id": session_id,
-                    "identity": native_identity_id,
-                    "organization_id": organization_id,
-                    "principal_id": principal_id,
-                    "kind": action_kind,
-                    "action_digest": action_digest,
-                    "challenge_digest": challenge_digest,
-                    "expires_at": expires_at,
-                },
+        values: dict[str, object] = {
+            "id": challenge_id,
+            "session_id": session_id,
+            "identity": native_identity_id,
+            "principal_id": principal_id,
+            "kind": action_kind,
+            "action_digest": action_digest,
+            "challenge_digest": challenge_digest,
+            "expires_at": expires_at,
+        }
+        if organization_id is None:
+            # ADR 0024: platform scope; PostgreSQL checks an active HUMAN Platform
+            # Principal bound to this identity.
+            statement = text(
+                "SELECT request_auth.create_webauthn_platform_action_challenge("
+                ":id,:session_id,:identity,:principal_id,"
+                ":kind,:action_digest,:challenge_digest,:expires_at)"
             )
+        else:
+            values["organization_id"] = organization_id
+            statement = text(
+                "SELECT request_auth.create_webauthn_action_challenge("
+                ":id,:session_id,:identity,:organization_id,:principal_id,"
+                ":kind,:action_digest,:challenge_digest,:expires_at)"
+            )
+        async with self._session_factory() as session, session.begin():
+            created = await session.scalar(statement, values)
         return created is True
 
     async def read_action_challenge(
@@ -446,7 +454,9 @@ class PostgresWebAuthnStore:
             id=UUID(str(row["id"])),
             session_id=UUID(str(row["session_id"])),
             native_identity_id=UUID(str(row["native_identity_id"])),
-            organization_id=UUID(str(row["organization_id"])),
+            organization_id=None
+            if row["organization_id"] is None
+            else UUID(str(row["organization_id"])),
             principal_id=UUID(str(row["principal_id"])),
             action_kind=str(row["action_kind"]),
             action_digest=bytes(row["action_digest"]),

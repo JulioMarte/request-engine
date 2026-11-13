@@ -49,17 +49,21 @@ class NativeWebAuthnLoginService:
         self._identities = identities
 
     async def begin_login(
-        self, *, identity_authority_id: UUID, login_handle: str | None
+        self,
+        *,
+        identity_authority_id: UUID,
+        login_handle: str | None,
+        origin: str | None = None,
     ) -> WebAuthnCeremonyStarted:
         if login_handle is None or not login_handle.strip():
             # Usernameless/discoverable: no handle to enumerate, so no decoy is
             # needed. The ceremony is the same authentication primitive; only the
             # allow-list is empty and the identity is resolved at completion.
-            return await self._webauthn.begin_authentication_discoverable()
+            return await self._webauthn.begin_authentication_discoverable(origin=origin)
         # Never expose stored credential ids/cardinality/length for a supplied
         # handle. All login options use the same unbound discoverable ceremony.
         # The intended handle is enforced at completion, before the transaction.
-        return await self._webauthn.begin_authentication_discoverable()
+        return await self._webauthn.begin_authentication_discoverable(origin=origin)
 
     async def complete_login(
         self,

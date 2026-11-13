@@ -1,7 +1,9 @@
 """Action-bound passkey ceremony for the current native session (ADR 0023).
 
 begin    -> challenge = nonce || action_digest; only its SHA-256 is stored, bound to
-            session, identity, organization, principal, kind and digest (TTL <= 120 s)
+            session, identity, organization (none for platform scope, ADR 0024),
+            principal, kind and digest (TTL <= 120 s); options are built for the
+            relying party of the reported browser origin (allowlisted)
 complete -> verify the assertion in Python outside every lock (RP/origin, credential of
             the session identity, user verification REQUIRED), re-check the digest the
             authenticator actually signed, then one ``request_auth`` transaction consumes
@@ -45,7 +47,7 @@ class ActionChallengeScope:
     id: UUID
     session_id: UUID
     native_identity_id: UUID
-    organization_id: UUID
+    organization_id: UUID | None
     principal_id: UUID
     action_kind: str
     action_digest: bytes
@@ -64,7 +66,7 @@ class ActionProofIssued:
     proof_id: UUID
     raw_proof: str = field(repr=False)
     expires_at: datetime
-    organization_id: UUID
+    organization_id: UUID | None
     action_kind: str
     action_digest: bytes
 
@@ -82,7 +84,7 @@ class WebAuthnActionProofStore(Protocol):
         challenge_id: UUID,
         session_id: UUID,
         native_identity_id: UUID,
-        organization_id: UUID,
+        organization_id: UUID | None,
         principal_id: UUID,
         action_kind: str,
         action_digest: bytes,
@@ -124,7 +126,12 @@ class NativeWebAuthnActionProofService:
         self._clock = clock or (lambda: datetime.now(UTC))
 
     async def begin(
-        self, *, session_id: UUID, native_identity_id: UUID, binding: ActionBinding
+        self,
+        *,
+        session_id: UUID,
+        native_identity_id: UUID,
+        binding: ActionBinding,
+        origin: str | None = None,
     ) -> ActionCeremonyStarted:
         credentials = [
             record.credential_id
@@ -136,7 +143,7 @@ class NativeWebAuthnActionProofService:
         digest = action_digest(binding)
         challenge = action_challenge(secrets.token_bytes(32), digest)
         options = self._webauthn.begin_authentication(
-            allow_credential_ids=credentials, challenge=challenge
+            allow_credential_ids=credentials, challenge=challenge, origin=origin
         )
         expires_at = self._clock() + self._challenge_ttl
         created = await self._store.create_action_challenge(
@@ -157,13 +164,21 @@ class NativeWebAuthnActionProofService:
         )
 
     async def complete(
-        self, *, session_id: UUID, native_identity_id: UUID, credential: Mapping[str, Any]
+        self,
+        *,
+        session_id: UUID,
+        native_identity_id: UUID,
+        credential: Mapping[str, Any],
+        platform_scope: bool = False,
     ) -> ActionProofIssued:
+        """Complete a ceremony of the expected scope (tenant route vs platform route)."""
+
         challenge = extract_authentication_challenge(credential)
         digest = challenge_digest(challenge)
         scope = await self._store.read_action_challenge(challenge_digest=digest)
         if (
             scope is None
+            or (scope.organization_id is None) != platform_scope
             or scope.session_id != session_id
             or scope.native_identity_id != native_identity_id
             or challenge_action_digest(challenge) != scope.action_digest

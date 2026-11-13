@@ -689,6 +689,20 @@ required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-PLATFORM-ACTION-PROOF-001"
+statement = "Creating a business-owner account invitation (platform_account_invitation_create) refuses a session whose last credential proof is older than five minutes (403 reauthentication_required) unless the request carries a platform-scope action proof (ADR 0024). A platform proof has no organization (table CHECK: platform.* kinds and only they are organization-less), exists only after a user-verified WebAuthn assertion by a credential of the bearer session's native identity whose active HUMAN Platform Principal binding PostgreSQL re-checks, over a challenge embedding the SHA-256 of the canonical action (principal, kind platform.account_invite, delivery, email, recipient phone, max_organizations, expires_in_hours; not provenance); it is single-use, expires within 120 seconds and is consumed only by the platform control login inside the invitation transaction after the Platform Principal lock: another body, principal or session, an expired or used proof, or a concurrent second use fails closed (403 action_proof_mismatch / action_proof_invalid) with no invitation and a mismatch does not burn the proof; a tenant proof is never accepted by the platform consumer nor a platform proof by the tenant consumer, and each runtime login can execute only its own plane's consumer. The invitee phone is optional E.164, returned by the views and immutable (no UPDATE privilege)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-WEBAUTHN-ORIGIN-RP-001"
+statement = "Every WebAuthn ceremony (setup registration, registration, login, step-up, tenant and platform action proofs) builds its options for the relying party that the deployment's explicit allowlist maps to the reported browser origin (X-RE-WebAuthn-Origin or Origin; none = the default RP); an unlisted reported origin is refused (403 webauthn_origin_not_allowed) and configuration rejects mappings that are not bare lowercase origins whose host is the RP ID or below it. Verification never trusts the reported origin: the RP is re-derived from the origin in the signed client data, which must be allowlisted, and the authenticator RP-ID hash must equal it. Legacy webauthn_rp_id + webauthn_allowed_origins keep their meaning (ADR 0024)."
+severity = "high"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"

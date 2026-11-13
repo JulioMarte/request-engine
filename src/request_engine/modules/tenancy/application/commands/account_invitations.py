@@ -1,6 +1,6 @@
 """Platform-issued owner account invitations and their public self-enrollment (ADR 0021)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -10,7 +10,9 @@ from request_engine.modules.tenancy.domain.account_entitlement import (
     AccountInvitationDelivery,
     normalize_account_email,
 )
+from request_engine.platform.public_contacts import normalize_public_contact_value
 from request_engine.platform.secrets.delivery import DeliveryOutcome
+from request_engine.platform.security.action_proof import PresentedActionProof
 from request_engine.platform.security.platform_context import PlatformActorContext
 
 
@@ -62,12 +64,19 @@ class CreateAccountInvitationCommand:
     expires_in_hours: int
     provenance_reference: str
     idempotency_key: str
+    # Display/sharing only (ADR 0024); never an enrollment proof. Stored immutably.
+    recipient_phone_e164: str | None = None
+    # Single-use passkey approval of exactly this invitation (ADR 0024).
+    action_proof: PresentedActionProof | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         if (self.delivery is AccountInvitationDelivery.EMAIL) != (self.email is not None):
             raise ValueError("email is required for email delivery and forbidden otherwise")
         if self.email is not None:
             object.__setattr__(self, "email", normalize_account_email(self.email))
+        object.__setattr__(
+            self, "recipient_phone_e164", normalize_account_phone(self.recipient_phone_e164)
+        )
         if not 1 <= self.max_organizations <= MAX_ORGANIZATIONS_PER_INVITATION:
             raise ValueError("max_organizations must be between 1 and 10")
         if not 1 <= self.expires_in_hours <= 168:
@@ -76,6 +85,12 @@ class CreateAccountInvitationCommand:
             raise ValueError("provenance_reference must contain 1 to 500 characters")
         if not 1 <= len(self.idempotency_key.strip()) <= 200:
             raise ValueError("idempotency_key must contain 1 to 200 characters")
+
+
+def normalize_account_phone(value: str | None) -> str | None:
+    """E.164 normalization shared with public contacts (separators removed)."""
+
+    return None if value is None else normalize_public_contact_value("phone", value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +143,7 @@ class AccountInvitationSummary:
     expires_at: datetime
     accepted_at: datetime | None
     revoked_at: datetime | None
+    recipient_phone_e164: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

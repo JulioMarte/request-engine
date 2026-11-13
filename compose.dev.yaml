@@ -93,6 +93,9 @@ services:
       REQUEST_ENGINE_WEBAUTHN_DECOY_KEY: ${RE_DEV_WEBAUTHN_DECOY_KEY:?}
       REQUEST_ENGINE_WEBAUTHN_RP_ID: localhost
       REQUEST_ENGINE_WEBAUTHN_ALLOWED_ORIGINS: http://localhost:${RE_DEV_CONSOLE_PORT:?},${RE_DEV_APP_ORIGINS:-http://localhost:5173,http://localhost:8788}
+      # ADR 0024: explicit origin=rp_id map; each browser origin uses its own relying
+      # party (passkeys made on the tunnel belong to the tunnel RP).
+      REQUEST_ENGINE_WEBAUTHN_ORIGINS: ${RE_DEV_WEBAUTHN_ORIGINS:-http://localhost:5173=localhost,https://citas-test.quisqueyatech.com=citas-test.quisqueyatech.com}
       # Staff invitations: HTTP only stages the proof in the governed store;
       # SMTP stays worker-owned. Loopback HTTP is the only non-HTTPS URL the
       # acceptance-URL validator admits.
@@ -119,6 +122,9 @@ services:
       # Passkeys are created in the browser at the console origin.
       REQUEST_ENGINE_WEBAUTHN_RP_ID: localhost
       REQUEST_ENGINE_WEBAUTHN_ALLOWED_ORIGINS: http://localhost:${RE_DEV_CONSOLE_PORT:?},${RE_DEV_APP_ORIGINS:-http://localhost:5173,http://localhost:8788}
+      # ADR 0024: explicit origin=rp_id map; each browser origin uses its own relying
+      # party (passkeys made on the tunnel belong to the tunnel RP).
+      REQUEST_ENGINE_WEBAUTHN_ORIGINS: ${RE_DEV_WEBAUTHN_ORIGINS:-http://localhost:5173=localhost,https://citas-test.quisqueyatech.com=citas-test.quisqueyatech.com}
       # Owner account invitations (ADR 0021) are emailed by the control plane at
       # request time: enrollment page of the app (loopback dev origin) and the
       # Mailpit capture inbox. Dev-only; production keeps outbound effects fenced.

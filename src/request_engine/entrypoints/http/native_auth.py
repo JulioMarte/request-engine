@@ -32,7 +32,7 @@ from request_engine.platform.security.native_auth import (
     normalize_login_handle,
     parse_opaque_token,
 )
-from request_engine.platform.security.native_http import bearer_token
+from request_engine.platform.security.native_http import bearer_token, webauthn_ceremony_origin
 from request_engine.platform.security.native_human_auth import (
     NativeEnrollmentUnavailable,
     NativeHumanAuthService,
@@ -619,7 +619,8 @@ def create_native_auth_router(
         raw_token = bearer_token(request)
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
         started = await webauthn_auth.begin_registration(
-            native_identity_id=UUID(subject.subject_id)
+            native_identity_id=UUID(subject.subject_id),
+            origin=webauthn_ceremony_origin(request),
         )
         _prevent_secret_caching(response)
         return NativeWebAuthnOptionsView(public_key=public_key_to_json(dict(started.public_key)))
@@ -658,12 +659,14 @@ def create_native_auth_router(
 
     async def webauthn_authentication_options(
         payload: NativeWebAuthnLoginRequest,
+        request: Request,
         response: Response,
     ) -> NativeWebAuthnOptionsView:
         assert webauthn_login is not None
         started = await webauthn_login.begin_login(
             identity_authority_id=identity_authority_id,
             login_handle=payload.login_handle,
+            origin=webauthn_ceremony_origin(request),
         )
         _prevent_secret_caching(response)
         return NativeWebAuthnOptionsView(public_key=public_key_to_json(dict(started.public_key)))
@@ -695,7 +698,9 @@ def create_native_auth_router(
         raw_token = bearer_token(request)
         parsed = parse_opaque_token(raw_token)
         await authenticator.authenticate(NativeSessionEvidence(raw_token))
-        started = await webauthn_auth.begin_step_up(session_id=parsed.token_id)
+        started = await webauthn_auth.begin_step_up(
+            session_id=parsed.token_id, origin=webauthn_ceremony_origin(request)
+        )
         _prevent_secret_caching(response)
         return NativeWebAuthnOptionsView(public_key=public_key_to_json(dict(started.public_key)))
 

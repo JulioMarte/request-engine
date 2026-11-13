@@ -540,7 +540,7 @@ def test_private_account_tables_and_functions_keep_least_privilege(
     }
     control = {
         "request_platform.create_account_invitation("
-        "uuid,bytea,text,text,text,integer,timestamp with time zone,text,text,text)",
+        "uuid,bytea,text,text,text,integer,timestamp with time zone,text,text,text,text)",
         "request_platform.record_account_invitation_delivery(uuid,text)",
         "request_platform.revoke_account_invitation(uuid,bigint,text,text,text)",
     }

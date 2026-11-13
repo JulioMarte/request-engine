@@ -1,4 +1,8 @@
-"""Consume an action-bound passkey proof inside the owning command's transaction (ADR 0023)."""
+"""Consume an action-bound passkey proof inside the owning command's transaction.
+
+ADR 0023 (tenant scope, ``request_cmd``) and ADR 0024 (platform scope, executed by the
+platform control login inside the platform command transaction).
+"""
 
 from typing import Protocol, runtime_checkable
 
@@ -30,8 +34,9 @@ async def consume_action_proof(
 ) -> ActionProofReceipt:
     """Consume ``proof`` for ``binding`` in the caller's open actor transaction.
 
-    PostgreSQL matches organization, principal and native session from the trusted
-    actor context already bound to this transaction, never from arguments; the caller
+    PostgreSQL matches organization (none for platform scope), principal and native
+    session from the trusted actor context already bound to this transaction, never
+    from arguments; the caller
     supplies only the binding it recomputed from its own validated command. The proof
     row lock makes a concurrent double use single-winner, and a rolled-back command
     leaves the proof unconsumed.
@@ -43,7 +48,7 @@ async def consume_action_proof(
                 await session.execute(
                     text(
                         "SELECT proof_id, credential_hash FROM "
-                        "request_cmd.consume_webauthn_action_proof("
+                        f"{_consumer(binding)}("
                         ":proof_id,:proof_digest,:kind,:action_digest,:command)"
                     ),
                     {
@@ -68,3 +73,9 @@ async def consume_action_proof(
     if row is None:
         raise ActionProofInvalid("action proof is invalid")
     return ActionProofReceipt(proof_id=row["proof_id"], credential_hash=str(row["credential_hash"]))
+
+
+def _consumer(binding: ActionBinding) -> str:
+    if binding.platform_scope:
+        return "request_platform.consume_webauthn_action_proof"
+    return "request_cmd.consume_webauthn_action_proof"

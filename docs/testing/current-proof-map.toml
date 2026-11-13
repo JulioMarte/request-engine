@@ -872,6 +872,26 @@ path = "tests/e2e/test_staff_action_proof_http.py"
 evidence = ["contract", "adversarial", "security"]
 
 [[proofs]]
+guarantee = "INV-PLATFORM-ACTION-PROOF-001"
+path = "tests/db/test_platform_action_proofs.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-PLATFORM-ACTION-PROOF-001"
+path = "tests/e2e/test_platform_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-ORIGIN-RP-001"
+path = "tests/unit/platform/security/test_webauthn_origins.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-ORIGIN-RP-001"
+path = "tests/e2e/test_platform_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
 guarantee = "INV-STAFF-INVITATION-ROLE-001"
 path = "tests/db/test_staff_invitation_roles.py"
 evidence = ["invariant", "adversarial", "contract"]

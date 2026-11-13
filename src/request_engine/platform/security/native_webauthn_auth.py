@@ -226,7 +226,9 @@ class NativeWebAuthnAuthService:
         except WebAuthnVerificationError:
             raise WebAuthnCeremonyError(rejected) from None
 
-    async def begin_registration(self, *, native_identity_id: UUID) -> WebAuthnCeremonyStarted:
+    async def begin_registration(
+        self, *, native_identity_id: UUID, origin: str | None = None
+    ) -> WebAuthnCeremonyStarted:
         existing = await self._store.read_credentials(native_identity_id=native_identity_id)
         user_handle = _user_handle(native_identity_id)
         options = self._webauthn.begin_registration(
@@ -235,6 +237,7 @@ class NativeWebAuthnAuthService:
             exclude_credential_ids=[
                 record.credential_id for record in existing if record.status == "active"
             ],
+            origin=origin,
         )
         await self._persist_challenge(
             purpose="registration",
@@ -279,12 +282,15 @@ class NativeWebAuthnAuthService:
             raise WebAuthnCeremonyError("webauthn_registration_rejected")
         return credential_row_id
 
-    async def begin_authentication(self, *, native_identity_id: UUID) -> WebAuthnCeremonyStarted:
+    async def begin_authentication(
+        self, *, native_identity_id: UUID, origin: str | None = None
+    ) -> WebAuthnCeremonyStarted:
         existing = await self._store.read_credentials(native_identity_id=native_identity_id)
         options = self._webauthn.begin_authentication(
             allow_credential_ids=[
                 record.credential_id for record in existing if record.status == "active"
             ],
+            origin=origin,
         )
         await self._persist_challenge(
             purpose="authentication",
@@ -294,7 +300,7 @@ class NativeWebAuthnAuthService:
         return WebAuthnCeremonyStarted(challenge=options.challenge, public_key=options.public_key)
 
     async def begin_authentication_decoy(
-        self, *, allow_credential_ids: Sequence[bytes]
+        self, *, allow_credential_ids: Sequence[bytes], origin: str | None = None
     ) -> WebAuthnCeremonyStarted:
         """Return non-persisted authentication options for an unknown identity.
 
@@ -306,7 +312,7 @@ class NativeWebAuthnAuthService:
         """
 
         options = self._webauthn.begin_authentication(
-            allow_credential_ids=list(allow_credential_ids)
+            allow_credential_ids=list(allow_credential_ids), origin=origin
         )
         return WebAuthnCeremonyStarted(challenge=options.challenge, public_key=options.public_key)
 
@@ -362,7 +368,9 @@ class NativeWebAuthnAuthService:
             ),
         )
 
-    async def begin_authentication_discoverable(self) -> WebAuthnCeremonyStarted:
+    async def begin_authentication_discoverable(
+        self, *, origin: str | None = None
+    ) -> WebAuthnCeremonyStarted:
         """Begin a usernameless ceremony: no allow-list and no bound identity.
 
         An empty ``allow_credential_ids`` makes the browser offer any discoverable
@@ -371,7 +379,7 @@ class NativeWebAuthnAuthService:
         The challenge is persisted unbound and remains single-use and TTL-bounded.
         """
 
-        options = self._webauthn.begin_authentication(allow_credential_ids=[])
+        options = self._webauthn.begin_authentication(allow_credential_ids=[], origin=origin)
         await self._persist_challenge(
             purpose=_DISCOVERABLE_AUTHENTICATION_PURPOSE,
             challenge=options.challenge,
@@ -455,9 +463,11 @@ class NativeWebAuthnAuthService:
             ),
         )
 
-    async def begin_step_up(self, *, session_id: UUID) -> WebAuthnCeremonyStarted:
+    async def begin_step_up(
+        self, *, session_id: UUID, origin: str | None = None
+    ) -> WebAuthnCeremonyStarted:
         challenge = generate_challenge()
-        options = self._webauthn.begin_authentication(challenge=challenge)
+        options = self._webauthn.begin_authentication(challenge=challenge, origin=origin)
         await self._persist_challenge(purpose="step_up", challenge=challenge, session_id=session_id)
         return WebAuthnCeremonyStarted(challenge=challenge, public_key=options.public_key)
 
@@ -524,13 +534,16 @@ class NativeWebAuthnAuthService:
         if not created:
             raise WebAuthnCeremonyError("webauthn_challenge_not_created")
 
-    async def begin_setup_registration(self, *, setup_session_id: UUID) -> WebAuthnCeremonyStarted:
+    async def begin_setup_registration(
+        self, *, setup_session_id: UUID, origin: str | None = None
+    ) -> WebAuthnCeremonyStarted:
         challenge = generate_challenge()
         user_handle = _setup_user_handle(setup_session_id)
         options = self._webauthn.begin_registration(
             user_handle=user_handle,
             user_name=f"setup-{setup_session_id}",
             challenge=challenge,
+            origin=origin,
         )
         await self._persist_challenge(
             purpose="registration",

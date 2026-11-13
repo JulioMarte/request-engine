@@ -11,6 +11,11 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
+from request_engine.platform.security.webauthn import (
+    WebAuthnPolicy,
+    parse_origin_rp_ids,
+)
+
 
 class HttpSettings(BaseSettings):
     """Explicit deployment configuration; no privileged or development defaults."""
@@ -27,6 +32,9 @@ class HttpSettings(BaseSettings):
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "Request Engine"
     webauthn_allowed_origins: str = "https://localhost"
+    # ADR 0024: explicit "origin=rp_id,origin=rp_id" allowlist; each listed browser origin
+    # uses its own relying party. Origins only in webauthn_allowed_origins keep rp_id.
+    webauthn_origins: str | None = None
     database_probe_timeout_seconds: float = Field(default=5, gt=0, le=30)
     # Optional: without it the provider-event callback route is not mounted.
     provider_callback_secret: SecretStr | None = None
@@ -47,6 +55,13 @@ class HttpSettings(BaseSettings):
     def validate_webauthn_setting(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("WebAuthn relying-party settings cannot be empty")
+        return value
+
+    @field_validator("webauthn_origins")
+    @classmethod
+    def validate_webauthn_origins(cls, value: str | None) -> str | None:
+        if value is not None:
+            parse_origin_rp_ids(value)
         return value
 
     @field_validator(
@@ -77,6 +92,9 @@ class PlatformControlSettings(BaseSettings):
     webauthn_rp_id: str = "localhost"
     webauthn_rp_name: str = "Request Engine"
     webauthn_allowed_origins: str = "https://localhost"
+    # ADR 0024: explicit "origin=rp_id,origin=rp_id" allowlist; each listed browser origin
+    # uses its own relying party. Origins only in webauthn_allowed_origins keep rp_id.
+    webauthn_origins: str | None = None
     recovery_certification_file: Path | None = None
 
     @field_validator("webauthn_rp_id", "webauthn_rp_name", "webauthn_allowed_origins")
@@ -84,6 +102,13 @@ class PlatformControlSettings(BaseSettings):
     def validate_webauthn_setting(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("WebAuthn relying-party settings cannot be empty")
+        return value
+
+    @field_validator("webauthn_origins")
+    @classmethod
+    def validate_webauthn_origins(cls, value: str | None) -> str | None:
+        if value is not None:
+            parse_origin_rp_ids(value)
         return value
 
     @field_validator("webauthn_decoy_key")
@@ -114,3 +139,20 @@ class PlatformControlSettings(BaseSettings):
         if routing_overrides.intersection(url.query):
             raise ValueError("private database URLs cannot override endpoint or session identity")
         return HttpSettings.validate_runtime_database(value)
+
+
+def webauthn_policy(
+    settings: HttpSettings | PlatformControlSettings,
+) -> WebAuthnPolicy:
+    """Relying parties of this deployment: legacy origins -> rp_id, plus the explicit map."""
+
+    return WebAuthnPolicy(
+        rp_id=settings.webauthn_rp_id,
+        rp_name=settings.webauthn_rp_name,
+        allowed_origins=frozenset(
+            origin.strip()
+            for origin in settings.webauthn_allowed_origins.split(",")
+            if origin.strip()
+        ),
+        origin_rp_ids=parse_origin_rp_ids(settings.webauthn_origins or ""),
+    )

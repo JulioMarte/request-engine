@@ -126,7 +126,7 @@ def _commands(
     return PostgresStaffInvitationProposalCommands(sessions, invitations=invitations)
 
 
-def _propose(email: str, key: str, **extra: str) -> ProposeStaffInvitationCommand:
+def _propose(email: str, key: str, **extra: Any) -> ProposeStaffInvitationCommand:
     return ProposeStaffInvitationCommand(
         email=email, provenance_reference="owner asked by voice", idempotency_key=key, **extra
     )

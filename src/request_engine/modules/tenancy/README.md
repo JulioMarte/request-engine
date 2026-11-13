@@ -283,6 +283,19 @@ validated input and consumes the proof in its own transaction
 or `403 action_proof_invalid`, and the audit records the proof id and credential hash
 (INV-STAFF-ACTION-PROOF-001).
 
+Platform scope (ADR 0024, migration `0047_platform_action_proofs`): on the control plane,
+`POST /auth/native/sessions/current/webauthn/platform-action-options` and
+`.../platform-action-proofs` (router `api/platform_action_proofs.py`, binding
+`application/platform_action_proofs.py`) approve kind `platform.account_invite` — the
+`platform_account_invitation_create` body without provenance, no organization.
+`platform_account_invitation_create` requires a recent authentication or that proof
+(`X-RE-Action-Proof`), consumed by `request_platform.consume_webauthn_action_proof` in the
+invitation transaction; the proof row records the invitation it approved. The optional
+`recipient_phone_e164` is stored immutably and returned by create/get/list
+(INV-PLATFORM-ACTION-PROOF-001). Every WebAuthn ceremony uses the relying party that the
+deployment allowlist maps to the browser origin (`X-RE-WebAuthn-Origin` or `Origin`,
+setting `REQUEST_ENGINE_WEBAUTHN_ORIGINS`; INV-WEBAUTHN-ORIGIN-RP-001).
+
 `POST /v1/staff/invitations/{invitation_id}:preview` lets the authenticated native
 recipient review the organization display name and invitation expiry using the
 same proof, without creating membership or grants. It rejects tenant/query

@@ -63,7 +63,7 @@ _EXACT_DEFINER_OWNERS = {
         "p_invitation_id uuid, p_token_digest bytea, p_token_fingerprint text, "
         "p_delivery_channel text, p_destination_email text, p_max_organizations integer, "
         "p_expires_at timestamp with time zone, p_provenance_reference text, "
-        "p_idempotency_key_digest text, p_intent_digest text",
+        "p_idempotency_key_digest text, p_intent_digest text, p_recipient_phone_e164 text",
     ): "request_platform_control_definer",
     (
         "request_platform",

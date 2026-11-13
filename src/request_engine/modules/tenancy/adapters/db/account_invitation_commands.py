@@ -25,7 +25,11 @@ from request_engine.modules.tenancy.application.commands.account_invitations imp
     CreateAccountInvitationCommand,
     RevokeAccountInvitationCommand,
 )
+from request_engine.modules.tenancy.application.platform_action_proofs import (
+    account_invite_binding,
+)
 from request_engine.modules.tenancy.domain.account_entitlement import AccountInvitationDelivery
+from request_engine.platform.db.action_proofs import consume_action_proof
 from request_engine.platform.db.session import SessionFactory, platform_actor_transaction
 from request_engine.platform.secrets.delivery import DeliveryOutcome, RecoveryDeliveryError
 from request_engine.platform.security.context import PrincipalKind
@@ -76,6 +80,9 @@ class PostgresPlatformAccountInvitationCommands:
             "expires_in_hours": command.expires_in_hours,
             "provenance_reference": command.provenance_reference.strip(),
         }
+        if command.recipient_phone_e164 is not None:
+            # Only when present: replays of phone-less invitations keep their digest.
+            intent["recipient_phone_e164"] = command.recipient_phone_e164
         key_digest = _sha256(command.idempotency_key.strip())
         invitation_id = uuid5(_NAMESPACE, f"invitation:{actor.principal_id}:{key_digest}")
         try:
@@ -88,7 +95,7 @@ class PostgresPlatformAccountInvitationCommands:
                             "CAST(:channel AS text), CAST(:email AS text), "
                             "CAST(:max AS integer), CAST(:expires AS timestamptz), "
                             "CAST(:provenance AS text), CAST(:key AS text), "
-                            "CAST(:intent AS text))"
+                            "CAST(:intent AS text), CAST(:phone AS text))"
                         ),
                         {
                             "id": invitation_id,
@@ -102,9 +109,28 @@ class PostgresPlatformAccountInvitationCommands:
                             "provenance": command.provenance_reference.strip(),
                             "key": key_digest,
                             "intent": _sha256(json.dumps(intent, sort_keys=True)),
+                            "phone": command.recipient_phone_e164,
                         },
                     )
                 ).one()
+                if bool(row[1]) and command.action_proof is not None:
+                    # ADR 0024: the passkey approval is consumed in this transaction,
+                    # after the Platform Principal lock; a mismatch rolls the invitation
+                    # back. An idempotent replay creates nothing and consumes nothing.
+                    await consume_action_proof(
+                        session,
+                        command.action_proof,
+                        account_invite_binding(
+                            actor.principal_id,
+                            delivery=command.delivery,
+                            email=command.email,
+                            recipient_phone_e164=command.recipient_phone_e164,
+                            max_organizations=command.max_organizations,
+                            expires_in_hours=command.expires_in_hours,
+                        ),
+                        # The proof row records which invitation it approved.
+                        command=f"platform_account_invitation_create:{invitation_id}",
+                    )
         except DBAPIError as exc:
             _raise_mapped(exc)
         created = bool(row[1])
@@ -230,6 +256,7 @@ class PostgresPlatformAccountInvitationCommands:
                 expires_at=row[13],
                 accepted_at=row[14],
                 revoked_at=row[15],
+                recipient_phone_e164=row[16],
             )
             for row in rows
         )

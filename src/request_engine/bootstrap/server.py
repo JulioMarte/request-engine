@@ -19,7 +19,7 @@ from request_engine.bootstrap.recovery_delivery import (
     RecoveryDeliverySettings,
     build_native_recovery_messenger,
 )
-from request_engine.bootstrap.settings import HttpSettings
+from request_engine.bootstrap.settings import HttpSettings, webauthn_policy
 from request_engine.bootstrap.staff_invitation_delivery import (
     build_staff_invitation_staging,
     staff_invitation_acceptance_url,
@@ -48,7 +48,6 @@ from request_engine.platform.db.oidc_authority_reader import PostgresOidcAuthori
 from request_engine.platform.db.session import create_postgres_engine, create_session_factory
 from request_engine.platform.events.callback_signature import HmacProviderCallbackAuthenticator
 from request_engine.platform.security.oidc_http import OidcHttpSubjectResolver
-from request_engine.platform.security.webauthn import WebAuthnPolicy
 
 
 def create_app() -> FastAPI:
@@ -115,15 +114,7 @@ def create_app() -> FastAPI:
         ),
         oidc_subject_resolver=oidc,
         identity_link_verifier=identity_link_verifier,
-        webauthn_policy=WebAuthnPolicy(
-            rp_id=settings.webauthn_rp_id,
-            rp_name=settings.webauthn_rp_name,
-            allowed_origins=frozenset(
-                origin.strip()
-                for origin in settings.webauthn_allowed_origins.split(",")
-                if origin.strip()
-            ),
-        ),
+        webauthn_policy=webauthn_policy(settings),
         webauthn_decoy_key=settings.webauthn_decoy_key.get_secret_value().encode(),
         native_recovery_messenger=native_recovery_messenger,
         slot_offer_ports=QueueSlotOfferHttpPorts(

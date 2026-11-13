@@ -27,7 +27,7 @@ from request_engine.platform.security.action_proof import ActionBinding
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.http import require_capability
 from request_engine.platform.security.native_auth import CredentialInvalid, parse_opaque_token
-from request_engine.platform.security.native_http import bearer_token
+from request_engine.platform.security.native_http import bearer_token, webauthn_ceremony_origin
 from request_engine.platform.security.native_session import (
     NativeSessionAuthenticator,
     NativeSessionEvidence,
@@ -155,7 +155,10 @@ def create_native_action_proof_router(
         require_capability(actor, binding.kind)
         try:
             started = await service.begin(
-                session_id=session_id, native_identity_id=identity_id, binding=binding
+                session_id=session_id,
+                native_identity_id=identity_id,
+                binding=binding,
+                origin=webauthn_ceremony_origin(request),
             )
         except WebAuthnCeremonyError as exc:
             raise CredentialInvalid("passkey approval could not start") from exc
@@ -177,6 +180,8 @@ def create_native_action_proof_router(
             )
         except (WebAuthnCeremonyError, WebAuthnInputError) as exc:
             raise CredentialInvalid("passkey approval was rejected") from exc
+        if issued.organization_id is None:  # excluded by the tenant-scope completion
+            raise CredentialInvalid("passkey approval was rejected")
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
         return NativeWebAuthnActionProofView(

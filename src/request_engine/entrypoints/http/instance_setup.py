@@ -33,8 +33,13 @@ from request_engine.platform.security.native_auth import (
     PasswordPolicyViolation,
     normalize_login_handle,
 )
+from request_engine.platform.security.native_http import webauthn_ceremony_origin
 from request_engine.platform.security.native_webauthn_auth import WebAuthnCeremonyError
-from request_engine.platform.security.webauthn import WebAuthnInputError, public_key_to_json
+from request_engine.platform.security.webauthn import (
+    WebAuthnInputError,
+    WebAuthnOriginNotAllowed,
+    public_key_to_json,
+)
 
 _SETUP_SCHEME = "setup"
 
@@ -143,7 +148,11 @@ def install_instance_setup_http(app: Any, *, service: InstanceSetupService) -> N
     ) -> SetupWebAuthnOptionsView | JSONResponse:
         snapshot = await _resolve(service, request)
         try:
-            started = await service.begin_webauthn_registration(setup_session_id=snapshot)
+            started = await service.begin_webauthn_registration(
+                setup_session_id=snapshot, origin=webauthn_ceremony_origin(request)
+            )
+        except WebAuthnOriginNotAllowed:
+            raise
         except (WebAuthnCeremonyError, WebAuthnInputError):
             return _step_invalid()
         _prevent_secret_caching(response)

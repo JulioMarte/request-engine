@@ -25,7 +25,7 @@ from request_engine.bootstrap.recovery_delivery import (
     build_recovery_secret_delivery,
     has_recovery_secret_store_configuration,
 )
-from request_engine.bootstrap.settings import PlatformControlSettings
+from request_engine.bootstrap.settings import PlatformControlSettings, webauthn_policy
 from request_engine.entrypoints.http.platform_control_app import create_platform_control_app
 from request_engine.modules.platform_configuration.adapters.db.runtime import (
     PostgresActivePlatformConfigurationSource,
@@ -48,7 +48,6 @@ from request_engine.modules.tenancy.api import NATIVE_INITIAL_CONTROLLER_POLICY
 from request_engine.platform.db.execution_budget import PostgresExecutionBudget
 from request_engine.platform.db.session import create_postgres_engine, create_session_factory
 from request_engine.platform.observability.p7_metrics import P7OperationalMetrics
-from request_engine.platform.security.webauthn import WebAuthnPolicy
 
 _READ = (
     "request_platform.read_principal_authority(uuid)",
@@ -98,7 +97,8 @@ _OWNER = (
 )
 _ACCOUNT_INVITATION = (
     "request_platform.create_account_invitation("
-    "uuid,bytea,text,text,text,integer,timestamp with time zone,text,text,text)",
+    "uuid,bytea,text,text,text,integer,timestamp with time zone,text,text,text,text)",
+    "request_platform.consume_webauthn_action_proof(uuid,bytea,text,bytea,text)",
     "request_platform.record_account_invitation_delivery(uuid,text)",
     "request_platform.revoke_account_invitation(uuid,bigint,text,text,text)",
 )
@@ -327,15 +327,7 @@ def create_app() -> FastAPI:
             restore_drill="verified" if recovery_certification is not None else "unknown",
             oidc="optional",
         ),
-        webauthn_policy=WebAuthnPolicy(
-            rp_id=settings.webauthn_rp_id,
-            rp_name=settings.webauthn_rp_name,
-            allowed_origins=frozenset(
-                origin.strip()
-                for origin in settings.webauthn_allowed_origins.split(",")
-                if origin.strip()
-            ),
-        ),
+        webauthn_policy=webauthn_policy(settings),
         webauthn_decoy_key=settings.webauthn_decoy_key.get_secret_value().encode(),
         account_invitation_mailer=account_invitation_mailer,
     )

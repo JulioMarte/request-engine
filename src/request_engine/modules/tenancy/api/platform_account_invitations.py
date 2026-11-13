@@ -1,6 +1,6 @@
 """Private control-plane owner account invitations (ADR 0021)."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -32,6 +32,9 @@ from request_engine.modules.tenancy.domain.account_entitlement import (
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
+from request_engine.platform.security.action_proof import ACTION_PROOF_HEADER, parse_action_proof
+from request_engine.platform.security.context import PrincipalKind
+from request_engine.platform.security.freshness import require_recent_authentication
 from request_engine.platform.security.platform_context import PlatformActorContext
 from request_engine.platform.security.platform_http import PlatformActorResolver
 
@@ -51,6 +54,13 @@ class AccountInvitationCreateBody(BaseModel):
     max_organizations: int = Field(default=1, ge=1, le=10)
     expires_in_hours: int = Field(default=72, ge=1, le=168)
     provenance_reference: str = Field(min_length=1, max_length=500)
+    recipient_phone_e164: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=32,
+        description="Optional invitee phone (normalized to E.164) for display and sharing the "
+        "code; stored immutably; never an enrollment proof.",
+    )
 
 
 class AccountInvitationCreatedView(BaseModel):
@@ -60,6 +70,7 @@ class AccountInvitationCreatedView(BaseModel):
     delivery: str
     delivery_status: str | None
     max_organizations: int
+    recipient_phone_e164: str | None
     expires_at: datetime
     invitation_token: str | None = Field(
         description="Only for shared_code on the first successful creation; never stored."
@@ -83,6 +94,7 @@ class AccountInvitationView(BaseModel):
     invitation_id: UUID
     delivery: str
     email: str | None
+    recipient_phone_e164: str | None
     max_organizations: int
     status: str
     expired: bool
@@ -173,6 +185,7 @@ def _view(row: AccountInvitationSummary) -> AccountInvitationView:
         invitation_id=row.invitation_id,
         delivery=row.delivery,
         email=row.email,
+        recipient_phone_e164=row.recipient_phone_e164,
         max_organizations=row.max_organizations,
         status=row.status,
         expired=row.expired,
@@ -211,7 +224,22 @@ def install_platform_account_invitations_http(
         _bearer: _NativeBearer,
         idempotency_key: _IdempotencyKey,
         response: Response,
+        action_proof: Annotated[
+            str | None,
+            Header(
+                alias=ACTION_PROOF_HEADER,
+                description="Optional single-use passkey approval of exactly this invitation.",
+            ),
+        ] = None,
     ) -> AccountInvitationCreatedView:
+        if actor.principal_kind is not PrincipalKind.HUMAN or not actor.allows(
+            "organization.provision"
+        ):
+            raise AccountInvitationForbidden("organization.provision")
+        proof = parse_action_proof(action_proof)
+        if proof is None:
+            # ADR 0024: inviting a business owner is an authority-creating act.
+            require_recent_authentication(actor, now=datetime.now(UTC))
         try:
             command = CreateAccountInvitationCommand(
                 delivery=AccountInvitationDelivery(body.delivery),
@@ -220,6 +248,8 @@ def install_platform_account_invitations_http(
                 expires_in_hours=body.expires_in_hours,
                 provenance_reference=body.provenance_reference,
                 idempotency_key=idempotency_key,
+                recipient_phone_e164=body.recipient_phone_e164,
+                action_proof=proof,
             )
         except (AccountRuleViolation, ValueError) as exc:
             raise AccountInvitationInvalid(str(exc)) from None
@@ -232,6 +262,7 @@ def install_platform_account_invitations_http(
             delivery=body.delivery,
             delivery_status=result.delivery_status,
             max_organizations=body.max_organizations,
+            recipient_phone_e164=command.recipient_phone_e164,
             expires_at=result.expires_at,
             invitation_token=result.raw_token,
             token_available=result.raw_token is not None,
@@ -299,7 +330,12 @@ def install_platform_account_invitations_http(
         summary="Invite a business owner to self-enroll and create their businesses",
         description="shared_code returns the one-time code once (share it by WhatsApp); "
         "email sends it after commit and never returns it. Email without a configured "
-        "mailer returns 503 account_invitation_delivery_unavailable and creates nothing.",
+        "mailer returns 503 account_invitation_delivery_unavailable and creates nothing. "
+        "Requires a recent authentication (<= 5 min, else 403 reauthentication_required) "
+        "or an X-RE-Action-Proof of kind platform.account_invite approving exactly this "
+        "delivery, email, recipient_phone_e164, max_organizations and expires_in_hours "
+        "(403 action_proof_mismatch / action_proof_invalid); the proof is consumed with the "
+        "invitation. An idempotent replay creates and consumes nothing.",
         responses={**mutation, 503: {"model": ErrorEnvelope}},
     )
     add_capability_route(
