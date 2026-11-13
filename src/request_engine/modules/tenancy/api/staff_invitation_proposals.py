@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from request_engine.modules.tenancy.api.party_registry_dependencies import IdempotencyKey
 from request_engine.modules.tenancy.api.staff_invitations import delivery_failure_response
@@ -23,6 +23,7 @@ from request_engine.modules.tenancy.application.commands.staff_invitation_propos
     StaffInvitationProposalStatus,
 )
 from request_engine.modules.tenancy.application.commands.staff_invitations import (
+    InvitationDeliveryChannel,
     normalize_invitation_email,
 )
 from request_engine.platform.http.capability_routes import add_capability_route
@@ -57,15 +58,33 @@ class StaffInvitationProposalCommands(Protocol):
 
 class StaffInvitationProposalCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str = Field(min_length=3, max_length=254)
+    email: str | None = Field(default=None, min_length=3, max_length=254)
+    recipient_phone_e164: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=32,
+        description="Phone of the person (E.164 after normalization); email or phone required.",
+    )
+    intended_capabilities: list[str] = Field(
+        default_factory=list,
+        max_length=128,
+        description="Proposed role. The approving HUMAN's own delegable ceiling bounds it at "
+        "approval, and the inviter's current authority is re-checked at acceptance.",
+    )
     display_name: str | None = Field(default=None, max_length=PROPOSAL_DISPLAY_NAME_MAX)
     note: str | None = Field(default=None, max_length=PROPOSAL_NOTE_MAX)
     provenance_reference: str = Field(min_length=1, max_length=500)
 
     @field_validator("email")
     @classmethod
-    def valid_email(cls, value: str) -> str:
-        return normalize_invitation_email(value)
+    def valid_email(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_invitation_email(value)
+
+    @model_validator(mode="after")
+    def email_or_phone(self) -> "StaffInvitationProposalCreateBody":
+        if self.email is None and self.recipient_phone_e164 is None:
+            raise ValueError("an email or a recipient_phone_e164 is required")
+        return self
 
 
 class StaffInvitationProposalApproveBody(BaseModel):
@@ -73,6 +92,11 @@ class StaffInvitationProposalApproveBody(BaseModel):
     expected_revision: int = Field(ge=1)
     expires_in_hours: int = Field(default=72, ge=1, le=168)
     provenance_reference: str = Field(min_length=1, max_length=500)
+    delivery: InvitationDeliveryChannel = Field(
+        default="email",
+        description="link returns invitation_acceptance_token/url once in this response "
+        "(required for a phone-only proposal).",
+    )
 
 
 class StaffInvitationProposalRejectBody(BaseModel):
@@ -85,7 +109,7 @@ class StaffInvitationProposalRejectBody(BaseModel):
 class StaffInvitationProposalView(BaseModel):
     proposal_id: UUID
     organization_id: UUID
-    email: str
+    email: str | None
     display_name: str | None
     note: str | None
     status: StaffInvitationProposalStatus
@@ -98,6 +122,12 @@ class StaffInvitationProposalView(BaseModel):
     decided_by_principal_id: UUID | None
     invitation_id: UUID | None
     rejection_reason: str | None
+    recipient_phone_e164: str | None = None
+    intended_capabilities: list[str] = Field(default_factory=list)
+    invitation_acceptance_token: str | None = Field(
+        default=None, description="One-time invitation proof; only in a link approval response."
+    )
+    invitation_acceptance_url: str | None = None
 
 
 class StaffInvitationProposalPageView(BaseModel):
@@ -136,6 +166,8 @@ def create_staff_invitation_proposal_router(
                 actor,
                 ProposeStaffInvitationCommand(
                     email=body.email,
+                    recipient_phone_e164=body.recipient_phone_e164,
+                    intended_capabilities=tuple(body.intended_capabilities),
                     display_name=body.display_name,
                     note=body.note,
                     provenance_reference=body.provenance_reference,
@@ -190,6 +222,7 @@ def create_staff_invitation_proposal_router(
                     expires_in_hours=body.expires_in_hours,
                     provenance_reference=body.provenance_reference,
                     idempotency_key=idempotency_key,
+                    delivery=body.delivery,
                 ),
             )
         except RecoveryDeliveryError as exc:

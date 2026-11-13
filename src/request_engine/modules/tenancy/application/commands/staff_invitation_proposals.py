@@ -10,6 +10,10 @@ from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
+from request_engine.modules.tenancy.application.commands.staff_invitations import (
+    InvitationDeliveryChannel,
+)
+
 PROPOSAL_DISPLAY_NAME_MAX = 200
 PROPOSAL_NOTE_MAX = 1000
 PROPOSAL_REJECTION_REASON_MAX = 500
@@ -23,11 +27,14 @@ class StaffInvitationProposalStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ProposeStaffInvitationCommand:
-    email: str
+    # Email or phone is required (ADR 0023).
+    email: str | None
     provenance_reference: str
     idempotency_key: str
     display_name: str | None = None
     note: str | None = None
+    recipient_phone_e164: str | None = None
+    intended_capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +44,8 @@ class ApproveStaffInvitationProposalCommand:
     provenance_reference: str
     idempotency_key: str
     expires_in_hours: int = 72
+    # link returns the invitation proof once in the approval response (phone-only proposals).
+    delivery: InvitationDeliveryChannel = "email"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +61,7 @@ class RejectStaffInvitationProposalCommand:
 class StaffInvitationProposal:
     proposal_id: UUID
     organization_id: UUID
-    email: str
+    email: str | None
     display_name: str | None
     note: str | None
     status: str
@@ -65,6 +74,11 @@ class StaffInvitationProposal:
     decided_by_principal_id: UUID | None
     invitation_id: UUID | None
     rejection_reason: str | None
+    recipient_phone_e164: str | None = None
+    intended_capabilities: tuple[str, ...] = ()
+    # Only in the approval response that issued a link generation; never read again.
+    invitation_acceptance_token: str | None = None
+    invitation_acceptance_url: str | None = None
 
 
 def optional_text(value: str | None, *, maximum: int) -> str | None:

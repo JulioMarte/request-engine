@@ -37,6 +37,8 @@ def _staff_capability(
         authority_plane=AuthorityPlane.TENANT_CONTROL,
         revision=revision,
         risk_class=OperationRiskClass.AUTHORITY_CHANGE,
+        # ADR 0023: staff authority changes need a <= 5 min proof (or an action proof).
+        requires_recent_authentication=True,
     )
 
 

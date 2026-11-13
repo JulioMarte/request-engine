@@ -862,6 +862,21 @@ path = "tests/db/test_staff_invitation_links.py"
 evidence = ["invariant", "adversarial", "contract"]
 
 [[proofs]]
+guarantee = "INV-STAFF-ACTION-PROOF-001"
+path = "tests/db/test_webauthn_action_proofs.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-STAFF-ACTION-PROOF-001"
+path = "tests/e2e/test_staff_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/db/test_staff_invitation_roles.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
 guarantee = "INV-APPOINTMENT-NOTES-001"
 path = "tests/e2e/test_appointment_notes.py"
 evidence = ["invariant", "adversarial", "contract"]

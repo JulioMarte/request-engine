@@ -29,6 +29,9 @@ from request_engine.entrypoints.http.provider_callbacks import create_provider_c
 from request_engine.entrypoints.http.security import build_identity_principal_resolver
 from request_engine.modules.queue.api import QueueSlotOfferHttpPorts
 from request_engine.modules.tenancy.api import build_principal_authority_reader
+from request_engine.modules.tenancy.api.staff_action_proofs import (
+    create_native_action_proof_router,
+)
 from request_engine.platform.changes.feed import ChangeFeedSettings
 from request_engine.platform.db.agent_budget_enforcer import PostgresAgentBudgetEnforcer
 from request_engine.platform.db.agent_policy_reader import PostgresAgentPolicyReader
@@ -66,6 +69,9 @@ from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryMessenger,
 )
 from request_engine.platform.security.native_session import NativeSessionAuthenticator
+from request_engine.platform.security.native_webauthn_action import (
+    NativeWebAuthnActionProofService,
+)
 from request_engine.platform.security.native_webauthn_auth import NativeWebAuthnAuthService
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.oidc_http import OidcHttpSubjectResolver
@@ -116,6 +122,7 @@ def create_app(
     native_recovery_addresses: NativeRecoveryAddressService | None = None,
     native_webauthn_login: NativeWebAuthnLoginService | None = None,
     native_webauthn_auth: NativeWebAuthnAuthService | None = None,
+    native_webauthn_action: NativeWebAuthnActionProofService | None = None,
     identity_link_verifier: OidcLinkVerifier | None = None,
     provider_callback_authenticator: ProviderCallbackAuthenticator | None = None,
     change_feed_settings: ChangeFeedSettings | None = None,
@@ -209,6 +216,16 @@ def create_app(
                 recovery_addresses=native_recovery_addresses,
             )
         )
+        if native_webauthn_action is not None:
+            # ADR 0023: passkey approval bound to one exact action, resolved through the
+            # same tenant actor chain the approved command will use.
+            app.include_router(
+                create_native_action_proof_router(
+                    authenticator=native_session_authenticator,
+                    service=native_webauthn_action,
+                    tenant_actor=execution_actor_resolver.resolve_actor,
+                )
+            )
     app.include_router(
         create_capability_router(
             actor_resolver=request_actor_resolver,
@@ -392,6 +409,11 @@ def create_native_app(
         ),
         native_webauthn_login=webauthn_login,
         native_webauthn_auth=webauthn_auth,
+        native_webauthn_action=(
+            None
+            if webauthn_store is None or webauthn_policy is None
+            else NativeWebAuthnActionProofService(policy=webauthn_policy, store=webauthn_store)
+        ),
         identity_link_verifier=identity_link_verifier,
         provider_callback_authenticator=provider_callback_authenticator,
     )

@@ -20,6 +20,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from request_engine.platform.db.session import SessionFactory
+from request_engine.platform.security.native_webauthn_action import ActionChallengeScope
 from request_engine.platform.security.native_webauthn_auth import (
     WebAuthnChallengeScope,
     WebAuthnCredentialRecord,
@@ -390,6 +391,101 @@ class PostgresWebAuthnStore:
                 },
             )
         return revoked is True
+
+    async def create_action_challenge(
+        self,
+        *,
+        challenge_id: UUID,
+        session_id: UUID,
+        native_identity_id: UUID,
+        organization_id: UUID,
+        principal_id: UUID,
+        action_kind: str,
+        action_digest: bytes,
+        challenge_digest: bytes,
+        expires_at: datetime,
+    ) -> bool:
+        async with self._session_factory() as session, session.begin():
+            created = await session.scalar(
+                text(
+                    "SELECT request_auth.create_webauthn_action_challenge("
+                    ":id,:session_id,:identity,:organization_id,:principal_id,"
+                    ":kind,:action_digest,:challenge_digest,:expires_at)"
+                ),
+                {
+                    "id": challenge_id,
+                    "session_id": session_id,
+                    "identity": native_identity_id,
+                    "organization_id": organization_id,
+                    "principal_id": principal_id,
+                    "kind": action_kind,
+                    "action_digest": action_digest,
+                    "challenge_digest": challenge_digest,
+                    "expires_at": expires_at,
+                },
+            )
+        return created is True
+
+    async def read_action_challenge(
+        self, *, challenge_digest: bytes
+    ) -> ActionChallengeScope | None:
+        async with self._session_factory() as session, session.begin():
+            row = (
+                (
+                    await session.execute(
+                        text("SELECT * FROM request_auth.read_webauthn_action_challenge(:d)"),
+                        {"d": challenge_digest},
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            return None
+        return ActionChallengeScope(
+            id=UUID(str(row["id"])),
+            session_id=UUID(str(row["session_id"])),
+            native_identity_id=UUID(str(row["native_identity_id"])),
+            organization_id=UUID(str(row["organization_id"])),
+            principal_id=UUID(str(row["principal_id"])),
+            action_kind=str(row["action_kind"]),
+            action_digest=bytes(row["action_digest"]),
+            expires_at=_timestamp(row["challenge_expires_at"], "action challenge expiry"),
+        )
+
+    async def finalize_action_proof(
+        self,
+        *,
+        challenge_digest: bytes,
+        credential_row_id: UUID,
+        session_id: UUID,
+        native_identity_id: UUID,
+        sign_count: int,
+        backup_eligible: bool,
+        user_verified: bool,
+        proof_digest: bytes,
+        proof_expires_at: datetime,
+    ) -> bool:
+        async with self._session_factory() as session, session.begin():
+            value = await session.scalar(
+                text(
+                    "SELECT request_auth.finalize_webauthn_action_proof("
+                    ":challenge_digest,:credential_row_id,:session_id,:identity,"
+                    ":sign_count,:backup_eligible,:user_verified,:proof_digest,:proof_expires_at)"
+                ),
+                {
+                    "challenge_digest": challenge_digest,
+                    "credential_row_id": credential_row_id,
+                    "session_id": session_id,
+                    "identity": native_identity_id,
+                    "sign_count": sign_count,
+                    "backup_eligible": backup_eligible,
+                    "user_verified": user_verified,
+                    "proof_digest": proof_digest,
+                    "proof_expires_at": proof_expires_at,
+                },
+            )
+        return value is True
 
 
 def _record(row: Mapping[str, Any]) -> WebAuthnCredentialRecord:

@@ -42,6 +42,7 @@ async def test_hundred_invitation_list_uses_constant_statement_count(
             membership_id=None,
             principal_id=None,
             binding_id=None,
+            intended_capabilities=[],
         )
         for i in range(100)
     ]

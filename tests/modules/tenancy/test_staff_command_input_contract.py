@@ -1,5 +1,6 @@
 """Canonical staff bodies reject silently ignored properties before owner execution."""
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -37,6 +38,8 @@ async def test_staff_command_unknown_properties_rejected_before_owner(
             uuid4(),
             uuid4(),
             frozenset({"staff.invite", "staff.manage_authority", "staff.manage_membership"}),
+            # Staff authority requires recent authentication (ADR 0023).
+            authenticated_at=datetime.now(UTC),
         )
 
     app = FastAPI()

@@ -682,6 +682,20 @@ required_evidence = ["contract", "invariant", "adversarial"]
 risk = ["availability", "provenance"]
 
 [[guarantees]]
+id = "INV-STAFF-ACTION-PROOF-001"
+statement = "Staff authority commands (staff.invite, staff.manage_authority, staff.manage_membership) refuse a session whose last credential proof is older than five minutes (403 reauthentication_required) unless the request carries an action proof (ADR 0023). An action proof exists only after a user-verified WebAuthn assertion, by a credential of the bearer session's native identity, over a challenge that embeds the SHA-256 of the canonical action (organization, principal, kind, fields); it is single-use, expires within 120 seconds and is consumed only inside the same transaction as the change after the owning command recomputes the action from its own validated input; a proof for a different action, principal, native session or organization, an expired or already used proof, or a concurrent second use fails closed (403 action_proof_mismatch / action_proof_invalid) without effect, a mismatched attempt does not burn the proof, runtime roles have no direct access to proof rows, only proof digests are stored, and the change's audit records the proof id and credential hash."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-STAFF-INVITATION-ROLE-001"
+statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
 statement = "Administrative admission accepts a recent verified normal password or WebAuthn proof under ADR 0017 without granting capabilities or manufacturing assurance. Password proof is SINGLE_FACTOR, never MFA or PHISHING_RESISTANT; reauthentication refreshes only the bearer-owning active session after locking and revalidating its identity, current password credential, original credential binding, expiry and recovery posture. Concurrent revocation, password replacement or recovery cannot accept stale proof. Missing, naive, future or older-than-five-minute timestamps fail closed. Recovery-derived or restricted sessions cannot use ordinary administrative admission or escape recovery through password reauthentication. Console and API delegate to the same owner operations; failed proof cannot execute the pending business command or alter its revision/idempotency intent."
 severity = "critical"

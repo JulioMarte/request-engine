@@ -7,6 +7,8 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from request_engine.platform.security.action_proof import PresentedActionProof
+
 InvitationDeliveryChannel = Literal["email", "link"]
 """How the acceptance proof of one generation reaches the invitee.
 
@@ -75,11 +77,16 @@ class InvitationDeliveryIntent(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class CreateStaffInvitationCommand:
-    email: str
+    # Required for email delivery; optional for link delivery (ADR 0023).
+    email: str | None
     provenance_reference: str
     idempotency_key: str
     expires_in_hours: int = 72
     delivery: InvitationDeliveryChannel = "email"
+    recipient_phone_e164: str | None = None
+    # Role applied atomically at acceptance after re-validating the inviter's ceiling.
+    intended_capabilities: tuple[str, ...] = ()
+    action_proof: PresentedActionProof | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,7 +103,7 @@ class ChangeStaffInvitationCommand:
 class StaffInvitation:
     invitation_id: UUID
     organization_id: UUID
-    email: str
+    email: str | None
     status: str
     generation: int
     revision: int
@@ -107,6 +114,10 @@ class StaffInvitation:
     binding_id: UUID | None
     delivery_status: str | None
     delivery_channel: str = "email"
+    recipient_phone_e164: str | None = None
+    intended_capabilities: tuple[str, ...] = ()
+    # Set on acceptance of an invitation with a role: applied | dropped.
+    capabilities_outcome: str | None = None
     # One-time shareable proof: present only in the response of the command that
     # issued a fresh ``link`` generation, never in reads or idempotent replays.
     acceptance_token: str | None = None

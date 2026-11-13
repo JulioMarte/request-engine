@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from request_engine.entrypoints.http.errors import (
+    action_proof_invalid_handler,
+    action_proof_mismatch_handler,
     authentication_required_handler,
     capability_required_handler,
     http_exception_handler,
@@ -46,6 +48,7 @@ from request_engine.platform.security.acting_operator import (
     AgentActingOperatorRelayForbidden,
     OperatorResolutionUnavailable,
 )
+from request_engine.platform.security.action_proof import ActionProofInvalid, ActionProofMismatch
 from request_engine.platform.security.agent_policy import (
     AgentBudgetExceeded,
     AgentPolicyDenied,
@@ -174,6 +177,8 @@ def add_global_error_handlers(app: FastAPI) -> None:
         app.add_exception_handler(error_type, identity_resolution_error_handler)
     app.add_exception_handler(CapabilityRequired, capability_required_handler)
     app.add_exception_handler(ReauthenticationRequired, reauthentication_required_handler)
+    app.add_exception_handler(ActionProofInvalid, action_proof_invalid_handler)
+    app.add_exception_handler(ActionProofMismatch, action_proof_mismatch_handler)
     app.add_exception_handler(
         PhishingResistantAuthenticationRequired, phishing_resistant_auth_required_handler
     )

@@ -257,6 +257,32 @@ re-issued with `:resend` (which invalidates the previous proof and fences any qu
 email). Link delivery needs neither the email secret store nor SMTP. The audit
 records `delivery_channel` and `shareable_link_issued` (INV-STAFF-INVITATION-LINK-001).
 
+Invitations by phone with a role (ADR 0023, migration `0046_staff_invitation_phone_role`):
+`email` is optional when `delivery=link`; `recipient_phone_e164` (normalized E.164, for
+display/sharing only, never an acceptance proof and never copied into audit) and
+`intended_capabilities` (≤ 128) are optional. A role requires the inviter to hold
+`staff.manage_authority` and each capability as an active delegable grant (the
+`staff_authority_plan` ceiling; Python and the invitation row guard). Acceptance
+re-validates that ceiling against the inviter's CURRENT grants in the same transaction:
+all held → the grants are written with the membership (`capabilities_outcome=applied`);
+otherwise the membership is created with no grants (`dropped`), never a partial role
+(INV-STAFF-INVITATION-ROLE-001). Proposals carry the same optional fields; a phone-only
+proposal is approved with `delivery=link` and the approval response returns the link once.
+
+## Staff authority freshness and passkey approval (ADR 0023)
+
+`staff.invite`, `staff.manage_authority` and `staff.manage_membership` require a recent
+authentication (≤ 5 min, `enforce_step_up`): a stale session gets
+`403 reauthentication_required`. `staff_manage_authority` and `staff_invitation_create`
+also accept `X-RE-Action-Proof`, a single-use passkey approval of exactly that change
+obtained through `POST /auth/native/sessions/current/webauthn/action-options` and
+`.../action-proofs` (router `api/staff_action_proofs.py`; canonical bindings in
+`application/staff_action_proofs.py`). The command recomputes the binding from its own
+validated input and consumes the proof in its own transaction
+(`request_cmd.consume_webauthn_action_proof`); failures are `403 action_proof_mismatch`
+or `403 action_proof_invalid`, and the audit records the proof id and credential hash
+(INV-STAFF-ACTION-PROOF-001).
+
 `POST /v1/staff/invitations/{invitation_id}:preview` lets the authenticated native
 recipient review the organization display name and invitation expiry using the
 same proof, without creating membership or grants. It rejects tenant/query

@@ -8,10 +8,11 @@ proposal row, revalidates it and writes the invitation through the same
 ``staff_invitation_create``.
 """
 
+from dataclasses import replace
 from typing import NoReturn
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import text
+from sqlalchemy import RowMapping, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +42,10 @@ from request_engine.modules.tenancy.application.errors import (
     StaffMembershipNotFound,
     StaffMembershipRevisionConflict,
 )
+from request_engine.modules.tenancy.application.staff_action_proofs import (
+    normalize_intended_capabilities,
+    normalize_recipient_phone,
+)
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, actor_transaction
 from request_engine.platform.idempotency.errors import IdempotencyConflict
@@ -62,7 +67,8 @@ _PROJECTION = """
     SELECT p.id AS proposal_id,p.organization_id,p.email,p.display_name,p.note,p.status,
         p.revision,p.proposed_by_principal_id,pr.principal_kind AS proposed_by_principal_kind,
         ap.display_name AS proposed_by_display_name,p.created_at,p.decided_at,
-        p.decided_by_principal_id,p.invitation_id,p.rejection_reason
+        p.decided_by_principal_id,p.invitation_id,p.rejection_reason,
+        p.recipient_phone_e164,p.intended_capabilities
     FROM request_engine.staff_invitation_proposals p
     JOIN request_engine.principals pr ON pr.id=p.proposed_by_principal_id
         AND pr.organization_id=p.organization_id
@@ -70,8 +76,18 @@ _PROJECTION = """
         AND ap.organization_id=p.organization_id
 """
 _DUPLICATE_CONSTRAINTS = frozenset(
-    {"staff_invitation_proposals_pending_email_uq", "staff_invitation_pending_email"}
+    {
+        "staff_invitation_proposals_pending_email_uq",
+        "staff_invitation_proposals_pending_phone_uq",
+        "staff_invitation_pending_email",
+    }
 )
+
+
+def _proposal(row: RowMapping) -> StaffInvitationProposal:
+    data = dict(row)
+    data["intended_capabilities"] = tuple(data["intended_capabilities"])
+    return StaffInvitationProposal(**data)
 
 
 def _require_human(actor: ActorContext, capability: str) -> None:
@@ -150,9 +166,17 @@ class PostgresStaffInvitationProposalCommands:
     ) -> StaffInvitationProposal:
         _require_proposer(actor)
         try:
-            email = normalize_invitation_email(command.email)
+            email = None if command.email is None else normalize_invitation_email(command.email)
         except ValueError as exc:
             raise StaffMembershipInputInvalid("Invalid email address") from exc
+        try:
+            phone = normalize_recipient_phone(command.recipient_phone_e164)
+            # Vocabulary only: the ceiling is the approving HUMAN's, checked at approval.
+            capabilities = normalize_intended_capabilities(command.intended_capabilities)
+        except ValueError as exc:
+            raise StaffMembershipInputInvalid(str(exc)) from exc
+        if email is None and phone is None:
+            raise StaffMembershipInputInvalid("An email or a phone is required")
         provenance = _bounded(command.provenance_reference, maximum=500, label="Provenance")
         display_name = _optional(
             command.display_name, maximum=PROPOSAL_DISPLAY_NAME_MAX, label="Display name"
@@ -167,7 +191,14 @@ class PostgresStaffInvitationProposalCommands:
         )
         fingerprint = command_fingerprint(
             "staff.invitation_proposal.create",
-            {"email": email, "name": display_name, "note": note, "provenance": provenance},
+            {
+                "email": email,
+                "name": display_name,
+                "note": note,
+                "provenance": provenance,
+                **({"phone": phone} if phone is not None else {}),
+                **({"capabilities": list(capabilities)} if capabilities else {}),
+            },
         )
         try:
             async with actor_transaction(self._sessions, actor) as session:
@@ -184,22 +215,26 @@ class PostgresStaffInvitationProposalCommands:
                 # Advisory early answer only; approval relies on the unique pending
                 # invitation index under the staff root lock.
                 pending_invitation = (
-                    await session.execute(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM request_engine.staff_invitations "
-                            "WHERE email=:email AND status='pending' "
-                            "AND expires_at > clock_timestamp())"
-                        ),
-                        {"email": email},
-                    )
-                ).scalar_one()
+                    email is not None
+                    and (
+                        await session.execute(
+                            text(
+                                "SELECT EXISTS(SELECT 1 FROM request_engine.staff_invitations "
+                                "WHERE email=:email AND status='pending' "
+                                "AND expires_at > clock_timestamp())"
+                            ),
+                            {"email": email},
+                        )
+                    ).scalar_one()
+                )
                 if pending_invitation:
                     raise StaffInvitationProposalDuplicate("A pending invitation exists")
                 await session.execute(
                     text("""INSERT INTO request_engine.staff_invitation_proposals
                     (id,organization_id,email,display_name,note,proposed_by_principal_id,
-                     provenance_reference)
-                    VALUES(:id,:org,:email,:name,:note,:actor,:provenance)"""),
+                     provenance_reference,recipient_phone_e164,intended_capabilities)
+                    VALUES(:id,:org,:email,:name,:note,:actor,:provenance,:phone,
+                     CAST(:capabilities AS text[]))"""),
                     {
                         "id": proposal_id,
                         "org": actor.organization_id,
@@ -208,6 +243,8 @@ class PostgresStaffInvitationProposalCommands:
                         "note": note,
                         "actor": actor.principal_id,
                         "provenance": provenance,
+                        "phone": phone,
+                        "capabilities": list(capabilities),
                     },
                 )
                 await self._audit(session, actor, proposal_id, idem, "create", 0, 1, provenance)
@@ -249,7 +286,7 @@ class PostgresStaffInvitationProposalCommands:
                     .mappings()
                     .all()
                 )
-                return tuple(StaffInvitationProposal(**dict(row)) for row in rows)
+                return tuple(_proposal(row) for row in rows)
         except DBAPIError as exc:
             _db_error(exc)
 
@@ -288,6 +325,7 @@ class PostgresStaffInvitationProposalCommands:
                 "revision": command.expected_revision,
                 "hours": command.expires_in_hours,
                 "provenance": provenance,
+                **({"delivery": "link"} if command.delivery == "link" else {}),
             },
         )
         replay = await self._precheck(
@@ -306,8 +344,17 @@ class PostgresStaffInvitationProposalCommands:
             NAMESPACE_URL,
             f"staff-invitation-proposal-approval:{actor.organization_id}:{command.proposal_id}",
         )
-        staged = await self._invitations.stage_invitation_secret(
-            invitation_id, command.expires_in_hours
+        link = (
+            self._invitations.shareable_proof(invitation_id, command.expires_in_hours)
+            if command.delivery == "link"
+            else None
+        )
+        staged = (
+            None
+            if link is not None
+            else await self._invitations.stage_invitation_secret(
+                invitation_id, command.expires_in_hours
+            )
         )
         try:
             async with actor_transaction(self._sessions, actor) as session:
@@ -324,6 +371,12 @@ class PostgresStaffInvitationProposalCommands:
                     return await self._view(session, command.proposal_id)
                 current = await self._lock(session, command.proposal_id)
                 _validate_pending(current, command.expected_revision)
+                if current.email is None and link is None:
+                    raise StaffMembershipInputInvalid(
+                        "This proposal has no email; approve it with delivery=link"
+                    )
+                # The approving HUMAN is the inviter: the row guard checks the intended
+                # role against the approver's own delegable ceiling.
                 await self._invitations.insert_staged_invitation(
                     session,
                     actor,
@@ -332,6 +385,9 @@ class PostgresStaffInvitationProposalCommands:
                     provenance=provenance,
                     staged=staged,
                     idempotency_id=idem,
+                    shareable=link,
+                    recipient_phone_e164=current.recipient_phone_e164,
+                    intended_capabilities=current.intended_capabilities,
                 )
                 await session.execute(
                     text("""UPDATE request_engine.staff_invitation_proposals
@@ -362,7 +418,13 @@ class PostgresStaffInvitationProposalCommands:
                     idem,
                     {"proposal_id": str(command.proposal_id), "invitation_id": str(invitation_id)},
                 )
-                return await self._view(session, command.proposal_id)
+                decided = await self._view(session, command.proposal_id)
+                if link is None:
+                    return decided
+                token, url = self._invitations.acceptance_link(invitation_id, link)
+                return replace(
+                    decided, invitation_acceptance_token=token, invitation_acceptance_url=url
+                )
         except DBAPIError as exc:
             _db_error(exc)
 
@@ -496,7 +558,7 @@ class PostgresStaffInvitationProposalCommands:
         )
         if row is None:
             raise StaffMembershipNotFound("Proposal unavailable")
-        return StaffInvitationProposal(**dict(row))
+        return _proposal(row)
 
     async def _audit(
         self,

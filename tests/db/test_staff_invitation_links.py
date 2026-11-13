@@ -9,7 +9,7 @@ secret backend is doubled; DB, idempotency and native recipient auth are real.
 """
 
 import hashlib
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID, uuid4
@@ -80,7 +80,14 @@ def _world(conn: PgConnection) -> tuple[ActorContext, UUID]:
         "SELECT identity_authority_id FROM request_engine.identity_bindings WHERE id=%s", (binding,)
     ).fetchone()
     assert row is not None
-    return ActorContext(org, principal, frozenset({"staff.invite", "staff.read"})), row[0]
+    # Freshly authenticated: staff.invite requires recent authentication (ADR 0023).
+    actor = ActorContext(
+        org,
+        principal,
+        frozenset({"staff.invite", "staff.read"}),
+        authenticated_at=datetime.now(UTC),
+    )
+    return actor, row[0]
 
 
 def _app(

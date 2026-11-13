@@ -158,6 +158,7 @@ uv run pytest \
   tests/db/test_staff_invitation_delivery.py \
   tests/db/test_staff_invitation_proposals.py \
   tests/db/test_staff_invitation_links.py \
+  tests/db/test_staff_invitation_roles.py \
   tests/db/test_staff_representation_delegation.py \
   tests/db/test_party_third_party_authority.py \
   tests/db/test_holder_secretary_authority.py \
@@ -188,6 +189,7 @@ uv run pytest \
   tests/db/test_webauthn_persistence.py \
   tests/db/test_webauthn_concurrency.py \
   tests/db/test_webauthn_challenge_retention.py \
+  tests/db/test_webauthn_action_proofs.py \
   -q -m postgres --tb=short --durations=20 \
   --junitxml="$ARTIFACT_DIR/principal-authority.xml"
 
