@@ -61,6 +61,10 @@ def require_recent_authentication(
         raise RecoveryCompletionRequired(
             "complete account recovery and sign in before using sensitive authority"
         )
+    # ADR 0027: a WhatsApp code proves control of a phone number, not of a credential; it is
+    # never a recent proof (confirm with a passkey first).
+    if actor.authentication_assurance is AuthenticationAssurance.OUT_OF_BAND:
+        raise ReauthenticationRequired("recent reauthentication is required")
     authenticated_at = actor.authenticated_at
     if authenticated_at is None or authenticated_at.tzinfo is None:
         raise ReauthenticationRequired("recent reauthentication is required")

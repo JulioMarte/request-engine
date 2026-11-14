@@ -22,6 +22,7 @@ from sqlalchemy import text
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.native_webauthn_action import ActionChallengeScope
 from request_engine.platform.security.native_webauthn_auth import (
+    SessionPasskeyRegistration,
     WebAuthnChallengeScope,
     WebAuthnCredentialRecord,
 )
@@ -211,6 +212,67 @@ class PostgresWebAuthnStore:
                 },
             )
         return value is True
+
+    async def finalize_session_registration(
+        self,
+        *,
+        session_id: UUID,
+        cooldown_seconds: int,
+        challenge_digest: bytes,
+        credential_row_id: UUID,
+        credential_id: bytes,
+        public_key: bytes,
+        sign_count: int,
+        aaguid: str,
+        backup_eligible: bool,
+        backup_state: bool,
+        user_verified: bool,
+        rp_id: str | None = None,
+        friendly_name: str | None = None,
+    ) -> SessionPasskeyRegistration | None:
+        async with self._session_factory() as session, session.begin():
+            row = (
+                (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT registered, action_proofs_from
+                              FROM request_auth.register_session_webauthn_credential(
+                                  :session_id, :cooldown_seconds, :challenge_digest,
+                                  :credential_row_id, :credential_id, :public_key,
+                                  :sign_count, :aaguid, :backup_eligible, :backup_state,
+                                  :user_verified, :rp_id, :friendly_name
+                              )
+                            """
+                        ),
+                        {
+                            "session_id": session_id,
+                            "cooldown_seconds": cooldown_seconds,
+                            "challenge_digest": challenge_digest,
+                            "credential_row_id": credential_row_id,
+                            "credential_id": credential_id,
+                            "public_key": public_key,
+                            "sign_count": sign_count,
+                            "aaguid": aaguid,
+                            "backup_eligible": backup_eligible,
+                            "backup_state": backup_state,
+                            "user_verified": user_verified,
+                            "rp_id": rp_id,
+                            "friendly_name": friendly_name,
+                        },
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        if row["registered"] is not True:
+            return None
+        waits_until = row["action_proofs_from"]
+        return SessionPasskeyRegistration(
+            action_proofs_from=(
+                None if waits_until is None else _timestamp(waits_until, "passkey approvals start")
+            )
+        )
 
     async def finalize_authentication(
         self,
@@ -405,7 +467,8 @@ class PostgresWebAuthnStore:
                     await session.execute(
                         text(
                             "SELECT id, friendly_name, rp_id, created_at, last_used_at,"
-                            " backup_eligible, backup_state, signed_in_with, revocable"
+                            " backup_eligible, backup_state, signed_in_with, revocable,"
+                            " action_proofs_from"
                             " FROM request_auth.read_own_webauthn_credentials(:session_id)"
                         ),
                         {"session_id": session_id},
@@ -429,6 +492,11 @@ class PostgresWebAuthnStore:
                 backup_state=bool(row["backup_state"]),
                 signed_in_with=bool(row["signed_in_with"]),
                 revocable=bool(row["revocable"]),
+                action_proofs_from=(
+                    None
+                    if row["action_proofs_from"] is None
+                    else _timestamp(row["action_proofs_from"], "passkey approvals start")
+                ),
             )
             for row in rows
         )

@@ -20,6 +20,7 @@ class WorkerCycleReport:
     recovery_sweep: tuple[WorkerItemOutcome, ...] = ()
     identity_recovery_delivery: tuple[WorkerItemOutcome, ...] = ()
     native_recovery_delivery: tuple[WorkerItemOutcome, ...] = ()
+    native_auth_whatsapp_delivery: tuple[WorkerItemOutcome, ...] = ()
     platform_configuration_invalidation: tuple[WorkerItemOutcome, ...] = ()
     queue_day: tuple[WorkerItemOutcome, ...] = ()
 
@@ -38,6 +39,7 @@ class WorkerProcess:
         recovery_sweep: WorkerRuntime | None = None,
         identity_recovery_delivery: WorkerRuntime | None = None,
         native_recovery_delivery: WorkerRuntime | None = None,
+        native_auth_whatsapp_delivery: WorkerRuntime | None = None,
         platform_configuration_invalidation: WorkerRuntime | None = None,
         queue_day: WorkerRuntime | None = None,
     ) -> None:
@@ -54,6 +56,8 @@ class WorkerProcess:
             self._runtimes["identity_recovery_delivery"] = identity_recovery_delivery
         if native_recovery_delivery is not None:
             self._runtimes["native_recovery_delivery"] = native_recovery_delivery
+        if native_auth_whatsapp_delivery is not None:
+            self._runtimes["native_auth_whatsapp_delivery"] = native_auth_whatsapp_delivery
         if platform_configuration_invalidation is not None:
             self._runtimes["platform_configuration_invalidation"] = (
                 platform_configuration_invalidation
@@ -74,6 +78,7 @@ class WorkerProcess:
             recovery_sweep=outcomes.get("recovery_sweep", ()),
             identity_recovery_delivery=outcomes.get("identity_recovery_delivery", ()),
             native_recovery_delivery=outcomes.get("native_recovery_delivery", ()),
+            native_auth_whatsapp_delivery=outcomes.get("native_auth_whatsapp_delivery", ()),
             platform_configuration_invalidation=outcomes.get(
                 "platform_configuration_invalidation", ()
             ),

@@ -48,6 +48,10 @@ PRIVATE_GLOBAL_TABLES = {
     "webauthn_credential_facts",
     # 0049 (ADR 0026): session-less passkey ceremonies (digests only), definer writes only.
     "native_passkey_enrollments",
+    # 0050 (ADR 0027): WhatsApp sign-in code challenges (HMAC digest only) and platform
+    # WhatsApp deliveries of native authentication; definer access only.
+    "native_sign_in_code_challenges",
+    "native_auth_whatsapp_deliveries",
     # 0045/0047 (ADR 0023/0024): action-bound passkey proofs, definer writes only. The
     # table predates this entry; the contract was red on it before ADR 0026.
     "webauthn_action_proofs",

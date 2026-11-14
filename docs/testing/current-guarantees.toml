@@ -731,6 +731,27 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-SIGN-IN-CODE-001"
+statement = "POST /auth/native/sign-in-code:start always answers 202 with an empty no-store body (unknown account, non-phone handle, Platform Owner, per-account limit or unavailable delivery alike); only a malformed body is 422 and an unconfigured deployment 503. For an active native identity whose login handle is 8-15 digits, PostgreSQL opens one challenge (5 minutes, 5 attempts, single use, a new one supersedes the open one and cancels its pending delivery) at most once per 30 seconds and six times per hour per identity. The six-digit code is minted by the worker from the OS CSPRNG immediately before delivery; only HMAC-SHA256(deployment key, handle, code) is ever stored, never the code (the delivery row cannot hold a code key); a worker retry withdraws the previous digest and mints a new code, and a stale fence or closed challenge sends nothing. Delivery is a platform webhook handoff (scope platform, organization_id and contact_point_id null, template_key auth.sign_in_code) to +<login_handle> (ADR 0027)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-SIGN-IN-CODE-SESSION-001"
+statement = "POST /auth/native/sessions:sign-in-code turns the open, unexpired, matching code into one session anchored to the consumed challenge with methods [sign_in_code], assurance out_of_band and user_verified false; wrong, expired, used, exhausted or unknown codes and unknown accounts are the same 401, failures are committed and the fifth ends the challenge. An out-of-band session satisfies no step-up requirement and is never a recent proof: staff authority, staff invitations, platform authority, passkey rename/removal, recovery settings and every operation guarded by recent authentication refuse it (Python guards and the PostgreSQL passkey-management backstops) until a passkey step-up or action proof by a non-cooling credential re-proves the session. It cannot create organizations or accept staff invitations (no credential anchor) (ADR 0027)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-SIGN-IN-CODE-PASSKEY-COOLDOWN-001"
+statement = "A passkey registered from a session that proved only a sign-in code gets action_proofs_from = now + REQUEST_ENGINE_NATIVE_RECOVERY_COOLDOWN_HOURS (whether or not the identity had other passkeys), exposed in the passkey list and the registration response; before then PostgreSQL refuses it in finalize_webauthn_action_proof and finalize_webauthn_step_up, and a session signed in with it is not freshness-eligible until re-proven by another credential. Registering it queues auth.passkey_added (no secret values) to +<login_handle> (ADR 0027)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"

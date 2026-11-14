@@ -25,6 +25,25 @@ _PASSKEY_ENROLLMENT_TAIL = (
 )
 
 REVIEWED_APP_EXECUTE_ALLOWLIST = {
+    # 0050 (ADR 0027): neutral WhatsApp sign-in code start, its redemption into an
+    # out-of-band session (HMAC digest only, failures committed) and the session-bound
+    # passkey registration that applies the code-session cool-down.
+    (
+        "request_auth.start_native_sign_in_code(p_identity_authority_id uuid, "
+        "p_login_handle text, p_challenge_id uuid, p_delivery_id uuid)"
+    ),
+    (
+        "request_auth.redeem_native_sign_in_code(p_identity_authority_id uuid, "
+        "p_login_handle text, p_code_digest bytea, p_session_id uuid, p_token_digest bytea, "
+        "p_token_fingerprint text, p_session_expires_at timestamp with time zone)"
+    ),
+    (
+        "request_auth.register_session_webauthn_credential(p_session_id uuid, "
+        "p_cooldown_seconds integer, p_challenge_digest bytea, p_credential_row_id uuid, "
+        "p_credential_id_bytes bytea, p_public_key bytea, p_sign_count bigint, p_aaguid text, "
+        "p_backup_eligible boolean, p_backup_state boolean, p_user_verified boolean, "
+        "p_rp_id text, p_friendly_name text)"
+    ),
     # 0049 (ADR 0026): session-less passkey ceremonies bound to one invitation or
     # recovery proof (digests only), their three atomic completions, the neutral
     # recovery request by verified email and the own sign-in-methods read.

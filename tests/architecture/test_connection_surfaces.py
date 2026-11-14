@@ -34,6 +34,9 @@ ENTRYPOINT_ALLOWED_PYTHON = {
     # platform identity trust boundary as native_auth.py, split out for locality. It
     # carries no business transport (invitation-bound enrollment lives in tenancy/api).
     "native_passkey_recovery.py",
+    # Native sign-in on a new device with a WhatsApp code (ADR 0027): same platform
+    # identity trust boundary as native_auth.py; no business transport.
+    "native_sign_in_code.py",
     "native_runtime.py",
     # MCP transport projection of the authorized operation catalog (ADR 0018). It
     # owns no business transport: tools re-enter the owner operations over HTTP.

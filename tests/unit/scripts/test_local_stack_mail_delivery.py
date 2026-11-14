@@ -3,7 +3,8 @@
 Defects these checks catch: a published port bound to every interface (the
 Mailpit inbox holds live invitation links), a floating/unpinned provider image
 drifting from the CI e2e platform, plain SMTP pointed at anything other than the
-in-network Mailpit sink, a non-loopback HTTP acceptance URL, an unfenced worker
+in-network Mailpit sink (email itself is off unless RE_DEV_MAIL_ENABLED is set,
+ADR 0027), a non-loopback HTTP acceptance URL, an unfenced worker
 outside this dev compose file, and an older stack env file breaking
 `status`/`down` once new required interpolations exist.
 """
@@ -60,7 +61,12 @@ def test_invitations_are_staged_by_api_and_sent_by_worker_to_mailpit_only() -> N
         assert environment["REQUEST_ENGINE_STAFF_INVITATION_ACCEPT_URL"] == accept
     # HTTP never resolves SMTP; the worker owns transport.
     assert not any(key.startswith("REQUEST_ENGINE_SMTP_") for key in api)
-    assert worker["REQUEST_ENGINE_SMTP_HOST"] == "mailpit"
+    # ADR 0027: email is off unless RE_DEV_MAIL_ENABLED is set, and even then the only
+    # possible host/sender is the in-network Mailpit sink (never an arbitrary relay).
+    assert worker["REQUEST_ENGINE_SMTP_HOST"] == "${RE_DEV_MAIL_ENABLED:+mailpit}"
+    assert worker["REQUEST_ENGINE_SMTP_SENDER"] == (
+        "${RE_DEV_MAIL_ENABLED:+request-engine-dev@example.invalid}"
+    )
     assert worker["REQUEST_ENGINE_SMTP_PORT"] == "1025"
     assert worker["REQUEST_ENGINE_SMTP_STARTTLS"] == "false"
     assert worker["REQUEST_ENGINE_SMTP_SSL"] == "false"

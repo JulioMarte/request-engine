@@ -232,6 +232,10 @@ def _authority_id(subject: AuthenticatedSubject) -> UUID:
 
 
 def _authenticated_at(subject: AuthenticatedSubject) -> datetime | None:
+    # ADR 0027: a proof that may never count as recent is no freshness basis at all, so
+    # every recent-authentication guard fails closed for it.
+    if subject.metadata.get("freshness_eligible") == "false":
+        return None
     value = subject.metadata.get("authenticated_at")
     if value is None:
         return None

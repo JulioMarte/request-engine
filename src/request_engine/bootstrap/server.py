@@ -119,6 +119,11 @@ def create_app() -> FastAPI:
         webauthn_decoy_key=settings.webauthn_decoy_key.get_secret_value().encode(),
         native_recovery_messenger=native_recovery_messenger,
         native_recovery_cooldown=timedelta(hours=settings.native_recovery_cooldown_hours),
+        native_sign_in_code_key=(
+            None
+            if settings.native_sign_in_code_key is None
+            else settings.native_sign_in_code_key.get_secret_value().encode()
+        ),
         slot_offer_ports=QueueSlotOfferHttpPorts(
             capacity=CapacitySafeSlotOfferCapacity(),
             notification=PostgresSlotOfferNotificationIntent(),

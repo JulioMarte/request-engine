@@ -57,6 +57,8 @@ _SECRET_KEYS = (
     "RE_DEV_APPOINTMENT_SIGNING_KEY",
     "RE_DEV_FINGERPRINT_KEY",
     "RE_DEV_WEBAUTHN_DECOY_KEY",
+    # ADR 0027: HMAC key of WhatsApp sign-in codes (api, control-plane, worker).
+    "RE_DEV_NATIVE_SIGN_IN_CODE_KEY",
     "RE_DEV_CONSOLE_SESSION_SECRET",
     # Root token of the memory-backed dev-mode OpenBao; never a real credential.
     "RE_DEV_OPENBAO_ROOT_TOKEN",

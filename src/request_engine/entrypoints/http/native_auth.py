@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -18,6 +19,7 @@ from request_engine.entrypoints.http.native_auth_errors import (
 from request_engine.entrypoints.http.native_passkey_recovery import (
     register_passkey_recovery_routes,
 )
+from request_engine.entrypoints.http.native_sign_in_code import register_sign_in_code_routes
 from request_engine.platform.db.passkey_enrollment_store import PostgresPasskeyEnrollmentStore
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.security.assurance import AuthenticationAssurance
@@ -57,6 +59,7 @@ from request_engine.platform.security.native_session import (
     NativeSessionAuthenticator,
     NativeSessionEvidence,
 )
+from request_engine.platform.security.native_sign_in_code import NativeSignInCodeService
 from request_engine.platform.security.native_webauthn_auth import (
     NativeWebAuthnAuthService,
     WebAuthnCeremonyError,
@@ -167,6 +170,14 @@ class NativeSessionCurrentView(BaseModel):
     user_verified: bool
     recovery_derived: bool
     recovery_restricted: bool
+    freshness_eligible: bool = Field(
+        default=True,
+        description=(
+            "ADR 0027: false when this session's last proof can never count as a recent "
+            "confirmation (opened with a WhatsApp code, or with a passkey still in its "
+            "waiting period). Confirm with another passkey (step-up) first."
+        ),
+    )
 
 
 class NativeRecoveryReadinessView(BaseModel):
@@ -261,6 +272,14 @@ class NativeWebAuthnCredentialView(BaseModel):
     revocable: bool = Field(
         description="False when it is the last passkey of an account without a password."
     )
+    action_proofs_from: datetime | None = Field(
+        default=None,
+        description=(
+            "ADR 0027: this passkey was added from a session opened with a WhatsApp code; it "
+            "signs in normally but cannot approve actions (action proofs, step-up, recent "
+            "confirmation) before this time. Null: no waiting period."
+        ),
+    )
 
 
 class NativeWebAuthnCredentialListView(BaseModel):
@@ -281,6 +300,14 @@ class NativeWebAuthnCredentialRevokedView(BaseModel):
 
 class NativeWebAuthnRegistrationView(BaseModel):
     credential_id: UUID
+    action_proofs_from: datetime | None = Field(
+        default=None,
+        description=(
+            "ADR 0027: set when this session was opened with a WhatsApp code only. The new "
+            "passkey signs in at once but cannot approve actions or step up before this time, "
+            "and a «new access added» WhatsApp notice is queued to the account's number."
+        ),
+    )
 
 
 class NativeRecoveryCodesView(BaseModel):
@@ -341,6 +368,7 @@ def create_native_auth_router(
     passkey_enrollment: NativePasskeyEnrollmentService | None = None,
     passkey_store: PostgresPasskeyEnrollmentStore | None = None,
     recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
+    sign_in_codes: NativeSignInCodeService | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/auth/native", tags=["Native authentication"])
 
@@ -518,6 +546,7 @@ def create_native_auth_router(
             user_verified=subject.metadata["user_verified"] == "true",
             recovery_derived=subject.metadata["recovery_derived"] == "true",
             recovery_restricted=subject.metadata.get("recovery_restricted") == "true",
+            freshness_eligible=subject.metadata.get("freshness_eligible") != "false",
         )
 
     async def read_recovery_readiness(
@@ -732,6 +761,7 @@ def create_native_auth_router(
     ) -> NativeWebAuthnRegistrationView | JSONResponse:
         assert webauthn_auth is not None
         raw_token = bearer_token(request)
+        parsed = parse_opaque_token(raw_token)
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
         native_identity_id = UUID(subject.subject_id)
         if payload.friendly_name is not None:
@@ -742,15 +772,19 @@ def create_native_auth_router(
         else:
             friendly_name = passkey_label_from_user_agent(request.headers.get("user-agent"))
         try:
-            credential_id = await webauthn_auth.complete_registration(
+            registered = await webauthn_auth.complete_session_registration(
                 credential=payload.credential,
+                session_id=parsed.token_id,
                 native_identity_id=native_identity_id,
                 friendly_name=friendly_name,
             )
         except (WebAuthnCeremonyError, WebAuthnInputError) as exc:
             raise CredentialInvalid("native WebAuthn registration was rejected") from exc
         _prevent_secret_caching(response)
-        return NativeWebAuthnRegistrationView(credential_id=credential_id)
+        return NativeWebAuthnRegistrationView(
+            credential_id=registered.credential_row_id,
+            action_proofs_from=registered.action_proofs_from,
+        )
 
     async def list_own_passkeys(
         request: Request, response: Response
@@ -772,6 +806,7 @@ def create_native_auth_router(
                     synced=row.backup_state,
                     current_session=row.signed_in_with,
                     revocable=row.revocable,
+                    action_proofs_from=row.action_proofs_from,
                 )
                 for row in rows
             ]
@@ -1206,6 +1241,10 @@ def create_native_auth_router(
                 "was possible."
             ),
         )
+    # ADR 0027: passwordless sign-in on a new device with a code sent to WhatsApp.
+    register_sign_in_code_routes(
+        router, identity_authority_id=identity_authority_id, service=sign_in_codes
+    )
     # ADR 0026: recovery by email that ends in a new passkey (never forced codes).
     register_passkey_recovery_routes(
         router,
@@ -1295,6 +1334,13 @@ def _register_webauthn_routes(
         response_model=NativeWebAuthnRegistrationView,
         status_code=status.HTTP_201_CREATED,
         summary="Verify and store a passkey for the current native identity",
+        description=(
+            "The session must still be active. ADR 0027: when the session was opened with a "
+            "WhatsApp sign-in code and nothing else was proven, the passkey is stored with "
+            "action_proofs_from = now + REQUEST_ENGINE_NATIVE_RECOVERY_COOLDOWN_HOURS: it "
+            "signs in normally but cannot sign action proofs, step up or count as a recent "
+            "confirmation before then, and auth.passkey_added is queued to WhatsApp."
+        ),
         responses={
             401: {"model": ErrorEnvelope, "description": "Session or ceremony is invalid"},
             422: {"model": ErrorEnvelope, "description": "Invalid WebAuthn input"},
@@ -1477,6 +1523,8 @@ def _require_recent_phishing_resistant_subject(subject: AuthenticatedSubject) ->
             "recent phishing-resistant authentication is required"
         )
     raw_authenticated_at = subject.metadata.get("authenticated_at")
+    if subject.metadata.get("freshness_eligible") == "false":
+        raw_authenticated_at = None
     if raw_authenticated_at is None:
         raise RecentAuthenticationRequired("recent strong authentication is required")
     try:
@@ -1504,10 +1552,7 @@ def _require_recent_admin_subject(subject: AuthenticatedSubject) -> None:
         assurance = AuthenticationAssurance(metadata.get("authentication_assurance"))
     except ValueError:
         assurance = None
-    try:
-        authenticated_at = datetime.fromisoformat(metadata.get("authenticated_at", ""))
-    except ValueError:
-        authenticated_at = None
+    authenticated_at = _freshness_basis(metadata)
     require_recent_admin_authentication(
         _NativeSubjectFreshness(
             authentication_assurance=assurance,
@@ -1528,10 +1573,7 @@ def _require_recent_native_subject(subject: AuthenticatedSubject) -> None:
         assurance = AuthenticationAssurance(metadata.get("authentication_assurance"))
     except ValueError:
         assurance = None
-    try:
-        authenticated_at = datetime.fromisoformat(metadata.get("authenticated_at", ""))
-    except ValueError:
-        authenticated_at = None
+    authenticated_at = _freshness_basis(metadata)
     require_recent_authentication(
         _NativeSubjectFreshness(
             authentication_assurance=assurance,
@@ -1542,6 +1584,17 @@ def _require_recent_native_subject(subject: AuthenticatedSubject) -> None:
         ),
         now=datetime.now(UTC),
     )
+
+
+def _freshness_basis(metadata: Mapping[str, str]) -> datetime | None:
+    """The proof time that may count as recent; None when it never may (ADR 0027)."""
+
+    if metadata.get("freshness_eligible") == "false":
+        return None
+    try:
+        return datetime.fromisoformat(metadata.get("authenticated_at", ""))
+    except ValueError:
+        return None
 
 
 def _prevent_secret_caching(response: Response) -> None:

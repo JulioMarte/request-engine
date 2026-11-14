@@ -62,6 +62,9 @@ class _ChallengeOwnerStore:
     async def finalize_registration(self, **_: object) -> bool:
         raise AssertionError("finalize_registration must not be called")
 
+    async def finalize_session_registration(self, **_: object) -> None:
+        raise AssertionError("finalize_session_registration must not be called")
+
     async def finalize_authentication(self, **_: object) -> bool:
         raise AssertionError("finalize_authentication must not be called")
 

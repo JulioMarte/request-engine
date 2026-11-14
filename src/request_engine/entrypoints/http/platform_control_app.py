@@ -55,6 +55,7 @@ from request_engine.platform.db.instance_setup_store import PostgresInstanceSetu
 from request_engine.platform.db.native_recovery_address_store import (
     PostgresNativeRecoveryAddressStore,
 )
+from request_engine.platform.db.native_sign_in_code_store import PostgresSignInCodeStore
 from request_engine.platform.db.recovery_code_store import PostgresRecoveryCodeStore
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.db.webauthn_store import PostgresWebAuthnStore
@@ -69,6 +70,10 @@ from request_engine.platform.security.instance_setup import InstanceSetupService
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressService,
     NativeRecoveryMessenger,
+)
+from request_engine.platform.security.native_sign_in_code import (
+    NativeSignInCodeService,
+    SignInCodeKey,
 )
 from request_engine.platform.security.native_webauthn_action import (
     NativeWebAuthnActionProofService,
@@ -109,6 +114,7 @@ def create_platform_control_app(
     webauthn_decoy_key: bytes | None = None,
     account_invitation_mailer: AccountInvitationMailer | None = None,
     native_recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
+    native_sign_in_code_key: bytes | None = None,
 ) -> FastAPI:
     """Explicit private control-plane composition; caller owns pool lifecycles."""
     runtime = build_native_auth_runtime(
@@ -121,6 +127,7 @@ def create_platform_control_app(
     webauthn_auth = NativeWebAuthnAuthService(
         policy=webauthn_policy or _DEFAULT_WEBAUTHN_POLICY,
         store=webauthn_store,
+        code_session_passkey_cooldown=native_recovery_cooldown,
     )
     webauthn_login = NativeWebAuthnLoginService(
         webauthn=webauthn_auth,
@@ -167,6 +174,14 @@ def create_platform_control_app(
             ),
             allow_identity_enrollment=False,
             recovery_cooldown=native_recovery_cooldown,
+            sign_in_codes=NativeSignInCodeService(
+                store=PostgresSignInCodeStore(auth_session_factory),
+                key=(
+                    None
+                    if native_sign_in_code_key is None
+                    else SignInCodeKey(native_sign_in_code_key)
+                ),
+            ),
         )
     )
     install_native_platform_provisioning_http(

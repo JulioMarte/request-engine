@@ -8,6 +8,9 @@ from request_engine.bootstrap.communication_providers import (
     build_communication_delivery_providers,
     build_communication_provider_event_handlers,
 )
+from request_engine.bootstrap.native_auth_whatsapp_delivery_worker import (
+    build_native_auth_whatsapp_delivery_worker,
+)
 from request_engine.bootstrap.native_recovery_delivery_worker import (
     build_native_recovery_delivery_worker,
 )
@@ -133,6 +136,7 @@ from request_engine.platform.db.session import (
     create_session_factory,
 )
 from request_engine.platform.observability.p7_metrics import P7OperationalMetrics
+from request_engine.platform.security.native_sign_in_code import SignInCodeKey
 
 WEBHOOK_BASE_URL_ENV = "REQUEST_ENGINE_WEBHOOK_BASE_URL"
 WEBHOOK_AUTH_HEADER_ENV = "REQUEST_ENGINE_WEBHOOK_AUTH_HEADER"
@@ -143,6 +147,9 @@ WORKER_DATABASE_URL_ENV = "REQUEST_ENGINE_WORKER_DATABASE_URL"
 APP_DATABASE_URL_ENV = "REQUEST_ENGINE_APP_DATABASE_URL"
 WORKER_PRINCIPAL_ID_ENV = "REQUEST_ENGINE_WORKER_PRINCIPAL_ID"
 OUTBOX_PUBLISHER_FACTORY_ENV = "REQUEST_ENGINE_OUTBOX_PUBLISHER_FACTORY"
+# ADR 0027: same secret as the API/control plane (>= 32 bytes). Unset = WhatsApp
+# sign-in codes are never minted or delivered by this worker.
+SIGN_IN_CODE_KEY_ENV = "REQUEST_ENGINE_NATIVE_SIGN_IN_CODE_KEY"
 
 
 def _required_env(name: str) -> str:
@@ -169,6 +176,16 @@ def _webhook_allow_insecure_loopback() -> bool:
     if raw != "true":
         raise RuntimeError(f"{WEBHOOK_ALLOW_INSECURE_LOOPBACK_ENV} must be 'true' or 'false'")
     return True
+
+
+def _sign_in_code_key() -> SignInCodeKey | None:
+    raw = os.environ.get(SIGN_IN_CODE_KEY_ENV)
+    if not raw:
+        return None
+    try:
+        return SignInCodeKey(raw.encode())
+    except ValueError as exc:
+        raise RuntimeError(f"{SIGN_IN_CODE_KEY_ENV} must contain at least 32 bytes") from exc
 
 
 def _outbox_publisher() -> OutboxPublisher:
@@ -268,6 +285,12 @@ def create_worker() -> WorkerProcess:
         if delivery is not None
         else None
     )
+    sign_in_code_key = _sign_in_code_key()
+    native_auth_whatsapp_delivery = (
+        build_native_auth_whatsapp_delivery_worker(worker_sessions, providers, sign_in_code_key)
+        if sign_in_code_key is not None
+        else None
+    )
     return build_worker_process(
         worker_session_factory=worker_sessions,
         domain_session_factory=domain_sessions,
@@ -333,6 +356,7 @@ def create_worker() -> WorkerProcess:
         ),
         identity_recovery_delivery=identity_recovery_delivery,
         native_recovery_delivery=native_recovery_delivery,
+        native_auth_whatsapp_delivery=native_auth_whatsapp_delivery,
         staff_invitation_secret_delivery=invitation_delivery,
         platform_configuration_invalidation=platform_configuration_invalidation,
     )

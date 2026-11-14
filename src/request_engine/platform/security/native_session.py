@@ -77,7 +77,8 @@ class NativeSessionEvidence:
 class NativeSessionSnapshot:
     """Method-neutral durable session facts read through the auth boundary.
 
-    Exactly one initial authenticator is present (password or WebAuthn) and its
+    Exactly one initial authenticator is present (password, WebAuthn or, ADR 0027, a
+    consumed WhatsApp sign-in code) and its
     current status is exposed so the authenticator can fail closed if it is
     revoked. Assurance is the assurance actually achieved by the ceremony, not a
     value derived from the mere presence of a credential row.
@@ -105,13 +106,23 @@ class NativeSessionSnapshot:
     created_at: datetime
     last_seen_at: datetime | None
     authenticated_at: datetime
+    # ADR 0027: the consumed WhatsApp sign-in code that anchors a code session.
+    sign_in_code_challenge_id: UUID | None = None
+    # ADR 0027: False when the last proof must never count as recent (code-only session,
+    # or signed in with a passkey that is still cooling down and not re-proven since).
+    freshness_eligible: bool = True
 
     def __post_init__(self) -> None:
         if self.session_epoch <= 0 or self.current_session_epoch <= 0:
             raise ValueError("session epochs must be positive")
         if self.expires_at.tzinfo is None:
             raise ValueError("expires_at must be timezone-aware")
-        if (self.password_credential_id is None) == (self.webauthn_credential_id is None):
+        anchors = (
+            self.password_credential_id,
+            self.webauthn_credential_id,
+            self.sign_in_code_challenge_id,
+        )
+        if sum(anchor is not None for anchor in anchors) != 1:
             raise ValueError("exactly one initial authenticator is required")
         if not self.authentication_methods:
             raise ValueError("authentication_methods cannot be empty")
@@ -133,8 +144,10 @@ class NativeSessionSnapshot:
     def initial_credential_id(self) -> UUID:
         if self.password_credential_id is not None:
             return self.password_credential_id
-        assert self.webauthn_credential_id is not None
-        return self.webauthn_credential_id
+        if self.webauthn_credential_id is not None:
+            return self.webauthn_credential_id
+        assert self.sign_in_code_challenge_id is not None
+        return self.sign_in_code_challenge_id
 
 
 class NativeSessionReader(Protocol):
@@ -214,6 +227,7 @@ class NativeSessionAuthenticator:
                 "user_verified": "true" if session.user_verified else "false",
                 "recovery_derived": "true" if session.recovery_derived else "false",
                 "recovery_restricted": ("true" if session.recovery_restricted else "false"),
+                "freshness_eligible": "true" if session.freshness_eligible else "false",
             },
         )
 

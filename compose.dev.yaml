@@ -91,6 +91,9 @@ services:
       REQUEST_ENGINE_APPOINTMENT_OPTION_SIGNING_KEY: ${RE_DEV_APPOINTMENT_SIGNING_KEY:?}
       REQUEST_ENGINE_IDENTITY_EXCHANGE_FINGERPRINT_KEY: ${RE_DEV_FINGERPRINT_KEY:?}
       REQUEST_ENGINE_WEBAUTHN_DECOY_KEY: ${RE_DEV_WEBAUTHN_DECOY_KEY:?}
+      # ADR 0027: HMAC key of WhatsApp sign-in codes; the same value in api,
+      # control-plane and worker.
+      REQUEST_ENGINE_NATIVE_SIGN_IN_CODE_KEY: ${RE_DEV_NATIVE_SIGN_IN_CODE_KEY:?}
       REQUEST_ENGINE_WEBAUTHN_RP_ID: localhost
       REQUEST_ENGINE_WEBAUTHN_ALLOWED_ORIGINS: http://localhost:${RE_DEV_CONSOLE_PORT:?},${RE_DEV_APP_ORIGINS:-http://localhost:5173,http://localhost:8788}
       # ADR 0024: explicit origin=rp_id map; each browser origin uses its own relying
@@ -119,6 +122,9 @@ services:
       REQUEST_ENGINE_PLATFORM_CONTROL_DATABASE_URL: postgresql+psycopg://re_dev_control:${RE_DEV_CONTROL_PASSWORD:?}@postgres:5432/request_engine
       REQUEST_ENGINE_NATIVE_IDENTITY_AUTHORITY_ID: ${RE_DEV_NATIVE_AUTHORITY_ID:-}
       REQUEST_ENGINE_WEBAUTHN_DECOY_KEY: ${RE_DEV_WEBAUTHN_DECOY_KEY:?}
+      # ADR 0027: HMAC key of WhatsApp sign-in codes; the same value in api,
+      # control-plane and worker.
+      REQUEST_ENGINE_NATIVE_SIGN_IN_CODE_KEY: ${RE_DEV_NATIVE_SIGN_IN_CODE_KEY:?}
       # Passkeys are created in the browser at the console origin.
       REQUEST_ENGINE_WEBAUTHN_RP_ID: localhost
       REQUEST_ENGINE_WEBAUTHN_ALLOWED_ORIGINS: http://localhost:${RE_DEV_CONSOLE_PORT:?},${RE_DEV_APP_ORIGINS:-http://localhost:5173,http://localhost:8788}
@@ -130,9 +136,13 @@ services:
       # Mailpit capture inbox. Dev-only; production keeps outbound effects fenced.
       REQUEST_ENGINE_ACCOUNT_INVITATION_ACCEPT_URL: ${RE_DEV_ACCOUNT_INVITATION_ACCEPT_URL:-http://localhost:5173/account-invitations}
       REQUEST_ENGINE_OUTBOUND_FENCED: "false"
-      REQUEST_ENGINE_SMTP_HOST: mailpit
+      # Email delivery is OFF by default (owner decision 2026-11-14, ADR 0027): without a
+      # host and sender there is no bootstrap SMTP. Re-enable with RE_DEV_MAIL_ENABLED=true
+      # in the stack env file (host/sender become the in-network Mailpit sink, never
+      # anything else), then recreate control-plane and worker.
+      REQUEST_ENGINE_SMTP_HOST: ${RE_DEV_MAIL_ENABLED:+mailpit}
       REQUEST_ENGINE_SMTP_PORT: "1025"
-      REQUEST_ENGINE_SMTP_SENDER: request-engine-dev@example.invalid
+      REQUEST_ENGINE_SMTP_SENDER: ${RE_DEV_MAIL_ENABLED:+request-engine-dev@example.invalid}
       REQUEST_ENGINE_SMTP_STARTTLS: "false"
       REQUEST_ENGINE_SMTP_SSL: "false"
     depends_on:
@@ -230,9 +240,13 @@ services:
       REQUEST_ENGINE_OPENBAO_ADDR: http://openbao:8200
       REQUEST_ENGINE_OPENBAO_TOKEN: ${RE_DEV_OPENBAO_ROOT_TOKEN:?}
       REQUEST_ENGINE_STAFF_INVITATION_ACCEPT_URL: http://localhost:${RE_DEV_CONSOLE_PORT:?}/staff-invitations
-      REQUEST_ENGINE_SMTP_HOST: mailpit
+      # Email OFF by default (ADR 0027); see the control-plane comment to re-enable.
+      REQUEST_ENGINE_SMTP_HOST: ${RE_DEV_MAIL_ENABLED:+mailpit}
       REQUEST_ENGINE_SMTP_PORT: "1025"
-      REQUEST_ENGINE_SMTP_SENDER: request-engine-dev@example.invalid
+      REQUEST_ENGINE_SMTP_SENDER: ${RE_DEV_MAIL_ENABLED:+request-engine-dev@example.invalid}
+      # ADR 0027: HMAC key of WhatsApp sign-in codes; the same value in api,
+      # control-plane and worker.
+      REQUEST_ENGINE_NATIVE_SIGN_IN_CODE_KEY: ${RE_DEV_NATIVE_SIGN_IN_CODE_KEY:?}
       REQUEST_ENGINE_SMTP_STARTTLS: "false"
       REQUEST_ENGINE_SMTP_SSL: "false"
     volumes:

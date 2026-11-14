@@ -20,7 +20,8 @@ class ProviderSendRequest:
     provider_idempotency_key: str
     channel: str
     destination: str
-    contact_point_id: UUID
+    # None only for platform deliveries (scope "platform"): no tenant contact point.
+    contact_point_id: UUID | None
     template_key: str
     template_version: int
     render_context: dict[str, object]
@@ -35,6 +36,10 @@ class ProviderSendRequest:
     # reference, opaque here): the task's own, else the business's rule for the
     # purpose or its category; None = channels keeps its own rule.
     sender_hint: str | None = None
+    # "organization" (a tenant CommunicationTask) or "platform" (ADR 0027: native
+    # authentication messages such as auth.sign_in_code; organization_id is None, there is
+    # no CommunicationTask row and no signed outcome callback).
+    scope: str = "organization"
 
 
 @dataclass(frozen=True, slots=True)

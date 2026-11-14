@@ -89,6 +89,7 @@ def build_worker_process(
     config: WorkerProcessConfig | None = None,
     identity_recovery_delivery: WorkerRuntime | None = None,
     native_recovery_delivery: WorkerRuntime | None = None,
+    native_auth_whatsapp_delivery: WorkerRuntime | None = None,
     staff_invitation_secret_delivery: RecoverySecretDelivery | None = None,
     platform_configuration_invalidation: WorkerRuntime | None = None,
     closure_offer_factory: ClosureOfferHandlerFactory | None = None,
@@ -202,6 +203,7 @@ def build_worker_process(
         ),
         identity_recovery_delivery=identity_recovery_delivery,
         native_recovery_delivery=native_recovery_delivery,
+        native_auth_whatsapp_delivery=native_auth_whatsapp_delivery,
         platform_configuration_invalidation=platform_configuration_invalidation,
         # B4 and time-based turn notices: close past service days, evaluate notices.
         queue_day=QueueDayRuntime(

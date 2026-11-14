@@ -85,10 +85,19 @@ class WebhookDeliveryProvider:
                 result_data={"error_phase": "send", "http_status": exc.code},
             )
         body = _json_body(response)
+        result_data: dict[str, object] = {"http_status": response.status}
+        # A definite refusal is answered 2xx with {"status": "failed"} (channels contract);
+        # it is reported so callers without a signed callback (platform scope) can see it.
+        remote = body.get("status")
+        if isinstance(remote, str) and remote in {"accepted", "failed", "unknown"}:
+            result_data["remote_status"] = remote
+        error_code = body.get("error_code")
+        if isinstance(error_code, str) and 0 < len(error_code) <= 120:
+            result_data["remote_error_code"] = error_code
         return ProviderDeliveryResult(
             status=ProviderDeliveryStatus.ACCEPTED,
             provider_message_id=_message_id(body),
-            result_data={"http_status": response.status},
+            result_data=result_data,
         )
 
     async def lookup(self, request: ProviderLookupRequest) -> ProviderDeliveryResult:
@@ -121,7 +130,9 @@ def _handoff_payload(request: ProviderSendRequest) -> dict[str, object]:
         "provider_key": request.provider_key,
         "channel": request.channel,
         "recipient": {
-            "contact_point_id": str(request.contact_point_id),
+            "contact_point_id": (
+                str(request.contact_point_id) if request.contact_point_id is not None else None
+            ),
             "destination": request.destination,
         },
         "content": {
@@ -138,6 +149,8 @@ def _handoff_payload(request: ProviderSendRequest) -> dict[str, object]:
         "organization_id": (
             str(request.organization_id) if request.organization_id is not None else None
         ),
+        # ADR 0027: "platform" deliveries have no organization and no CommunicationTask.
+        "scope": request.scope,
     }
 
 

@@ -390,6 +390,21 @@ it and what completion means. The password routes remain the fallback. Schema:
 migration `0049_passkey_first_enrollment`; guarantee
 `INV-PASSKEY-FIRST-ENROLLMENT-001`.
 
+## Signing in on a new device with a WhatsApp code (ADR 0027)
+
+Not tenancy-owned (platform mechanics: `platform/security/native_sign_in_code.py`,
+`entrypoints/http/native_sign_in_code.py`, worker
+`platform/security/native_auth_whatsapp_delivery.py`), but it bounds what tenancy
+commands accept: a session opened with a code (`authentication_assurance =
+out_of_band`) is never a recent proof, so every `staff.*` command guarded by
+`enforce_step_up`, staff and owner invitations and passkey management answer
+`reauthentication_required` until a passkey steps the session up or signs an action
+proof. It cannot create an organization (`create_self_service_organization` needs a
+credential-anchored session) nor accept a staff invitation. A passkey registered from
+such a session cannot sign action proofs before `action_proofs_from`. Schema: migration
+`0050_whatsapp_sign_in_code`; guarantees `INV-SIGN-IN-CODE-001`,
+`INV-SIGN-IN-CODE-SESSION-001`, `INV-SIGN-IN-CODE-PASSKEY-COOLDOWN-001`.
+
 ## Staff administration reads
 
 `GET /v1/staff/members/{membership_id}/history` (`staff_history_list`) exposes

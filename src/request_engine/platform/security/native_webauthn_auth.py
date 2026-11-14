@@ -43,6 +43,8 @@ from request_engine.platform.security.webauthn import (
 )
 
 _DEFAULT_SESSION_TTL = timedelta(hours=12)
+# ADR 0027 reuses the ADR 0026 recovery cool-down setting (default 24 hours).
+_DEFAULT_CODE_SESSION_PASSKEY_COOLDOWN = timedelta(hours=24)
 _USER_HANDLE_PREFIX = b"request-engine:native:"
 _DISCOVERABLE_AUTHENTICATION_PURPOSE = "authentication_discoverable"
 
@@ -109,6 +111,23 @@ class NativeWebAuthnSessionIssued:
     assurance: AuthenticationAssurance
 
 
+@dataclass(frozen=True, slots=True)
+class SessionPasskeyRegistration:
+    """A passkey registered from a session (ADR 0027).
+
+    ``action_proofs_from`` is set when the session held only a WhatsApp sign-in code: the
+    passkey signs in, but cannot approve actions or step up before that time.
+    """
+
+    action_proofs_from: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class RegisteredPasskey:
+    credential_row_id: UUID
+    action_proofs_from: datetime | None
+
+
 class WebAuthnCeremonyStore(Protocol):
     """Least-privilege persistence port implemented by the PostgreSQL adapter."""
 
@@ -150,6 +169,24 @@ class WebAuthnCeremonyStore(Protocol):
         rp_id: str | None = None,
         friendly_name: str | None = None,
     ) -> bool: ...
+
+    async def finalize_session_registration(
+        self,
+        *,
+        session_id: UUID,
+        cooldown_seconds: int,
+        challenge_digest: bytes,
+        credential_row_id: UUID,
+        credential_id: bytes,
+        public_key: bytes,
+        sign_count: int,
+        aaguid: str,
+        backup_eligible: bool,
+        backup_state: bool,
+        user_verified: bool,
+        rp_id: str | None = None,
+        friendly_name: str | None = None,
+    ) -> SessionPasskeyRegistration | None: ...
 
     async def finalize_authentication(
         self,
@@ -223,9 +260,13 @@ class NativeWebAuthnAuthService:
         webauthn: WebAuthnService | None = None,
         clock: Callable[[], datetime] | None = None,
         session_ttl: timedelta = _DEFAULT_SESSION_TTL,
+        code_session_passkey_cooldown: timedelta = _DEFAULT_CODE_SESSION_PASSKEY_COOLDOWN,
     ) -> None:
         if session_ttl <= timedelta(0):
             raise ValueError("session_ttl must be positive")
+        if not timedelta(0) <= code_session_passkey_cooldown <= timedelta(days=30):
+            raise ValueError("code_session_passkey_cooldown must be between 0 and 30 days")
+        self._code_session_passkey_cooldown = code_session_passkey_cooldown
         self._policy = policy
         self._store = store
         self._webauthn = webauthn or WebAuthnService(policy)
@@ -309,6 +350,53 @@ class NativeWebAuthnAuthService:
         if not finalized:
             raise WebAuthnCeremonyError("webauthn_registration_rejected")
         return credential_row_id
+
+    async def complete_session_registration(
+        self,
+        *,
+        credential: Mapping[str, Any],
+        session_id: UUID,
+        native_identity_id: UUID,
+        friendly_name: str | None = None,
+    ) -> RegisteredPasskey:
+        """Register a passkey for the identity of ``session_id`` (ADR 0025/0027).
+
+        PostgreSQL decides, from the session's proven methods, whether the passkey waits
+        (code-only session) and queues the WhatsApp notice; the session must still be active.
+        """
+
+        challenge = extract_registration_challenge(credential)
+        digest = challenge_digest(challenge)
+        scope = await self._store.read_challenge(challenge_digest=digest, purpose="registration")
+        if scope is None or scope.native_identity_id != native_identity_id:
+            raise WebAuthnCeremonyError("webauthn_challenge_unknown")
+        verified = self._verified_registration(
+            rejected="webauthn_registration_rejected",
+            credential=credential,
+            expected_challenge=challenge,
+        )
+        credential_row_id = uuid4()
+        registered = await self._store.finalize_session_registration(
+            session_id=session_id,
+            cooldown_seconds=int(self._code_session_passkey_cooldown.total_seconds()),
+            challenge_digest=digest,
+            credential_row_id=credential_row_id,
+            credential_id=verified.credential_id,
+            public_key=verified.public_key,
+            sign_count=verified.sign_count,
+            aaguid=verified.aaguid,
+            backup_eligible=verified.backup_eligible,
+            backup_state=verified.backup_state,
+            user_verified=verified.user_verified,
+            rp_id=verified.rp_id or None,
+            friendly_name=friendly_name,
+        )
+        if registered is None:
+            raise WebAuthnCeremonyError("webauthn_registration_rejected")
+        return RegisteredPasskey(
+            credential_row_id=credential_row_id,
+            action_proofs_from=registered.action_proofs_from,
+        )
 
     async def begin_authentication(
         self, *, native_identity_id: UUID, origin: str | None = None
@@ -650,6 +738,8 @@ __all__ = [
     "NativeWebAuthnSessionIssued",
     "WebAuthnCeremonyError",
     "WebAuthnCeremonyStarted",
+    "RegisteredPasskey",
+    "SessionPasskeyRegistration",
     "WebAuthnCeremonyStore",
     "WebAuthnChallengeScope",
     "WebAuthnCredentialRecord",

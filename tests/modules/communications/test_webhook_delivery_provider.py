@@ -65,6 +65,7 @@ async def test_send_posts_handoff_payload_with_explicit_attempt_no() -> None:
         "reconcile_after_seconds": 300,
         "sender_hint": None,
         "organization_id": "6f1c2d7e-0a4b-4c8e-9d3f-2b5a7e9c1d40",
+        "scope": "organization",
     }
 
 
@@ -177,3 +178,33 @@ def test_loopback_http_needs_the_explicit_development_allowance(url: str) -> Non
 def test_the_development_allowance_never_admits_a_non_loopback_http_url(url: str) -> None:
     with pytest.raises(ValueError, match="https"):
         WebhookDeliveryProvider(url, allow_insecure_loopback=True)
+
+
+@pytest.mark.asyncio
+async def test_a_platform_delivery_carries_no_tenant_and_reports_a_channels_refusal() -> None:
+    # ADR 0027: auth.sign_in_code has no organization, contact point or CommunicationTask;
+    # channels answers a definite refusal as 2xx {"status": "failed"}.
+    transport = fakes.FakeTransport(
+        fakes.FakeResponse(200, {"status": "failed", "error_code": "no_platform_number"})
+    )
+    provider = WebhookDeliveryProvider(fakes.BASE_URL, transport=transport)
+    result = await provider.send(
+        replace(
+            fakes.send_request(),
+            channel="whatsapp",
+            destination="+18095550123",
+            contact_point_id=None,
+            organization_id=None,
+            scope="platform",
+            template_key="auth.sign_in_code",
+        )
+    )
+    raw_payload = transport.requests[0].data
+    assert isinstance(raw_payload, bytes)
+    payload = json.loads(raw_payload)
+    assert payload["scope"] == "platform"
+    assert payload["organization_id"] is None
+    assert payload["recipient"] == {"contact_point_id": None, "destination": "+18095550123"}
+    assert result.status is ProviderDeliveryStatus.ACCEPTED
+    assert result.result_data["remote_status"] == "failed"
+    assert result.result_data["remote_error_code"] == "no_platform_number"

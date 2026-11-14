@@ -53,6 +53,8 @@ class OwnWebAuthnCredential:
     backup_state: bool
     signed_in_with: bool
     revocable: bool
+    # ADR 0027: added from a code-only session; it cannot approve actions before this.
+    action_proofs_from: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -38,6 +38,9 @@ class HttpSettings(BaseSettings):
     # ADR 0026: hours an account stays restricted after a recovery by email before the
     # recovery can be completed (authority-changing operations stay refused). 0 disables.
     native_recovery_cooldown_hours: int = Field(default=24, ge=0, le=720)
+    # ADR 0027: HMAC key (>= 32 bytes) for WhatsApp sign-in codes, shared with the control
+    # plane and the worker. Unset: the sign-in code routes answer 503.
+    native_sign_in_code_key: SecretStr | None = None
     database_probe_timeout_seconds: float = Field(default=5, gt=0, le=30)
     # Optional: without it the provider-event callback route is not mounted.
     provider_callback_secret: SecretStr | None = None
@@ -72,6 +75,7 @@ class HttpSettings(BaseSettings):
         "identity_exchange_fingerprint_key",
         "webauthn_decoy_key",
         "provider_callback_secret",
+        "native_sign_in_code_key",
     )
     @classmethod
     def validate_signing_key(cls, value: SecretStr | None) -> SecretStr | None:
@@ -101,6 +105,9 @@ class PlatformControlSettings(BaseSettings):
     # ADR 0026: hours an account stays restricted after a recovery by email before the
     # recovery can be completed (authority-changing operations stay refused). 0 disables.
     native_recovery_cooldown_hours: int = Field(default=24, ge=0, le=720)
+    # ADR 0027: HMAC key (>= 32 bytes) for WhatsApp sign-in codes, shared with the control
+    # plane and the worker. Unset: the sign-in code routes answer 503.
+    native_sign_in_code_key: SecretStr | None = None
     recovery_certification_file: Path | None = None
 
     @field_validator("webauthn_rp_id", "webauthn_rp_name", "webauthn_allowed_origins")
@@ -115,6 +122,13 @@ class PlatformControlSettings(BaseSettings):
     def validate_webauthn_origins(cls, value: str | None) -> str | None:
         if value is not None:
             parse_origin_rp_ids(value)
+        return value
+
+    @field_validator("native_sign_in_code_key")
+    @classmethod
+    def validate_sign_in_code_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().encode()) < 32:
+            raise ValueError("the sign-in code key must contain at least 32 bytes")
         return value
 
     @field_validator("webauthn_decoy_key")

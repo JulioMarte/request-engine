@@ -315,6 +315,11 @@ def create_app() -> FastAPI:
         recovery_delivery=delivery,
         native_recovery_messenger=native_recovery_messenger,
         native_recovery_cooldown=timedelta(hours=settings.native_recovery_cooldown_hours),
+        native_sign_in_code_key=(
+            None
+            if settings.native_sign_in_code_key is None
+            else settings.native_sign_in_code_key.get_secret_value().encode()
+        ),
         platform_secret_store=platform_secret_store,
         appointment_signing_secret_store=appointment_signing_secret_store,
         smtp_validator=outbound_fence.smtp_validator(SmtplibConfigurationValidator()),
