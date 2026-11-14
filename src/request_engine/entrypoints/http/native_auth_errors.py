@@ -16,6 +16,7 @@ from request_engine.platform.security.identity_resolution import (
 )
 from request_engine.platform.security.native_auth import (
     NativeAuthenticationError,
+    PasskeyUnknown,
     PasswordPolicyViolation,
 )
 from request_engine.platform.security.native_http import TenantContextInvalid
@@ -64,6 +65,19 @@ def native_enrollment_unavailable_response() -> JSONResponse:
 async def native_authentication_error_handler(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, NativeAuthenticationError):
         raise exc
+    if isinstance(exc, PasskeyUnknown):
+        # Valid challenge, credential not here (ADR 0025 addendum): the page asks the password
+        # manager to drop that passkey (WebAuthn Signal API). Still 401, still no session.
+        return render_error_response(
+            status.HTTP_401_UNAUTHORIZED,
+            ErrorBody(
+                code="passkey_unknown",
+                message="this passkey is not registered for any account here",
+                resolution=ErrorResolution.REAUTHENTICATE,
+                retryable=False,
+            ),
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
     return render_error_response(
         status.HTTP_401_UNAUTHORIZED,
         ErrorBody(

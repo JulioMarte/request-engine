@@ -55,6 +55,14 @@ class CredentialInvalid(NativeAuthenticationError):
     pass
 
 
+class PasskeyUnknown(CredentialInvalid):
+    """A usernameless passkey sign-in whose challenge WAS valid, with a credential this server
+    does not have (never registered, or revoked). Said precisely so the page can ask the
+    password manager to drop that passkey (WebAuthn Signal API `signalUnknownCredential`).
+    It reveals nothing new: only the passkey's holder knows its random credential id, and an
+    expired or replayed challenge still answers the opaque `credential_invalid`."""
+
+
 class SessionTokenInvalid(NativeAuthenticationError):
     pass
 

@@ -73,3 +73,17 @@ Gaps: no way for the person to list, rename or remove passkeys; no name per pass
 - Not done: the setup/claim credential does not record its RP; the WebAuthn user name shown
   by some passkey pickers is still the technical `native-<uuid>` (unchanged); no per-RP
   credential import across domains (WebAuthn does not allow it).
+
+## Addendum 2026-11-14 — naming an unknown passkey at sign-in
+
+Old test accounts left passkeys in people's password managers, and the browser kept offering
+them. A usernameless sign-in (`POST /auth/native/webauthn/sessions` without `login_handle`)
+whose challenge is valid but whose credential is not registered here (never, or revoked) now
+answers `401 passkey_unknown` instead of `credential_invalid`, so the page can call the WebAuthn
+Signal API (`PublicKeyCredential.signalUnknownCredential`) and the manager drops that passkey.
+
+It reveals nothing new: only the holder of a passkey knows its random credential id. Everything
+else stays opaque (`credential_invalid`): a login handle given (an unknown handle must look like
+any failure), and an expired, replayed or foreign challenge — so a good passkey is never
+reported for deletion because a ceremony expired. No session is issued in any case. Proof:
+`tests/e2e/test_native_webauthn_login_http.py::test_usernameless_login_names_an_unknown_passkey_only_with_a_valid_challenge`.

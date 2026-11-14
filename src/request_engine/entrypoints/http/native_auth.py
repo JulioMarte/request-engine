@@ -36,6 +36,7 @@ from request_engine.platform.security.freshness import (
 from request_engine.platform.security.native_auth import (
     CredentialInvalid,
     NativeAuthenticationError,
+    PasskeyUnknown,
     PasswordPolicyViolation,
     normalize_login_handle,
     parse_opaque_token,
@@ -908,6 +909,13 @@ def create_native_auth_router(
                 credential=payload.credential,
             )
         except (WebAuthnCeremonyError, WebAuthnInputError) as exc:
+            # Usernameless only: with a login handle «unknown» would reveal the handle.
+            if (
+                isinstance(exc, WebAuthnCeremonyError)
+                and exc.code == "webauthn_credential_unknown"
+                and payload.login_handle is None
+            ):
+                raise PasskeyUnknown("the passkey is not registered here") from exc
             raise CredentialInvalid("native WebAuthn authentication was rejected") from exc
         _prevent_secret_caching(response)
         return NativeSessionResponse(

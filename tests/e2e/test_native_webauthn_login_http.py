@@ -836,6 +836,72 @@ async def test_discoverable_usernameless_login_issues_session(
 
 
 @pytest.mark.asyncio
+async def test_usernameless_login_names_an_unknown_passkey_only_with_a_valid_challenge(
+    private_runtime_configuration: UUID,
+    e2e_admin_conn: PgConnection,
+) -> None:
+    """A passkey this server does not have (an old test account's, left in the password
+    manager, owner 2026-11-14) answers `passkey_unknown`, so the page can ask the manager to
+    drop it (WebAuthn Signal API). With a login handle, or a spent challenge, the answer stays
+    the opaque `credential_invalid` (nothing about handles or challenges is revealed)."""
+    _instance(e2e_admin_conn, native_authority_id=private_runtime_configuration)
+    app = create_app()
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://private-control.test"
+        ) as client,
+    ):
+        registered = await _claim_owner(client)
+        stranger = SoftwareAuthenticator(rp_id=registered.rp_id, origin=ORIGIN)
+
+        options = (
+            await client.post("/auth/native/webauthn/authentication-options", json={})
+        ).json()["public_key"]
+        unknown = stranger.authentication_credential(
+            challenge=websafe_decode(options["challenge"]), user_verified=True
+        )
+        refused = await client.post("/auth/native/webauthn/sessions", json={"credential": unknown})
+        assert refused.status_code == 401, refused.text
+        assert refused.json()["error"]["code"] == "passkey_unknown"
+        assert e2e_admin_conn.execute(
+            "SELECT count(*) FROM request_engine.native_sessions"
+        ).fetchone() == (0,)
+
+        # With a login handle: opaque (an unknown handle must look the same).
+        handled = (
+            await client.post(
+                "/auth/native/webauthn/authentication-options",
+                json={"login_handle": LOGIN_HANDLE},
+            )
+        ).json()["public_key"]
+        with_handle = stranger.authentication_credential(
+            challenge=websafe_decode(handled["challenge"]), user_verified=True
+        )
+        opaque = await client.post(
+            "/auth/native/webauthn/sessions",
+            json={"login_handle": LOGIN_HANDLE, "credential": with_handle},
+        )
+        assert opaque.status_code == 401
+        assert opaque.json()["error"]["code"] == "credential_invalid"
+
+        # A spent challenge with a known passkey: opaque, never «unknown» (a good passkey must
+        # never be reported for deletion because a ceremony expired or was replayed).
+        fresh = (await client.post("/auth/native/webauthn/authentication-options", json={})).json()[
+            "public_key"
+        ]
+        good = registered.authentication_credential(
+            challenge=websafe_decode(fresh["challenge"]), user_verified=True
+        )
+        assert (
+            await client.post("/auth/native/webauthn/sessions", json={"credential": good})
+        ).status_code == 201
+        replay = await client.post("/auth/native/webauthn/sessions", json={"credential": good})
+        assert replay.status_code == 401
+        assert replay.json()["error"]["code"] == "credential_invalid"
+
+
+@pytest.mark.asyncio
 async def test_discoverable_login_requires_the_credential_user_handle_association(
     private_runtime_configuration: UUID,
     e2e_admin_conn: PgConnection,
