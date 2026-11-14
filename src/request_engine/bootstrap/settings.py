@@ -35,6 +35,9 @@ class HttpSettings(BaseSettings):
     # ADR 0024: explicit "origin=rp_id,origin=rp_id" allowlist; each listed browser origin
     # uses its own relying party. Origins only in webauthn_allowed_origins keep rp_id.
     webauthn_origins: str | None = None
+    # ADR 0026: hours an account stays restricted after a recovery by email before the
+    # recovery can be completed (authority-changing operations stay refused). 0 disables.
+    native_recovery_cooldown_hours: int = Field(default=24, ge=0, le=720)
     database_probe_timeout_seconds: float = Field(default=5, gt=0, le=30)
     # Optional: without it the provider-event callback route is not mounted.
     provider_callback_secret: SecretStr | None = None
@@ -95,6 +98,9 @@ class PlatformControlSettings(BaseSettings):
     # ADR 0024: explicit "origin=rp_id,origin=rp_id" allowlist; each listed browser origin
     # uses its own relying party. Origins only in webauthn_allowed_origins keep rp_id.
     webauthn_origins: str | None = None
+    # ADR 0026: hours an account stays restricted after a recovery by email before the
+    # recovery can be completed (authority-changing operations stay refused). 0 disables.
+    native_recovery_cooldown_hours: int = Field(default=24, ge=0, le=720)
     recovery_certification_file: Path | None = None
 
     @field_validator("webauthn_rp_id", "webauthn_rp_name", "webauthn_allowed_origins")

@@ -1,6 +1,7 @@
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
@@ -39,6 +40,7 @@ from request_engine.platform.db.delegation_reader import PostgresDelegationReade
 from request_engine.platform.db.native_recovery_address_store import (
     PostgresNativeRecoveryAddressStore,
 )
+from request_engine.platform.db.passkey_enrollment_store import PostgresPasskeyEnrollmentStore
 from request_engine.platform.db.recovery_code_store import PostgresRecoveryCodeStore
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.db.webauthn_store import PostgresWebAuthnStore
@@ -64,6 +66,9 @@ from request_engine.platform.security.http import (
     request_correlation_id,
 )
 from request_engine.platform.security.native_human_auth import NativeHumanAuthService
+from request_engine.platform.security.native_passkey_enrollment import (
+    NativePasskeyEnrollmentService,
+)
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressService,
     NativeRecoveryMessenger,
@@ -79,7 +84,10 @@ from request_engine.platform.security.native_webauthn_credentials import (
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.oidc_http import OidcHttpSubjectResolver
 from request_engine.platform.security.oidc_link import OidcLinkVerifier
-from request_engine.platform.security.recovery_codes import NativeRecoveryCodeService
+from request_engine.platform.security.recovery_codes import (
+    DEFAULT_RECOVERY_COOLDOWN,
+    NativeRecoveryCodeService,
+)
 from request_engine.platform.security.subject_http import (
     HttpSubjectResolver,
     ProviderNeutralHttpActorResolver,
@@ -127,6 +135,9 @@ def create_app(
     native_webauthn_auth: NativeWebAuthnAuthService | None = None,
     native_webauthn_action: NativeWebAuthnActionProofService | None = None,
     native_webauthn_credentials: NativeWebAuthnCredentialService | None = None,
+    native_passkey_enrollment: NativePasskeyEnrollmentService | None = None,
+    native_passkey_store: PostgresPasskeyEnrollmentStore | None = None,
+    native_recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
     identity_link_verifier: OidcLinkVerifier | None = None,
     provider_callback_authenticator: ProviderCallbackAuthenticator | None = None,
     change_feed_settings: ChangeFeedSettings | None = None,
@@ -219,6 +230,9 @@ def create_app(
                 recovery_codes=native_recovery_codes,
                 recovery_addresses=native_recovery_addresses,
                 webauthn_credentials=native_webauthn_credentials,
+                passkey_enrollment=native_passkey_enrollment,
+                passkey_store=native_passkey_store,
+                recovery_cooldown=native_recovery_cooldown,
             )
         )
         if native_webauthn_action is not None:
@@ -250,6 +264,8 @@ def create_app(
         identity_exchange_fingerprint_key=identity_key,
         identity_link_verifier=identity_link_verifier,
         native_identity_authority_id=native_identity_authority_id,
+        passkey_enrollment=native_passkey_enrollment,
+        native_recovery_addresses=native_recovery_addresses,
     )
     install_operational_modules(
         app,
@@ -342,6 +358,7 @@ def create_native_app(
     webauthn_decoy_key: bytes | None = None,
     native_recovery_messenger: NativeRecoveryMessenger | None = None,
     provider_callback_authenticator: ProviderCallbackAuthenticator | None = None,
+    native_recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
 ) -> FastAPI:
     """Compose a providerless deployment whose protected routes trust Native evidence.
 
@@ -406,8 +423,18 @@ def create_native_app(
         native_session_authenticator=runtime.authenticator,
         native_identity_authority_id=native_identity_authority_id,
         native_recovery_codes=NativeRecoveryCodeService(
-            store=PostgresRecoveryCodeStore(session_factory)
+            store=PostgresRecoveryCodeStore(session_factory),
+            recovery_cooldown=native_recovery_cooldown,
         ),
+        native_passkey_enrollment=(
+            None
+            if webauthn_policy is None
+            else NativePasskeyEnrollmentService(
+                policy=webauthn_policy, store=PostgresPasskeyEnrollmentStore(session_factory)
+            )
+        ),
+        native_passkey_store=PostgresPasskeyEnrollmentStore(session_factory),
+        native_recovery_cooldown=native_recovery_cooldown,
         native_recovery_addresses=NativeRecoveryAddressService(
             store=PostgresNativeRecoveryAddressStore(session_factory),
             messenger=native_recovery_messenger,

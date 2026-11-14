@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
+from datetime import timedelta
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -117,6 +118,7 @@ def create_app() -> FastAPI:
         webauthn_policy=webauthn_policy(settings),
         webauthn_decoy_key=settings.webauthn_decoy_key.get_secret_value().encode(),
         native_recovery_messenger=native_recovery_messenger,
+        native_recovery_cooldown=timedelta(hours=settings.native_recovery_cooldown_hours),
         slot_offer_ports=QueueSlotOfferHttpPorts(
             capacity=CapacitySafeSlotOfferCapacity(),
             notification=PostgresSlotOfferNotificationIntent(),

@@ -710,6 +710,27 @@ required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+statement = "An invited owner or invited staff member creates a native identity with a passkey and no password through a session-less ceremony bound to exactly one pending invitation proof: options are issued only for a pending owner account invitation code or a pending staff invitation proof, always require user verification and a discoverable credential, never set authenticatorAttachment and use the relying party of the reported allowlisted origin; the enrollment handle is opaque, single-use, lives at most ten minutes (five by default), is replaced by a newer request for the same proof and is stored only as digests together with the challenge and the proof. Completion verifies the attestation and then, in one PostgreSQL transaction, creates the identity without a password credential, the passkey (RP and validated name), its registered fact and a webauthn, user-verified, phishing-resistant session; for the owner path the same transaction accepts the invitation and grants the entitlement exactly once (concurrent completions serialize on the invitation row and the loser is account_invitation_invalid), and for the staff path the invitation is not consumed (staff_invitation_accept consumes it). A stale, replaced, replayed or foreign handle, a passkey for another challenge, a handle opened for another proof or purpose, and a response without user verification create nothing and leave the invitation pending (422 passkey_enrollment_invalid); the runtime login has no privilege on the ceremony table or on the internal writer. An optional recovery email is validated first, stored unverified after commit and never undoes the enrollment. An active passkey is an accepted authentication path for lock_credentialed_native_identity and the effective tenant controller (INV-CONTROLLER-CONTINUITY-001); the last passkey of a password-less identity stays non-removable with or without a verified recovery email (ADR 0026)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "concurrency", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-RECOVERY-EMAIL-PASSKEY-001"
+statement = "Account recovery by email is requested with exactly one of login handle or verified recovery email and always answers 202 with an empty, uncacheable body, performing only database enqueue work; a proof is delivered only to a verified recovery address, is single-use and expires in at most fifteen minutes. The proof is not a session and admits only a passkey registration ceremony or the password replacement: beginning the ceremony does not consume it, and a rejected or mismatched passkey consumes nothing and ends no session. Completion is one PostgreSQL transaction under the authority -> identity -> intent lock order: the proof (and its governed recovery case, if any) is consumed, other pending proofs are revoked, the session epoch advances and every earlier session ends, the new user-verified passkey and its fact are written, the identity becomes recovery_restricted with method email_passkey, one immutable recovery_started fact is appended and a session signed in with the new passkey is issued; existing credentials are kept. The completing response exposes the fact id, identity, login handle and recovery time so another channel can notify; the engine sends no WhatsApp message. Unknown, expired, consumed and revoked proofs are one indistinguishable 401 (ADR 0026)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-RECOVERY-COOLDOWN-001"
+statement = "After a recovery that arrived through a delivered proof (email_passkey or delivered_recovery_proof) the identity stays recovery_restricted for the deployment cool-down (REQUEST_ENGINE_NATIVE_RECOVERY_COOLDOWN_HOURS, default 24, 0-720): neither a recent phishing-resistant session nor the current password completes recovery earlier (403 recovery_cooldown_active), PostgreSQL enforces it inside complete_native_recovery and complete_native_recovery_with_password, and a missing, negative or over-30-day cool-down fails closed for every method. Offline recovery codes are not delayed. While restricted, operations that require recent authentication keep answering recovery_completion_required (ADR 0026)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"

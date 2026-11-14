@@ -635,6 +635,12 @@ def _user_handle(native_identity_id: UUID) -> bytes:
     return hashlib.sha256(_USER_HANDLE_PREFIX + native_identity_id.bytes).digest()
 
 
+def native_user_handle(native_identity_id: UUID) -> bytes:
+    """WebAuthn user handle of a native identity (stable, opaque, not the login handle)."""
+
+    return _user_handle(native_identity_id)
+
+
 def _setup_user_handle(setup_session_id: UUID) -> bytes:
     return hashlib.sha256(b"request-engine:setup:" + setup_session_id.bytes).digest()
 
@@ -648,4 +654,5 @@ __all__ = [
     "WebAuthnChallengeScope",
     "WebAuthnCredentialRecord",
     "active_credential_ids_for_rp",
+    "native_user_handle",
 ]

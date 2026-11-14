@@ -4,7 +4,57 @@
 # with a reviewed grant and evidence for the authority being added or removed.
 # Trigger functions carry no caller-facing EXECUTE grant by design.
 
+_PASSKEY_ENROLLMENT_TAIL = (
+    "p_enrollment_id uuid, "
+    "p_handle_digest bytea, "
+    "p_challenge_digest bytea, "
+    "p_credential_row_id uuid, "
+    "p_credential_id_bytes bytea, "
+    "p_public_key bytea, "
+    "p_sign_count bigint, "
+    "p_aaguid text, "
+    "p_backup_eligible boolean, "
+    "p_backup_state boolean, "
+    "p_user_verified boolean, "
+    "p_rp_id text, "
+    "p_friendly_name text, "
+    "p_session_id uuid, "
+    "p_session_token_digest bytea, "
+    "p_session_token_fingerprint text, "
+    "p_session_expires_at timestamp with time zone)"
+)
+
 REVIEWED_APP_EXECUTE_ALLOWLIST = {
+    # 0049 (ADR 0026): session-less passkey ceremonies bound to one invitation or
+    # recovery proof (digests only), their three atomic completions, the neutral
+    # recovery request by verified email and the own sign-in-methods read.
+    (
+        "request_auth.begin_native_passkey_enrollment(p_id uuid, p_purpose text, "
+        "p_binding_digest bytea, p_reference_id uuid, p_native_identity_id uuid, "
+        "p_login_handle text, p_user_handle bytea, p_handle_digest bytea, "
+        "p_challenge_digest bytea, p_expires_at timestamp with time zone)"
+    ),
+    "request_auth.read_native_passkey_enrollment(p_id uuid, p_handle_digest bytea)",
+    "request_auth.read_native_recovery_intent_identity(p_recovery_id uuid, p_token_digest bytea)",
+    "request_auth.read_native_sign_in_methods(p_native_identity_id uuid)",
+    (
+        "request_auth.enroll_account_invitation_with_passkey(p_identity_authority_id uuid, "
+        "p_token_digest bytea, p_native_identity_id uuid, p_entitlement_id uuid, "
+        "p_login_handle text, " + _PASSKEY_ENROLLMENT_TAIL
+    ),
+    (
+        "request_auth.enroll_staff_invitee_with_passkey(p_identity_authority_id uuid, "
+        "p_staff_invitation_id uuid, p_token_digest bytea, p_native_identity_id uuid, "
+        "p_login_handle text, " + _PASSKEY_ENROLLMENT_TAIL
+    ),
+    (
+        "request_auth.recover_native_identity_with_passkey(p_recovery_id uuid, "
+        "p_token_digest bytea, " + _PASSKEY_ENROLLMENT_TAIL
+    ),
+    (
+        "request_auth.queue_native_verified_recovery_by_address("
+        "p_identity_authority_id uuid, p_normalized_address text, p_request_id uuid)"
+    ),
     # 0006 (ADR 0021): single-use invitation-code enrollment, own-entitlement read and
     # session-revalidated self-service organization creation under the entitlement lock.
     (
@@ -32,7 +82,8 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
     "request_auth.read_native_recovery_session_password_credential(p_session_id uuid)",
     (
         "request_auth.complete_native_recovery_with_password(p_session_id uuid, "
-        "p_credential_id uuid, p_expected_recovery_epoch bigint, p_expected_verifier text)"
+        "p_credential_id uuid, p_expected_recovery_epoch bigint, p_expected_verifier text, "
+        "p_cooldown_seconds integer)"
     ),
     # 0038: bounded transport-only shared authentication admission; no direct state-table ACL.
     "request_auth.admit_http_authentication(p_limit integer)",
@@ -287,7 +338,8 @@ REVIEWED_APP_EXECUTE_ALLOWLIST = {
     ),
     ("request_read.recovery_source_revision(p_organization_id uuid, p_service_queue_id uuid)"),
     # Auth callables from accepted migration history, now explicitly inventoried.
-    "request_auth.complete_native_recovery(p_native_identity_id uuid)",
+    # 0049: the completion carries the deployment's recovery cool-down.
+    "request_auth.complete_native_recovery(p_native_identity_id uuid, p_cooldown_seconds integer)",
     (
         "request_auth.consume_native_recovery_intent(p_recovery_id uuid, p_token_digest "
         "bytea, p_new_credential_id uuid, p_new_verifier text)"

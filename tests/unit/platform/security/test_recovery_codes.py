@@ -49,6 +49,7 @@ class FakeRecoveryCodeStore:
         credential_id: UUID,
         expected_recovery_epoch: int,
         expected_verifier: str,
+        cooldown_seconds: int,
     ) -> bool:
         assert self.password_credential is not None
         assert expected_verifier == self.password_credential.verifier
@@ -110,7 +111,7 @@ class FakeRecoveryCodeStore:
             active_webauthn_credentials=0,
         )
 
-    async def complete_recovery(self, *, native_identity_id: UUID) -> bool:
+    async def complete_recovery(self, *, native_identity_id: UUID, cooldown_seconds: int) -> bool:
         return True
 
 

@@ -145,6 +145,27 @@ class PostgresNativeRecoveryAddressStore:
             ).scalar_one()
         return bool(value)
 
+    async def queue_recovery_by_address(
+        self,
+        *,
+        identity_authority_id: UUID,
+        normalized_address: str,
+        request_id: UUID,
+    ) -> bool:
+        async with self._session_factory() as session, session.begin():
+            value = await session.scalar(
+                text(
+                    "SELECT request_auth.queue_native_verified_recovery_by_address("
+                    "CAST(:authority AS uuid), CAST(:address AS text), CAST(:request AS uuid))"
+                ),
+                {
+                    "authority": identity_authority_id,
+                    "address": normalized_address,
+                    "request": request_id,
+                },
+            )
+        return bool(value)
+
     async def queue_recovery(
         self,
         *,

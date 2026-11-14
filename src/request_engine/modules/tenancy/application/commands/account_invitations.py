@@ -13,6 +13,7 @@ from request_engine.modules.tenancy.domain.account_entitlement import (
 from request_engine.platform.public_contacts import normalize_public_contact_value
 from request_engine.platform.secrets.delivery import DeliveryOutcome
 from request_engine.platform.security.action_proof import PresentedActionProof
+from request_engine.platform.security.native_passkey_enrollment import VerifiedPasskeyEnrollment
 from request_engine.platform.security.platform_context import PlatformActorContext
 
 
@@ -174,10 +175,26 @@ class AccountInvitationMailer(Protocol):
     ) -> DeliveryOutcome: ...
 
 
+class AccountPasskeyEnrollmentInvalid(AccountInvitationError):
+    """The passkey ceremony is invalid, expired or already used; start it again."""
+
+
 class AccountInvitationEnrollmentCommands(Protocol):
     async def enroll(
         self, command: EnrollAccountInvitationCommand
     ) -> AccountInvitationEnrollment: ...
+
+
+class AccountInvitationPasskeyEnrollmentCommands(Protocol):
+    async def enroll_with_passkey(
+        self, *, raw_token: str, verified: VerifiedPasskeyEnrollment
+    ) -> AccountInvitationEnrollment:
+        """Accept the invitation with a verified passkey ceremony and no password (ADR 0026).
+
+        One transaction: identity, passkey, accepted invitation, entitlement and the
+        first session. A rejected ceremony leaves the invitation pending.
+        """
+        ...
 
 
 class PlatformAccountInvitationCommands(Protocol):

@@ -101,6 +101,14 @@ class NativeRecoveryAddressStore(Protocol):
         request_id: UUID,
     ) -> bool: ...
 
+    async def queue_recovery_by_address(
+        self,
+        *,
+        identity_authority_id: UUID,
+        normalized_address: str,
+        request_id: UUID,
+    ) -> bool: ...
+
 
 class NativeRecoveryAddressService:
     def __init__(
@@ -204,6 +212,24 @@ class NativeRecoveryAddressService:
         await self._store.queue_recovery(
             identity_authority_id=identity_authority_id,
             login_handle=normalized_handle,
+            request_id=uuid4(),
+        )
+
+    async def request_recovery_by_email(
+        self,
+        *,
+        identity_authority_id: UUID,
+        email: str,
+    ) -> None:
+        """Same neutral, database-only enqueue, selected by a verified recovery email."""
+
+        try:
+            normalized = normalize_recovery_email(email)
+        except NativeRecoveryAddressInvalid:
+            return
+        await self._store.queue_recovery_by_address(
+            identity_authority_id=identity_authority_id,
+            normalized_address=normalized,
             request_id=uuid4(),
         )
 

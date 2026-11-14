@@ -495,6 +495,9 @@ async def test_recovery_route_is_native_only_and_not_tool_projected(
         "/auth/native/password:recover-with-code",
         "/auth/native/password:request-recovery",
         "/auth/native/recovery-addresses:verify",
+        # ADR 0026: the neutral recovery request by login handle or verified email. The
+        # passkey completion routes exist only when WebAuthn is composed (not here).
+        "/auth/native/recovery:start",
         "/auth/native/sessions/current/recovery-addresses",
         "/auth/native/sessions/current/recovery-addresses/{recovery_address_id}",
         "/auth/native/sessions/current/recovery-codes",

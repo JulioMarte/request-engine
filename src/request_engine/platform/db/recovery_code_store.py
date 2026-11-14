@@ -135,10 +135,11 @@ class PostgresRecoveryCodeStore:
             active_webauthn_credentials=int(row["active_webauthn_credentials"]),
         )
 
-    async def complete_recovery(self, *, native_identity_id: UUID) -> bool:
+    async def complete_recovery(self, *, native_identity_id: UUID, cooldown_seconds: int) -> bool:
         return await self._call_boolean(
-            "SELECT request_auth.complete_native_recovery(:native_identity_id)",
-            {"native_identity_id": native_identity_id},
+            "SELECT request_auth.complete_native_recovery("
+            ":native_identity_id, CAST(:cooldown_seconds AS integer))",
+            {"native_identity_id": native_identity_id, "cooldown_seconds": cooldown_seconds},
         )
 
     async def read_recovery_session_password_credential(
@@ -175,11 +176,14 @@ class PostgresRecoveryCodeStore:
         credential_id: UUID,
         expected_recovery_epoch: int,
         expected_verifier: str,
+        cooldown_seconds: int,
     ) -> bool:
         return await self._call_boolean(
             "SELECT request_auth.complete_native_recovery_with_password("
-            ":session_id, :credential_id, :expected_recovery_epoch, :expected_verifier)",
+            ":session_id, :credential_id, :expected_recovery_epoch, :expected_verifier, "
+            "CAST(:cooldown_seconds AS integer))",
             {
+                "cooldown_seconds": cooldown_seconds,
                 "session_id": session_id,
                 "credential_id": credential_id,
                 "expected_recovery_epoch": expected_recovery_epoch,

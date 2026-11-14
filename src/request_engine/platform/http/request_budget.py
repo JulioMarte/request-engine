@@ -21,7 +21,16 @@ from request_engine.platform.security.http import request_correlation_id
 STREAM_PATHS = frozenset({"/v1/changes/stream"})
 # Public credential-creating endpoints outside /auth/native share the authentication
 # admission budget (rate limit + bounded concurrency) before any password work.
-PUBLIC_CREDENTIAL_PATHS = frozenset({"/v1/account-invitations:enroll"})
+PUBLIC_CREDENTIAL_PATHS = frozenset(
+    {
+        "/v1/account-invitations:enroll",
+        # ADR 0026: passkey-first enrollment for invited owners and staff.
+        "/v1/account-invitations:passkey-options",
+        "/v1/account-invitations:enroll-passkey",
+        "/v1/staff/invitations:passkey-options",
+        "/v1/staff/invitations:enroll-passkey",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)

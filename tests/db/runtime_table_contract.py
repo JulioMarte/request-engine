@@ -46,6 +46,11 @@ PRIVATE_GLOBAL_TABLES = {
     "webauthn_credentials",
     # 0048 (ADR 0025): append-only passkey register/rename/revoke facts, definer writes only.
     "webauthn_credential_facts",
+    # 0049 (ADR 0026): session-less passkey ceremonies (digests only), definer writes only.
+    "native_passkey_enrollments",
+    # 0045/0047 (ADR 0023/0024): action-bound passkey proofs, definer writes only. The
+    # table predates this entry; the contract was red on it before ADR 0026.
+    "webauthn_action_proofs",
     "shared_capacity_authority_events",
     "shared_capacity_bindings",
     "shared_capacity_claim_links",

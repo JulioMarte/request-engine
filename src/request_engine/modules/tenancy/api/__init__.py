@@ -84,6 +84,9 @@ from request_engine.modules.tenancy.adapters.db.staff_invitation_commands import
 from request_engine.modules.tenancy.adapters.db.staff_invitation_proposal_commands import (
     PostgresStaffInvitationProposalCommands,
 )
+from request_engine.modules.tenancy.adapters.db.staff_invitee_passkey_enrollment import (
+    PostgresStaffInviteePasskeyEnrollment,
+)
 from request_engine.modules.tenancy.adapters.db.staff_membership_commands import (
     PostgresStaffMembershipCommands,
 )
@@ -138,6 +141,7 @@ from request_engine.modules.tenancy.api.integration_governance_routes import (
 )
 from request_engine.modules.tenancy.api.operational_router import create_operational_router
 from request_engine.modules.tenancy.api.party_registry_http import install_party_registry_http
+from request_engine.modules.tenancy.api.passkey_enrollment import install_passkey_enrollment_http
 from request_engine.modules.tenancy.api.resource_authority_inspection import (
     add_resource_authority_inspection_error_handlers,
     create_resource_authority_inspection_router,
@@ -192,6 +196,12 @@ from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.secrets.delivery import RecoverySecretStaging
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver
+from request_engine.platform.security.native_passkey_enrollment import (
+    NativePasskeyEnrollmentService,
+)
+from request_engine.platform.security.native_recovery_addresses import (
+    NativeRecoveryAddressService,
+)
 from request_engine.platform.security.oidc_link import OidcLinkVerifier
 from request_engine.platform.security.principal_authority import PrincipalAuthorityReader
 from request_engine.platform.security.subject_http import HttpSubjectResolver
@@ -250,6 +260,8 @@ def install_http(
     identity_link_verifier: OidcLinkVerifier | None = None,
     resource_authority_inspectors: Sequence[ResourceAuthorityInspector] = (),
     native_identity_authority_id: UUID | None = None,
+    passkey_enrollment: NativePasskeyEnrollmentService | None = None,
+    native_recovery_addresses: NativeRecoveryAddressService | None = None,
 ) -> None:
     """Connect tenancy Party, identity-exchange and staff administration HTTP surfaces."""
 
@@ -271,6 +283,17 @@ def install_http(
                 enrollment=self_service,
                 subject_resolver=subject_resolver,
             )
+            if passkey_enrollment is not None:
+                # ADR 0026: invited owners and staff create their identity with a passkey.
+                install_passkey_enrollment_http(
+                    app,
+                    ceremonies=passkey_enrollment,
+                    account_enrollment=self_service,
+                    staff_enrollment=PostgresStaffInviteePasskeyEnrollment(
+                        session_factory, native_authority_id=native_identity_authority_id
+                    ),
+                    recovery_addresses=native_recovery_addresses,
+                )
 
     app.add_exception_handler(BootstrapAuthorityPartyInvalid, bootstrap_authority_error_handler)
     app.add_exception_handler(AuthorityInspectionDenied, self_authority_error_handler)

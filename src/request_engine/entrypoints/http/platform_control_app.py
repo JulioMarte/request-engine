@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi import FastAPI, Request, Response
@@ -77,7 +78,10 @@ from request_engine.platform.security.native_webauthn_credentials import (
     NativeWebAuthnCredentialService,
 )
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
-from request_engine.platform.security.recovery_codes import NativeRecoveryCodeService
+from request_engine.platform.security.recovery_codes import (
+    DEFAULT_RECOVERY_COOLDOWN,
+    NativeRecoveryCodeService,
+)
 from request_engine.platform.security.webauthn import WebAuthnPolicy
 
 _DEFAULT_WEBAUTHN_POLICY = WebAuthnPolicy(
@@ -104,6 +108,7 @@ def create_platform_control_app(
     webauthn_policy: WebAuthnPolicy | None = None,
     webauthn_decoy_key: bytes | None = None,
     account_invitation_mailer: AccountInvitationMailer | None = None,
+    native_recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
 ) -> FastAPI:
     """Explicit private control-plane composition; caller owns pool lifecycles."""
     runtime = build_native_auth_runtime(
@@ -123,7 +128,8 @@ def create_platform_control_app(
         decoy_key=resolve_webauthn_decoy_key(webauthn_decoy_key),
     )
     recovery_codes = NativeRecoveryCodeService(
-        store=PostgresRecoveryCodeStore(auth_session_factory)
+        store=PostgresRecoveryCodeStore(auth_session_factory),
+        recovery_cooldown=native_recovery_cooldown,
     )
     app = FastAPI(title="Request Engine platform control", version="1.0.0")
     install_request_budget(app, session_factory=auth_session_factory)
@@ -160,6 +166,7 @@ def create_platform_control_app(
                 default_rp_id=(webauthn_policy or _DEFAULT_WEBAUTHN_POLICY).rp_id,
             ),
             allow_identity_enrollment=False,
+            recovery_cooldown=native_recovery_cooldown,
         )
     )
     install_native_platform_provisioning_http(

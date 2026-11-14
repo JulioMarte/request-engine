@@ -371,6 +371,25 @@ entitlement row lock, current initial controller policy, defaults
 root provenance only. Schema: migration `0006_self_service_accounts`; guarantee
 `INV-SELF-SERVICE-ACCOUNT-001`.
 
+## Passkey-first enrollment for invited owners and staff (ADR 0026)
+
+`api/passkey_enrollment.py` lets the holder of an invitation create their native
+identity with a passkey and **no password**. Both pairs are public, rate-limited as
+authentication attempts and bound to the invitation proof:
+
+- owner: `account_invitation_passkey_options` → `account_invitation_enroll_passkey`
+  (`POST /v1/account-invitations:passkey-options`, `:enroll-passkey`); completion is
+  one transaction with invitation acceptance and the entitlement;
+- staff: `staff_invitation_passkey_options` → `staff_invitation_enroll_passkey`
+  (`POST /v1/staff/invitations:passkey-options`, `:enroll-passkey`); completion only
+  creates the identity, and `staff_invitation_accept` still consumes the invitation.
+
+The WebAuthn ceremony itself is platform mechanics
+(`platform/security/native_passkey_enrollment.py`); tenancy owns which proof admits
+it and what completion means. The password routes remain the fallback. Schema:
+migration `0049_passkey_first_enrollment`; guarantee
+`INV-PASSKEY-FIRST-ENROLLMENT-001`.
+
 ## Staff administration reads
 
 `GET /v1/staff/members/{membership_id}/history` (`staff_history_list`) exposes

@@ -17,6 +17,7 @@ from request_engine.modules.tenancy.application.commands.account_invitations imp
     AccountInvitationEnrollment,
     AccountInvitationInvalid,
     AccountLoginUnavailable,
+    AccountPasskeyEnrollmentInvalid,
     AccountPasswordInvalid,
     EnrollAccountInvitationCommand,
 )
@@ -38,6 +39,11 @@ from request_engine.platform.security.native_auth import (
     PasswordPolicyViolation,
     hash_password,
     normalize_login_handle,
+)
+from request_engine.platform.security.native_passkey_enrollment import (
+    PASSKEY_ENROLLMENT_REJECTED_SQLSTATE,
+    PASSKEY_ENROLLMENT_SQL_ARGUMENTS,
+    VerifiedPasskeyEnrollment,
 )
 from request_engine.platform.security.password_work import run_password_work
 from request_engine.platform.security.subject_http import AuthenticatedHttpSubject
@@ -101,6 +107,51 @@ class PostgresSelfServiceAccountCommands:
             invitation_id=UUID(str(row[0])),
             native_identity_id=UUID(str(row[1])),
             login_handle=login,
+            entitlement_id=UUID(str(row[2])),
+            max_organizations=int(row[3]),
+        )
+
+    async def enroll_with_passkey(
+        self, *, raw_token: str, verified: VerifiedPasskeyEnrollment
+    ) -> AccountInvitationEnrollment:
+        if verified.login_handle is None:
+            raise AccountPasskeyEnrollmentInvalid("enrollment ceremony has no login handle")
+        entitlement_id = uuid4()
+        try:
+            async with self._sessions() as session, session.begin():
+                row = (
+                    await session.execute(
+                        text(
+                            "SELECT * FROM request_auth.enroll_account_invitation_with_passkey("
+                            "CAST(:authority AS uuid), CAST(:digest AS bytea), "
+                            "CAST(:identity AS uuid), CAST(:entitlement AS uuid), "
+                            f"CAST(:login AS text), {PASSKEY_ENROLLMENT_SQL_ARGUMENTS})"
+                        ),
+                        {
+                            "authority": self._authority,
+                            "digest": hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                            "identity": verified.native_identity_id,
+                            "entitlement": entitlement_id,
+                            "login": verified.login_handle,
+                            **verified.sql_parameters(),
+                        },
+                    )
+                ).one_or_none()
+        except DBAPIError as exc:
+            state = str(getattr(exc.orig, "sqlstate", ""))
+            if state == PASSKEY_ENROLLMENT_REJECTED_SQLSTATE:
+                raise AccountPasskeyEnrollmentInvalid("passkey enrollment was rejected") from None
+            if state == "23505":
+                raise AccountLoginUnavailable("login handle is unavailable") from None
+            if state == "55000":
+                raise AccountEnrollmentUnavailable("native authority unavailable") from None
+            raise
+        if row is None:
+            raise AccountInvitationInvalid("invitation is invalid, expired or already used")
+        return AccountInvitationEnrollment(
+            invitation_id=UUID(str(row[0])),
+            native_identity_id=UUID(str(row[1])),
+            login_handle=verified.login_handle,
             entitlement_id=UUID(str(row[2])),
             max_organizations=int(row[3]),
         )

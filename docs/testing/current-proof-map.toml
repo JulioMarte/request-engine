@@ -907,6 +907,36 @@ path = "tests/unit/platform/security/test_passkey_self_service.py"
 evidence = ["invariant"]
 
 [[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/e2e/test_native_passkey_first_enrollment_http.py"
+evidence = ["contract", "adversarial", "concurrency", "security"]
+
+[[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/db/test_passkey_first_enrollment.py"
+evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/unit/platform/security/test_native_passkey_enrollment.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-EMAIL-PASSKEY-001"
+path = "tests/e2e/test_native_email_passkey_recovery_http.py"
+evidence = ["invariant", "contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-COOLDOWN-001"
+path = "tests/e2e/test_native_email_passkey_recovery_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-COOLDOWN-001"
+path = "tests/db/test_passkey_first_enrollment.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-STAFF-INVITATION-ROLE-001"
 path = "tests/db/test_staff_invitation_roles.py"
 evidence = ["invariant", "adversarial", "contract"]

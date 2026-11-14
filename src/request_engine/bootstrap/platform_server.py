@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -314,6 +314,7 @@ def create_app() -> FastAPI:
         native_authority_id=settings.native_identity_authority_id,
         recovery_delivery=delivery,
         native_recovery_messenger=native_recovery_messenger,
+        native_recovery_cooldown=timedelta(hours=settings.native_recovery_cooldown_hours),
         platform_secret_store=platform_secret_store,
         appointment_signing_secret_store=appointment_signing_secret_store,
         smtp_validator=outbound_fence.smtp_validator(SmtplibConfigurationValidator()),

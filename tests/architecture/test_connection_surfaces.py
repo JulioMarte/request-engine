@@ -30,6 +30,10 @@ ENTRYPOINT_ALLOWED_PYTHON = {
     "module_composition.py",
     "native_auth.py",
     "native_auth_errors.py",
+    # Native identity recovery by emailed proof ending in a passkey (ADR 0026): the same
+    # platform identity trust boundary as native_auth.py, split out for locality. It
+    # carries no business transport (invitation-bound enrollment lives in tenancy/api).
+    "native_passkey_recovery.py",
     "native_runtime.py",
     # MCP transport projection of the authorized operation catalog (ADR 0018). It
     # owns no business transport: tools re-enter the owner operations over HTTP.

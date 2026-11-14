@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +15,10 @@ from request_engine.entrypoints.http.native_auth_errors import (
     native_identity_input_error_response,
     native_recovery_error_response,
 )
+from request_engine.entrypoints.http.native_passkey_recovery import (
+    register_passkey_recovery_routes,
+)
+from request_engine.platform.db.passkey_enrollment_store import PostgresPasskeyEnrollmentStore
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.security.assurance import AuthenticationAssurance
 from request_engine.platform.security.authentication import AuthenticatedSubject
@@ -41,6 +45,9 @@ from request_engine.platform.security.native_human_auth import (
     NativeIdentityAlreadyExists,
     RecoveryIntentInvalid,
 )
+from request_engine.platform.security.native_passkey_enrollment import (
+    NativePasskeyEnrollmentService,
+)
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressDeliveryUnavailable,
     NativeRecoveryAddressInvalid,
@@ -66,8 +73,11 @@ from request_engine.platform.security.native_webauthn_credentials import (
 )
 from request_engine.platform.security.native_webauthn_login import NativeWebAuthnLoginService
 from request_engine.platform.security.recovery_codes import (
+    DEFAULT_RECOVERY_COOLDOWN,
     NativeRecoveryCodeService,
+    NativeRecoveryReadiness,
     RecoveryCodeInvalid,
+    RecoveryCooldownActive,
 )
 from request_engine.platform.security.webauthn import WebAuthnInputError, public_key_to_json
 
@@ -168,6 +178,19 @@ class NativeRecoveryReadinessView(BaseModel):
     active_code_set: bool
     remaining_codes: int
     active_webauthn_credentials: int
+    has_password: bool | None = Field(
+        default=None, description="False for a passkey-only account (ADR 0026)."
+    )
+    verified_recovery_addresses: int | None = Field(
+        default=None,
+        description="Verified recovery emails; 0 means the account cannot be restored "
+        "by email if every passkey is lost.",
+    )
+    cooldown_until: datetime | None = Field(
+        default=None,
+        description="While restricted after an emailed recovery: recovery cannot be "
+        "completed before this time.",
+    )
 
 
 class NativeWebAuthnLoginRequest(BaseModel):
@@ -315,8 +338,37 @@ def create_native_auth_router(
     recovery_addresses: NativeRecoveryAddressService | None = None,
     webauthn_credentials: NativeWebAuthnCredentialService | None = None,
     allow_identity_enrollment: bool = True,
+    passkey_enrollment: NativePasskeyEnrollmentService | None = None,
+    passkey_store: PostgresPasskeyEnrollmentStore | None = None,
+    recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
 ) -> APIRouter:
     router = APIRouter(prefix="/auth/native", tags=["Native authentication"])
+
+    async def readiness_view(
+        native_identity_id: UUID, readiness: NativeRecoveryReadiness
+    ) -> NativeRecoveryReadinessView:
+        assert recovery_codes is not None
+        methods = (
+            None
+            if passkey_store is None
+            else await passkey_store.sign_in_methods(native_identity_id=native_identity_id)
+        )
+        return NativeRecoveryReadinessView(
+            recovery_state=readiness.recovery_state,
+            recovery_epoch=readiness.recovery_epoch,
+            last_recovered_at=readiness.last_recovered_at,
+            last_recovery_method=readiness.last_recovery_method,
+            completed_at=readiness.completed_at,
+            active_code_set=readiness.active_code_set,
+            remaining_codes=readiness.remaining_codes,
+            active_webauthn_credentials=readiness.active_webauthn_credentials,
+            has_password=None if methods is None else methods.has_password,
+            verified_recovery_addresses=(
+                None if methods is None else methods.verified_recovery_addresses
+            ),
+            cooldown_until=recovery_codes.cooldown_until(readiness),
+        )
+
     if (webauthn_login is None) != (webauthn_auth is None):
         raise ValueError("WebAuthn login and step-up must be composed together")
 
@@ -478,47 +530,45 @@ def create_native_auth_router(
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
         readiness = await recovery_codes.readiness(native_identity_id=UUID(subject.subject_id))
         _prevent_secret_caching(response)
-        return NativeRecoveryReadinessView(
-            recovery_state=readiness.recovery_state,
-            recovery_epoch=readiness.recovery_epoch,
-            last_recovered_at=readiness.last_recovered_at,
-            last_recovery_method=readiness.last_recovery_method,
-            completed_at=readiness.completed_at,
-            active_code_set=readiness.active_code_set,
-            remaining_codes=readiness.remaining_codes,
-            active_webauthn_credentials=readiness.active_webauthn_credentials,
-        )
+        return await readiness_view(UUID(subject.subject_id), readiness)
 
     async def complete_recovery(
         request: Request,
         response: Response,
         payload: NativeRecoveryCompletionBody | None = None,
-    ) -> NativeRecoveryReadinessView:
+    ) -> NativeRecoveryReadinessView | JSONResponse:
         if recovery_codes is None:
             raise RuntimeError("recovery-code lifecycle is not composed")
         raw_token = bearer_token(request)
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
-        if payload is not None:
-            readiness = await recovery_codes.complete_recovery_with_password(
-                session_id=parse_opaque_token(raw_token).token_id,
-                password=payload.password,
-            )
-        else:
-            _require_recent_phishing_resistant_subject(subject)
-            readiness = await recovery_codes.complete_recovery(
-                native_identity_id=UUID(subject.subject_id)
+        try:
+            if payload is not None:
+                readiness = await recovery_codes.complete_recovery_with_password(
+                    session_id=parse_opaque_token(raw_token).token_id,
+                    password=payload.password,
+                )
+            else:
+                _require_recent_phishing_resistant_subject(subject)
+                readiness = await recovery_codes.complete_recovery(
+                    native_identity_id=UUID(subject.subject_id)
+                )
+        except RecoveryCooldownActive as exc:
+            # ADR 0026: after an emailed recovery the account stays restricted for the
+            # cool-down, whatever credential is presented.
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={
+                    "error": {
+                        "code": "recovery_cooldown_active",
+                        "message": (f"recovery cannot be completed before {exc.until.isoformat()}"),
+                        "retryable": False,
+                        "resolution": "none",
+                    }
+                },
+                headers={"Cache-Control": "no-store"},
             )
         _prevent_secret_caching(response)
-        return NativeRecoveryReadinessView(
-            recovery_state=readiness.recovery_state,
-            recovery_epoch=readiness.recovery_epoch,
-            last_recovered_at=readiness.last_recovered_at,
-            last_recovery_method=readiness.last_recovery_method,
-            completed_at=readiness.completed_at,
-            active_code_set=readiness.active_code_set,
-            remaining_codes=readiness.remaining_codes,
-            active_webauthn_credentials=readiness.active_webauthn_credentials,
-        )
+        return await readiness_view(UUID(subject.subject_id), readiness)
 
     async def prepare_recovery_address(
         payload: NativeRecoveryAddressCreateBody,
@@ -1156,6 +1206,15 @@ def create_native_auth_router(
                 "was possible."
             ),
         )
+    # ADR 0026: recovery by email that ends in a new passkey (never forced codes).
+    register_passkey_recovery_routes(
+        router,
+        identity_authority_id=identity_authority_id,
+        recovery_addresses=recovery_addresses,
+        ceremonies=passkey_enrollment,
+        completion=passkey_store,
+        recovery_cooldown=recovery_cooldown,
+    )
     if webauthn_credentials is not None:
         _register_passkey_management_routes(
             router, list_own=list_own_passkeys, rename=rename_own_passkey, revoke=revoke_own_passkey
