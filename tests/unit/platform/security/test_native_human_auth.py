@@ -53,6 +53,11 @@ class FakeNativeHumanAuthStore:
     ) -> NativePasswordCredentialSnapshot | None:
         return self.snapshot
 
+    async def read_password_credential_for_sign_in(
+        self, *, identity_authority_id: UUID, sign_in_name: str
+    ) -> NativePasswordCredentialSnapshot | None:
+        return self.snapshot
+
     async def create_identity(self, **kwargs: object) -> NativeEnrollmentOutcome:
         self.created_identity = kwargs
         return self.identity_outcome

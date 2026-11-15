@@ -1371,3 +1371,8 @@ evidence = ["invariant", "security"]
 guarantee = "INV-NATIVE-PASSWORD-SET-001"
 path = "tests/e2e/test_native_password_set_http.py"
 evidence = ["invariant", "contract", "adversarial", "security", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-NATIVE-LOGIN-EMAIL-001"
+path = "tests/e2e/test_native_login_email_http.py"
+evidence = ["invariant", "contract", "adversarial", "security", "concurrency"]

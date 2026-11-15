@@ -16,6 +16,8 @@ from request_engine.modules.tenancy.application.commands.account_invitations imp
     AccountEnrollmentUnavailable,
     AccountInvitationEnrollment,
     AccountInvitationInvalid,
+    AccountLoginEmailInvalid,
+    AccountLoginEmailUnavailable,
     AccountLoginUnavailable,
     AccountPasskeyEnrollmentInvalid,
     AccountPasswordInvalid,
@@ -33,12 +35,19 @@ from request_engine.modules.tenancy.application.commands.self_service_organizati
     SelfServiceOrganizationLimitReached,
 )
 from request_engine.modules.tenancy.domain.account_entitlement import derive_organization_key
+from request_engine.platform.db.native_login_email_store import attach_login_email
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.authentication import AuthenticatedSubjectClass
 from request_engine.platform.security.native_auth import (
     PasswordPolicyViolation,
     hash_password,
     normalize_login_handle,
+)
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    LoginEmailNotAllowed,
+    LoginEmailSource,
+    LoginEmailUnavailable,
 )
 from request_engine.platform.security.native_passkey_enrollment import (
     PASSKEY_ENROLLMENT_REJECTED_SQLSTATE,
@@ -94,6 +103,20 @@ class PostgresSelfServiceAccountCommands:
                         },
                     )
                 ).one_or_none()
+                if row is not None and command.login_email is not None:
+                    # Same transaction (ADR 0029): a taken alias rolls back the identity,
+                    # the invitation acceptance and the entitlement.
+                    try:
+                        await attach_login_email(
+                            session,
+                            native_identity_id=UUID(str(row[1])),
+                            login_email=command.login_email,
+                            source=LoginEmailSource.INVITATION_ENROLLMENT,
+                        )
+                    except LoginEmailInvalid:
+                        raise AccountLoginEmailInvalid("login email was rejected") from None
+                    except (LoginEmailUnavailable, LoginEmailNotAllowed):
+                        raise AccountLoginEmailUnavailable("login email is unavailable") from None
         except DBAPIError as exc:
             state = str(getattr(exc.orig, "sqlstate", ""))
             if state == "23505":
@@ -109,6 +132,7 @@ class PostgresSelfServiceAccountCommands:
             login_handle=login,
             entitlement_id=UUID(str(row[2])),
             max_organizations=int(row[3]),
+            login_email=command.login_email,
         )
 
     async def enroll_with_passkey(

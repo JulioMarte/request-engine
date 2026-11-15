@@ -12,6 +12,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from request_engine.entrypoints.http.native_auth_errors import (
+    login_email_error_response,
     native_enrollment_unavailable_response,
     native_identity_input_error_response,
     native_recovery_error_response,
@@ -48,6 +49,11 @@ from request_engine.platform.security.native_human_auth import (
     NativeHumanAuthService,
     NativeIdentityAlreadyExists,
     RecoveryIntentInvalid,
+)
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    LoginEmailNotAllowed,
+    LoginEmailUnavailable,
 )
 from request_engine.platform.security.native_passkey_enrollment import (
     NativePasskeyEnrollmentService,
@@ -93,6 +99,15 @@ class NativeEnrollmentBody(BaseModel):
 
     login_handle: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024, repr=False)
+    login_email: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "Optional login email (ADR 0029): a second name for password sign-in only, "
+            "trimmed and case-folded, never verified and never a recovery factor. "
+            "422 login_email_invalid, 409 login_email_unavailable (nothing is created)."
+        ),
+    )
 
     @field_validator("login_handle")
     @classmethod
@@ -104,12 +119,20 @@ class NativeEnrollmentView(BaseModel):
     native_identity_id: UUID
     identity_authority_id: UUID
     login_handle: str
+    login_email: str | None = None
 
 
 class NativeLoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    login_handle: str = Field(min_length=1, max_length=320)
+    login_handle: str = Field(
+        min_length=1,
+        max_length=320,
+        description=(
+            "The login handle, or the account's login email (ADR 0029). Resolved as an "
+            "exact handle first, then as a login email; trimmed and case-folded."
+        ),
+    )
     password: str = Field(min_length=1, max_length=1024, repr=False)
 
     @field_validator("login_handle")
@@ -204,6 +227,11 @@ class NativeRecoveryReadinessView(BaseModel):
         default=None,
         description="While restricted after an emailed recovery: recovery cannot be "
         "completed before this time.",
+    )
+    login_email: str | None = Field(
+        default=None,
+        description="Optional login email accepted by password sign-in (ADR 0029); never "
+        "verified and never a recovery factor. Null when the account has none.",
     )
 
 
@@ -399,6 +427,7 @@ def create_native_auth_router(
                 None if methods is None else methods.verified_recovery_addresses
             ),
             cooldown_until=recovery_codes.cooldown_until(readiness),
+            login_email=None if methods is None else methods.login_email,
         )
 
     if (webauthn_login is None) != (webauthn_auth is None):
@@ -413,16 +442,20 @@ def create_native_auth_router(
                 identity_authority_id=identity_authority_id,
                 login_handle=payload.login_handle,
                 password=payload.password,
+                login_email=payload.login_email,
             )
         except NativeEnrollmentUnavailable:
             return native_enrollment_unavailable_response()
         except (NativeIdentityAlreadyExists, PasswordPolicyViolation) as exc:
             return native_identity_input_error_response(exc)
+        except (LoginEmailInvalid, LoginEmailUnavailable, LoginEmailNotAllowed) as exc:
+            return login_email_error_response(exc)
         _prevent_secret_caching(response)
         return NativeEnrollmentView(
             native_identity_id=enrolled.native_identity_id,
             identity_authority_id=identity_authority_id,
             login_handle=enrolled.login_handle,
+            login_email=enrolled.login_email,
         )
 
     async def create_session(
@@ -985,16 +1018,23 @@ def create_native_auth_router(
                 "after an uncertain response, attempt login before retrying enrollment. "
                 "If the configured native authority is unavailable, the deployment returns "
                 "503 and an operator must restore it; retrying does not create the identity. "
-                "Passwords require at least 12 characters and at most 1024 UTF-8 bytes."
+                "Passwords require at least 12 characters and at most 1024 UTF-8 bytes. "
+                "Optional login_email (ADR 0029): validated before any write, attached in the "
+                "same transaction; a taken email answers 409 login_email_unavailable and "
+                "creates nothing."
             ),
             responses={
                 409: {
                     "model": ErrorEnvelope,
-                    "description": "Native login handle already enrolled",
+                    "description": (
+                        "native_identity_already_exists (handle) or login_email_unavailable"
+                    ),
                 },
                 422: {
                     "model": ErrorEnvelope,
-                    "description": "Invalid enrollment input or password",
+                    "description": (
+                        "Invalid enrollment input, password_policy_violation or login_email_invalid"
+                    ),
                 },
                 503: {
                     "model": ErrorEnvelope,
@@ -1009,6 +1049,12 @@ def create_native_auth_router(
         operation_id="nativeSessionCreate",
         response_model=NativeSessionResponse,
         status_code=status.HTTP_201_CREATED,
+        summary="Sign in with a password (login handle or login email)",
+        description=(
+            "login_handle accepts the login handle or the account's optional login email "
+            "(ADR 0029): an exact handle wins, otherwise the login email (case-folded). "
+            "Every failure is the same 401 credential_invalid."
+        ),
         responses={
             401: {"model": ErrorEnvelope, "description": "Credential invalid or no longer usable"},
             422: {"model": ErrorEnvelope, "description": "Invalid login input"},

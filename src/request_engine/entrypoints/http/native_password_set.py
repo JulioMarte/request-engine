@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from request_engine.entrypoints.http.errors import render_error_response
 from request_engine.entrypoints.http.native_auth_errors import (
+    login_email_error_response,
     native_identity_input_error_response,
 )
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
@@ -33,6 +34,12 @@ from request_engine.platform.security.native_auth import (
     parse_opaque_token,
 )
 from request_engine.platform.security.native_http import bearer_token
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    LoginEmailNotAllowed,
+    LoginEmailUnavailable,
+    normalize_login_email,
+)
 from request_engine.platform.security.native_password_set import (
     NativePasswordSetService,
     PasswordAlreadySet,
@@ -52,10 +59,20 @@ class NativePasswordSetBody(BaseModel):
         repr=False,
         description="At least 12 characters and at most 1024 UTF-8 bytes.",
     )
+    login_email: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "Optional login email set in the same transaction as the password (ADR 0029): "
+            "afterwards POST /auth/native/sessions accepts it in place of the login handle. "
+            "Never verified, never a recovery factor."
+        ),
+    )
 
 
 class NativePasswordSetView(BaseModel):
     credential_id: UUID
+    login_email: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,16 +141,24 @@ def register_password_set_routes(
         subject = await authenticator.authenticate(NativeSessionEvidence(raw_token))
         require_recent_passkey_subject(subject)
         try:
+            login_email = (
+                None if payload.login_email is None else normalize_login_email(payload.login_email)
+            )
             credential_id = await service.set_password(
-                session_id=parsed.token_id, new_password=payload.new_password
+                session_id=parsed.token_id,
+                new_password=payload.new_password,
+                login_email=login_email,
+                native_identity_id=UUID(subject.subject_id),
             )
         except PasswordPolicyViolation as exc:
             return native_identity_input_error_response(exc)
         except PasswordAlreadySet:
             return _password_already_set()
+        except (LoginEmailInvalid, LoginEmailUnavailable, LoginEmailNotAllowed) as exc:
+            return login_email_error_response(exc)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Pragma"] = "no-cache"
-        return NativePasswordSetView(credential_id=credential_id)
+        return NativePasswordSetView(credential_id=credential_id, login_email=login_email)
 
     router.add_api_route(
         "/password:set",
@@ -154,7 +179,10 @@ def register_password_set_routes(
             "recovery-readiness reports has_password true and POST /auth/native/sessions "
             "accepts the login handle with this password. Not an idempotency-key operation: "
             "after an ambiguous answer, read recovery-readiness (has_password) before "
-            "retrying; a repeat answers 409 password_already_set."
+            "retrying; a repeat answers 409 password_already_set. Optional login_email "
+            "(ADR 0029) is validated before any write and set in the same transaction: "
+            "422 login_email_invalid, 409 login_email_unavailable or 403 "
+            "login_email_not_allowed (platform owner accounts) leave no password either."
         ),
         responses={
             401: {"model": ErrorEnvelope, "description": "Session invalid or unusable"},
@@ -163,13 +191,19 @@ def register_password_set_routes(
                 "description": (
                     "phishing_resistant_auth_required (code, password or recovery session), "
                     "recent_authentication_required (passkey older than 5 minutes or still "
-                    "waiting), recovery_completion_required (unfinished account recovery)"
+                    "waiting), recovery_completion_required (unfinished account recovery), "
+                    "login_email_not_allowed (platform owner account)"
                 ),
             },
-            409: {"model": ErrorEnvelope, "description": "password_already_set"},
+            409: {
+                "model": ErrorEnvelope,
+                "description": "password_already_set or login_email_unavailable",
+            },
             422: {
                 "model": ErrorEnvelope,
-                "description": "validation_failed or password_policy_violation",
+                "description": (
+                    "validation_failed, password_policy_violation or login_email_invalid"
+                ),
             },
         },
     )

@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from request_engine.platform.db.native_login_email_store import read_login_email
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.db.webauthn_store import PostgresWebAuthnStore
 from request_engine.platform.security.native_passkey_enrollment import (
@@ -52,6 +53,7 @@ class NativeSignInMethods:
     has_password: bool
     active_passkeys: int
     verified_recovery_addresses: int
+    login_email: str | None = None  # ADR 0029
 
 
 class PostgresPasskeyEnrollmentStore:
@@ -231,12 +233,18 @@ class PostgresPasskeyEnrollmentStore:
                 .mappings()
                 .one_or_none()
             )
+            login_email = (
+                None
+                if row is None
+                else await read_login_email(session, native_identity_id=native_identity_id)
+            )
         if row is None:
             return None
         return NativeSignInMethods(
             has_password=bool(row["has_password"]),
             active_passkeys=int(row["active_passkeys"]),
             verified_recovery_addresses=int(row["verified_recovery_addresses"]),
+            login_email=login_email,
         )
 
 

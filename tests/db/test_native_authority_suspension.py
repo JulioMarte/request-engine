@@ -265,6 +265,18 @@ class _SuspendingStore(PostgresNativeHumanAuthStore):
             self.suspended = True
         return snapshot
 
+    async def read_password_credential_for_sign_in(
+        self, *, identity_authority_id: UUID, sign_in_name: str
+    ) -> NativePasswordCredentialSnapshot | None:
+        # Password sign-in and rotation resolve through this reader (ADR 0029).
+        snapshot = await super().read_password_credential_for_sign_in(
+            identity_authority_id=identity_authority_id, sign_in_name=sign_in_name
+        )
+        if snapshot is not None and not self.suspended:
+            set_authority_status(self._admin_conn, self._authority_id, "disabled")
+            self.suspended = True
+        return snapshot
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["session", "rotation", "issuance"])

@@ -57,6 +57,14 @@ class AccountEnrollmentUnavailable(AccountInvitationError):
     pass
 
 
+class AccountLoginEmailInvalid(AccountInvitationError):
+    """The optional login email is not one plausible mailbox (ADR 0029)."""
+
+
+class AccountLoginEmailUnavailable(AccountInvitationError):
+    """Another identity already signs in with that email; nothing was created (ADR 0029)."""
+
+
 @dataclass(frozen=True, slots=True)
 class CreateAccountInvitationCommand:
     delivery: AccountInvitationDelivery
@@ -152,6 +160,8 @@ class EnrollAccountInvitationCommand:
     raw_token: str
     login_handle: str
     password: str
+    # Already normalized (normalize_login_email); a second name for password sign-in.
+    login_email: str | None = None
 
     def __post_init__(self) -> None:
         if not 20 <= len(self.raw_token) <= 200:
@@ -165,6 +175,7 @@ class AccountInvitationEnrollment:
     login_handle: str
     entitlement_id: UUID
     max_organizations: int
+    login_email: str | None = None
 
 
 class AccountInvitationMailer(Protocol):

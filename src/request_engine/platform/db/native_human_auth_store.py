@@ -2,7 +2,9 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
+from request_engine.platform.db.native_login_email_store import attach_login_email
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.native_human_auth import (
     NativeEnrollmentOutcome,
@@ -11,9 +13,14 @@ from request_engine.platform.security.native_human_auth import (
     NativePasswordCredentialSnapshot,
     NativeSessionPasswordCredential,
 )
+from request_engine.platform.security.native_login_email import LoginEmailSource
 from request_engine.platform.security.native_session import (
     NativeCredentialStatus,
     NativeIdentityStatus,
+)
+
+_CREDENTIAL_READERS = frozenset(
+    {"read_native_password_credential", "read_native_password_credential_for_sign_in"}
 )
 
 
@@ -26,30 +33,34 @@ class PostgresNativeHumanAuthStore(NativeHumanAuthStore):
     async def read_password_credential(
         self, *, identity_authority_id: UUID, login_handle: str
     ) -> NativePasswordCredentialSnapshot | None:
+        return await self._read_credential(
+            "read_native_password_credential", identity_authority_id, login_handle
+        )
+
+    async def read_password_credential_for_sign_in(
+        self, *, identity_authority_id: UUID, sign_in_name: str
+    ) -> NativePasswordCredentialSnapshot | None:
+        # Login handle first, then login email (ADR 0029); one query either way.
+        return await self._read_credential(
+            "read_native_password_credential_for_sign_in", identity_authority_id, sign_in_name
+        )
+
+    async def _read_credential(
+        self, function: str, identity_authority_id: UUID, name: str
+    ) -> NativePasswordCredentialSnapshot | None:
+        if function not in _CREDENTIAL_READERS:
+            raise ValueError("unknown credential reader")
         async with self._session_factory() as session, session.begin():
             row = (
                 (
                     await session.execute(
                         text(
-                            """
-                            SELECT native_identity_id,
-                                   credential_id,
-                                   verifier,
-                                   identity_status,
-                                   credential_status,
-                                   session_epoch,
-                                   identity_revision,
-                                   credential_revision
-                              FROM request_auth.read_native_password_credential(
-                                  :identity_authority_id,
-                                  :login_handle
-                              )
-                            """
+                            "SELECT native_identity_id, credential_id, verifier, "
+                            "identity_status, credential_status, session_epoch, "
+                            "identity_revision, credential_revision "
+                            f"FROM request_auth.{function}(:identity_authority_id, :login_handle)"
                         ),
-                        {
-                            "identity_authority_id": identity_authority_id,
-                            "login_handle": login_handle,
-                        },
+                        {"identity_authority_id": identity_authority_id, "login_handle": name},
                     )
                 )
                 .mappings()
@@ -76,7 +87,40 @@ class PostgresNativeHumanAuthStore(NativeHumanAuthStore):
         login_handle: str,
         credential_id: UUID,
         verifier: str,
+        login_email: str | None = None,
     ) -> NativeEnrollmentOutcome:
+        try:
+            value = await self._create_identity(
+                identity_authority_id=identity_authority_id,
+                native_identity_id=native_identity_id,
+                login_handle=login_handle,
+                credential_id=credential_id,
+                verifier=verifier,
+                login_email=login_email,
+            )
+        except DBAPIError as exc:
+            # A handle equal to somebody's login email (ADR 0029 trigger) is a duplicate name.
+            if str(getattr(exc.orig, "sqlstate", "")) == "23505":
+                return NativeEnrollmentOutcome.DUPLICATE
+            raise
+        if value is True:
+            return NativeEnrollmentOutcome.CREATED
+        if value is False:
+            return NativeEnrollmentOutcome.DUPLICATE
+        if value is None:
+            return NativeEnrollmentOutcome.AUTHORITY_UNAVAILABLE
+        raise NativeEnrollmentOutcomeInvalid(f"unexpected create_native_identity result: {value!r}")
+
+    async def _create_identity(
+        self,
+        *,
+        identity_authority_id: UUID,
+        native_identity_id: UUID,
+        login_handle: str,
+        credential_id: UUID,
+        verifier: str,
+        login_email: str | None,
+    ) -> object:
         async with self._session_factory() as session, session.begin():
             value = (
                 await session.execute(
@@ -100,13 +144,15 @@ class PostgresNativeHumanAuthStore(NativeHumanAuthStore):
                     },
                 )
             ).scalar_one()
-        if value is True:
-            return NativeEnrollmentOutcome.CREATED
-        if value is False:
-            return NativeEnrollmentOutcome.DUPLICATE
-        if value is None:
-            return NativeEnrollmentOutcome.AUTHORITY_UNAVAILABLE
-        raise NativeEnrollmentOutcomeInvalid(f"unexpected create_native_identity result: {value!r}")
+            if value is True and login_email is not None:
+                # Same transaction (ADR 0029): a taken alias rolls the identity back.
+                await attach_login_email(
+                    session,
+                    native_identity_id=native_identity_id,
+                    login_email=login_email,
+                    source=LoginEmailSource.IDENTITY_ENROLLMENT,
+                )
+        return value
 
     async def create_session(
         self,

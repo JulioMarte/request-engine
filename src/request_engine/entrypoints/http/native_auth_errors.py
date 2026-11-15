@@ -21,6 +21,11 @@ from request_engine.platform.security.native_auth import (
 )
 from request_engine.platform.security.native_http import TenantContextInvalid
 from request_engine.platform.security.native_human_auth import NativeIdentityAlreadyExists
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    LoginEmailNotAllowed,
+    LoginEmailUnavailable,
+)
 from request_engine.platform.security.oidc_auth import OidcAuthenticationRequired
 from request_engine.platform.security.workload_auth import WorkloadAuthenticationError
 
@@ -44,6 +49,38 @@ def native_identity_input_error_response(
             resolution=ErrorResolution.REAUTHENTICATE if duplicate else ErrorResolution.FIX_REQUEST,
             retryable=False,
         ),
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
+def login_email_error_response(
+    exc: LoginEmailInvalid | LoginEmailUnavailable | LoginEmailNotAllowed,
+) -> JSONResponse:
+    """ADR 0029: the optional login email; nothing was written when this is returned."""
+    if isinstance(exc, LoginEmailUnavailable):
+        status_code, code, message, resolution = (
+            status.HTTP_409_CONFLICT,
+            "login_email_unavailable",
+            "that email is already used to sign in to another account",
+            ErrorResolution.FIX_REQUEST,
+        )
+    elif isinstance(exc, LoginEmailNotAllowed):
+        status_code, code, message, resolution = (
+            status.HTTP_403_FORBIDDEN,
+            "login_email_not_allowed",
+            "platform owner accounts cannot have a login email",
+            ErrorResolution.NONE,
+        )
+    else:
+        status_code, code, message, resolution = (
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "login_email_invalid",
+            "login email must look like name@domain.tld (at most 254 characters, no spaces)",
+            ErrorResolution.FIX_REQUEST,
+        )
+    return render_error_response(
+        status_code,
+        ErrorBody(code=code, message=message, resolution=resolution, retryable=False),
         headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
     )
 

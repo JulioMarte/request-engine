@@ -17,6 +17,8 @@ from request_engine.modules.tenancy.application.commands.account_invitations imp
     AccountInvitationEnrollmentCommands,
     AccountInvitationError,
     AccountInvitationInvalid,
+    AccountLoginEmailInvalid,
+    AccountLoginEmailUnavailable,
     AccountLoginUnavailable,
     AccountPasswordInvalid,
     EnrollAccountInvitationCommand,
@@ -43,6 +45,10 @@ from request_engine.platform.security.authentication import AuthenticatedSubject
 from request_engine.platform.security.freshness import RecoveryCompletionRequired
 from request_engine.platform.security.http import AuthenticationRequired, request_correlation_id
 from request_engine.platform.security.native_auth import normalize_login_handle
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    normalize_login_email,
+)
 from request_engine.platform.security.subject_http import (
     AuthenticatedHttpSubject,
     HttpSubjectResolver,
@@ -57,6 +63,16 @@ class AccountInvitationEnrollBody(BaseModel):
     invitation_token: str = Field(min_length=20, max_length=200, repr=False)
     login_handle: str = Field(min_length=1, max_length=320)
     password: str = Field(min_length=1, max_length=1024, repr=False)
+    login_email: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "Optional login email (ADR 0029): a second name for password sign-in only, "
+            "trimmed and case-folded, never verified and never a recovery factor. "
+            "422 login_email_invalid; 409 login_email_unavailable leaves the invitation "
+            "pending and creates nothing."
+        ),
+    )
 
 
 class OrganizationCreationEntitlementView(BaseModel):
@@ -73,6 +89,7 @@ class AccountInvitationEnrollView(BaseModel):
     native_identity_id: UUID
     login_handle: str
     organization_creation: OrganizationCreationEntitlementView
+    login_email: str | None = None
 
 
 class SelfAccountView(BaseModel):
@@ -109,6 +126,8 @@ _ERRORS: dict[type[Exception], tuple[int, str, ErrorResolution]] = {
     AccountInvitationInvalid: (422, "account_invitation_invalid", ErrorResolution.FIX_REQUEST),
     AccountPasswordInvalid: (422, "account_password_invalid", ErrorResolution.FIX_REQUEST),
     AccountLoginUnavailable: (409, "account_login_unavailable", ErrorResolution.FIX_REQUEST),
+    AccountLoginEmailInvalid: (422, "login_email_invalid", ErrorResolution.FIX_REQUEST),
+    AccountLoginEmailUnavailable: (409, "login_email_unavailable", ErrorResolution.FIX_REQUEST),
     AccountEnrollmentUnavailable: (
         503,
         "native_enrollment_unavailable",
@@ -205,10 +224,17 @@ def install_self_service_account_http(
         if ORGANIZATION_HEADER in request.headers or request.query_params:
             raise TenantContextInvalid("Invitation enrollment accepts only its JSON body")
         try:
+            login_email = (
+                None if body.login_email is None else normalize_login_email(body.login_email)
+            )
+        except LoginEmailInvalid as exc:
+            raise AccountLoginEmailInvalid(str(exc)) from None
+        try:
             command = EnrollAccountInvitationCommand(
                 raw_token=body.invitation_token,
                 login_handle=normalize_login_handle(body.login_handle),
                 password=body.password,
+                login_email=login_email,
             )
         except ValueError as exc:
             raise AccountInvitationInvalid(str(exc)) from None
@@ -221,6 +247,7 @@ def install_self_service_account_http(
             organization_creation=_entitlement_view(
                 result.entitlement_id, "active", result.max_organizations, 0
             ),
+            login_email=result.login_email,
         )
 
     async def read_account(
@@ -296,7 +323,10 @@ def install_self_service_account_http(
         description="Public, rate-limited as an authentication attempt. The invitee chooses "
         "the login handle and password (native password policy). Unknown, expired, revoked "
         "and used codes are indistinguishable (422). Creates no Principal, membership or "
-        "session: sign in afterwards with POST /auth/native/sessions.",
+        "session: sign in afterwards with POST /auth/native/sessions. Optional login_email "
+        "(ADR 0029) is validated before any write and attached in the same transaction; "
+        "422 login_email_invalid, 409 login_email_unavailable (nothing created, invitation "
+        "still pending). Sign in then works with the login handle or the login email.",
         responses={status: {"model": ErrorEnvelope} for status in (400, 409, 422, 429, 503)},
         openapi_extra={
             "x-request-engine-owner": "tenancy",

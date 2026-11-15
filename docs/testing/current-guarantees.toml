@@ -759,6 +759,13 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-NATIVE-LOGIN-EMAIL-001"
+statement = "A native identity has at most one optional login email and an email belongs to at most one identity (UNIQUE, and never equal to another identity's login handle: the handle trigger refuses a handle that equals an alias, the attach refuses an alias that equals a handle). It is validated before any write (trimmed, case-folded, at most 254 characters, one @, non-empty parts, a dot in the domain, no whitespace or control characters; else 422 login_email_invalid) and attached by request_auth.attach_native_login_email only in the transaction (or a subtransaction of it) that created the identity (account_invitation_enroll, nativeIdentityEnroll) or its first password (nativePasswordSetCurrent); a taken email answers 409 login_email_unavailable and the whole transaction rolls back (no identity, invitation still pending, no entitlement, no password); a platform-bound identity is refused (403 login_email_not_allowed). Password sign-in and rotation resolve login_handle as an exact handle first and only then as a login email, never to a platform-bound identity, with the same 401 credential_invalid for every failure; the WhatsApp code, passkey hints, recovery issuance and link proofs stay handle-only. recovery-readiness reports login_email on both planes; every attach appends a login_email_set fact (ADR 0029)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"

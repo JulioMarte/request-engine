@@ -21,6 +21,7 @@ from request_engine.platform.security.freshness import (
     RecoveryCompletionRequired,
 )
 from request_engine.platform.security.native_auth import CredentialInvalid, hash_password
+from request_engine.platform.security.native_login_email import normalize_login_email
 from request_engine.platform.security.password_work import run_password_work
 
 
@@ -38,7 +39,13 @@ class NativePasswordSetOutcome(StrEnum):
 
 class NativePasswordSetStore(Protocol):
     async def set_password_from_session(
-        self, *, session_id: UUID, credential_id: UUID, verifier: str
+        self,
+        *,
+        session_id: UUID,
+        credential_id: UUID,
+        verifier: str,
+        login_email: str | None = None,
+        native_identity_id: UUID | None = None,
     ) -> NativePasswordSetOutcome: ...
 
 
@@ -46,18 +53,32 @@ class NativePasswordSetService:
     def __init__(self, *, store: NativePasswordSetStore) -> None:
         self._store = store
 
-    async def set_password(self, *, session_id: UUID, new_password: str) -> UUID:
+    async def set_password(
+        self,
+        *,
+        session_id: UUID,
+        new_password: str,
+        login_email: str | None = None,
+        native_identity_id: UUID | None = None,
+    ) -> UUID:
         """Return the new credential id; the caller has already checked the session evidence.
 
         Raises ``PasswordPolicyViolation`` (hashing validates the policy before any write),
         ``PasswordAlreadySet``, ``RecoveryCompletionRequired``, ``RecentAuthenticationRequired``
-        or ``CredentialInvalid`` (the PostgreSQL backstop's verdicts).
+        or ``CredentialInvalid`` (the PostgreSQL backstop's verdicts). With ``login_email``
+        (ADR 0029, set in the same transaction as the password): ``LoginEmailInvalid`` before
+        any hashing, ``LoginEmailUnavailable`` or ``LoginEmailNotAllowed`` with nothing written.
         """
 
+        alias = None if login_email is None else normalize_login_email(login_email)
         verifier = await run_password_work(hash_password, new_password)
         credential_id = uuid4()
         outcome = await self._store.set_password_from_session(
-            session_id=session_id, credential_id=credential_id, verifier=verifier
+            session_id=session_id,
+            credential_id=credential_id,
+            verifier=verifier,
+            login_email=alias,
+            native_identity_id=native_identity_id,
         )
         if outcome is NativePasswordSetOutcome.SET:
             return credential_id

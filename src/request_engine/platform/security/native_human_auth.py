@@ -17,6 +17,7 @@ from request_engine.platform.security.native_auth import (
     password_needs_rehash,
     verify_password,
 )
+from request_engine.platform.security.native_login_email import normalize_login_email
 from request_engine.platform.security.native_session import (
     NativeCredentialStatus,
     NativeIdentityStatus,
@@ -85,6 +86,7 @@ class NativeIdentityEnrollment:
     native_identity_id: UUID
     credential_id: UUID
     login_handle: str
+    login_email: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +122,12 @@ class NativeHumanAuthStore(Protocol):
         self, *, identity_authority_id: UUID, login_handle: str
     ) -> NativePasswordCredentialSnapshot | None: ...
 
+    async def read_password_credential_for_sign_in(
+        self, *, identity_authority_id: UUID, sign_in_name: str
+    ) -> NativePasswordCredentialSnapshot | None:
+        """Login handle first, then login email (ADR 0029); password proofs only."""
+        ...
+
     async def create_identity(
         self,
         *,
@@ -128,6 +136,7 @@ class NativeHumanAuthStore(Protocol):
         login_handle: str,
         credential_id: UUID,
         verifier: str,
+        login_email: str | None = None,
     ) -> NativeEnrollmentOutcome: ...
 
     async def create_session(
@@ -224,8 +233,13 @@ class NativeHumanAuthService:
         identity_authority_id: UUID,
         login_handle: str,
         password: str,
+        login_email: str | None = None,
     ) -> NativeIdentityEnrollment:
+        """Raises ``LoginEmailInvalid`` before any hashing or write; ``LoginEmailUnavailable``
+        when the alias is taken (nothing is created: same transaction, ADR 0029)."""
+
         normalized = normalize_login_handle(login_handle)
+        alias = None if login_email is None else normalize_login_email(login_email)
         native_identity_id = uuid4()
         credential_id = uuid4()
         verifier = await run_password_work(hash_password, password)
@@ -235,6 +249,7 @@ class NativeHumanAuthService:
             login_handle=normalized,
             credential_id=credential_id,
             verifier=verifier,
+            login_email=alias,
         )
         if outcome is NativeEnrollmentOutcome.DUPLICATE:
             raise NativeIdentityAlreadyExists("native login handle is already enrolled")
@@ -244,6 +259,7 @@ class NativeHumanAuthService:
             native_identity_id=native_identity_id,
             credential_id=credential_id,
             login_handle=normalized,
+            login_email=alias,
         )
 
     async def authenticate_password(
@@ -253,9 +269,9 @@ class NativeHumanAuthService:
         login_handle: str,
         password: str,
     ) -> NativeSessionIssued:
-        snapshot = await self._store.read_password_credential(
+        snapshot = await self._store.read_password_credential_for_sign_in(
             identity_authority_id=identity_authority_id,
-            login_handle=normalize_login_handle(login_handle),
+            sign_in_name=normalize_login_handle(login_handle),
         )
         if not _credential_is_usable(snapshot):
             raise CredentialInvalid("native credential is invalid")
@@ -310,9 +326,9 @@ class NativeHumanAuthService:
         current_password: str,
         new_password: str,
     ) -> UUID:
-        snapshot = await self._store.read_password_credential(
+        snapshot = await self._store.read_password_credential_for_sign_in(
             identity_authority_id=identity_authority_id,
-            login_handle=normalize_login_handle(login_handle),
+            sign_in_name=normalize_login_handle(login_handle),
         )
         if not _credential_is_usable(snapshot):
             raise CredentialInvalid("native credential is invalid")
