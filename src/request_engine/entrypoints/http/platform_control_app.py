@@ -57,6 +57,7 @@ from request_engine.platform.db.native_recovery_address_store import (
     PostgresNativeRecoveryAddressStore,
 )
 from request_engine.platform.db.native_sign_in_code_store import PostgresSignInCodeStore
+from request_engine.platform.db.passkey_enrollment_store import PostgresPasskeyEnrollmentStore
 from request_engine.platform.db.recovery_code_store import PostgresRecoveryCodeStore
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.db.webauthn_store import PostgresWebAuthnStore
@@ -175,6 +176,11 @@ def create_platform_control_app(
                 default_rp_id=(webauthn_policy or _DEFAULT_WEBAUTHN_POLICY).rp_id,
             ),
             allow_identity_enrollment=False,
+            # `recovery-readiness` reports `has_password` and verified recovery addresses
+            # (ADR 0026 §9, ADR 0028) only with the sign-in methods reader; without it the
+            # app (which reads this plane) could not tell a password-less account apart.
+            # No passkey enrollment ceremonies here, so no recovery-by-passkey routes.
+            passkey_store=PostgresPasskeyEnrollmentStore(auth_session_factory),
             recovery_cooldown=native_recovery_cooldown,
             sign_in_codes=NativeSignInCodeService(
                 store=PostgresSignInCodeStore(auth_session_factory),

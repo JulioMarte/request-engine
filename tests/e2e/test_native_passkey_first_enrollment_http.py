@@ -405,6 +405,12 @@ async def test_invited_owner_and_staff_enroll_with_a_passkey_and_no_password(
         assert readiness.json()["has_password"] is False
         assert readiness.json()["verified_recovery_addresses"] == 1
         assert readiness.json()["cooldown_until"] is None
+        # The app reads readiness from the CONTROL plane: it must say the same (it answered
+        # null for both before the sign-in methods reader was composed there, 2026-11-15).
+        on_control = await cp.get("/auth/native/sessions/current/recovery-readiness", headers=owner)
+        assert on_control.status_code == 200, on_control.text
+        assert on_control.json()["has_password"] is False
+        assert on_control.json()["verified_recovery_addresses"] == 1
         still_refused = await api.delete(only_passkey, headers=owner)
         assert still_refused.status_code == 409
         assert _code(still_refused) == "passkey_last_credential"
