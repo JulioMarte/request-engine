@@ -1366,3 +1366,8 @@ evidence = ["invariant", "contract", "adversarial", "security"]
 guarantee = "INV-SIGN-IN-CODE-PASSKEY-COOLDOWN-001"
 path = "tests/db/test_sign_in_code_persistence.py"
 evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-NATIVE-PASSWORD-SET-001"
+path = "tests/e2e/test_native_password_set_http.py"
+evidence = ["invariant", "contract", "adversarial", "security", "concurrency"]

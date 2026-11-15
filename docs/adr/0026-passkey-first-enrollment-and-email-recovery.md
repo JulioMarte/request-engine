@@ -150,7 +150,9 @@ passkey-approved). Email recovery covers the person with no colleague to ask.
 
 - A person can own and run a business having never typed a password.
 - An identity created this way has no password: `sessions:reauth` (password) does not apply
-  to it; re-authentication is passkey step-up.
+  to it; re-authentication is passkey step-up. Addendum (ADR 0028, 2026-11-15): the person
+  may later add an optional password with `POST /auth/native/password:set`, only from a
+  recent passkey session.
 - A recovered account works at once for daily tasks and cannot change who has authority
   for a day. An attacker who controls the mailbox can still read the business for that day
   — the notification is what catches it.

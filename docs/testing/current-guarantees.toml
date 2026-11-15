@@ -752,6 +752,13 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-NATIVE-PASSWORD-SET-001"
+statement = "POST /auth/native/password:set creates the first active password of the bearer session's native identity only when the session's last proof is a user-verified, freshness-eligible passkey of at most five minutes (phishing_resistant, not recovery-derived); a WhatsApp-code (out_of_band), password or recovery session, a stale proof or a passkey still in its waiting period is refused (Python guard and the PostgreSQL definer request_auth.set_native_password_from_session), a recovery_restricted identity is refused, and an identity that already has an active password answers 409 password_already_set without replacing it; concurrent calls leave exactly one active password. The password follows the enrollment policy, is stored only as an Argon2id verifier, and never appears in facts, deliveries or logs. Success revokes no session, appends a password_added fact with the adding session and, for 8-15 digit handles, queues the platform WhatsApp delivery auth.password_added (render values added_at only) to +<login_handle> in the same transaction (ADR 0028)."
+severity = "critical"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-STAFF-INVITATION-ROLE-001"
 statement = "A staff invitation may carry an intended role only when the inviter holds staff.manage_authority and every intended capability as an active delegable tenant_control/operational grant (checked in Python and by the PostgreSQL row guard); the role and the recipient phone are immutable afterwards, the phone never enters the audit trail, nothing is granted before acceptance, and acceptance re-validates the inviter's current ceiling in the acceptance transaction: all held means exactly those non-delegable grants (granted_by the inviter) are written atomically with the membership, otherwise the membership is created with no grants and the outcome is recorded as dropped, never a partial role. Email remains required for email delivery and optional for link delivery (ADR 0023)."
 severity = "critical"

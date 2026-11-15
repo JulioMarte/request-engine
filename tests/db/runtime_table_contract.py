@@ -52,6 +52,8 @@ PRIVATE_GLOBAL_TABLES = {
     # WhatsApp deliveries of native authentication; definer access only.
     "native_sign_in_code_challenges",
     "native_auth_whatsapp_deliveries",
+    # 0051 (ADR 0028): append-only password_added facts, definer writes only.
+    "native_credential_facts",
     # 0045/0047 (ADR 0023/0024): action-bound passkey proofs, definer writes only. The
     # table predates this entry; the contract was red on it before ADR 0026.
     "webauthn_action_proofs",

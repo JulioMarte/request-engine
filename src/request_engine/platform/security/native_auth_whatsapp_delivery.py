@@ -1,7 +1,8 @@
 """Fenced worker for platform WhatsApp deliveries of native authentication (ADR 0027).
 
 Purposes: ``auth.sign_in_code`` (a fresh six-digit code minted here, right before sending,
-whose HMAC digest is stored first) and ``auth.passkey_added`` (no secret). The code lives
+whose HMAC digest is stored first), ``auth.passkey_added`` and ``auth.password_added`` (ADR
+0028; no secret: the password is never in the row or the message). The code lives
 only in this process's memory and in the outgoing message: it is never written to the
 database, the delivery row or a log. A retry mints a NEW code (the previous digest is
 withdrawn), so an ambiguous attempt can never leave two valid codes.
@@ -32,6 +33,7 @@ from request_engine.platform.worker.runtime import (
 
 SIGN_IN_CODE_PURPOSE = "auth.sign_in_code"
 PASSKEY_ADDED_PURPOSE = "auth.passkey_added"
+PASSWORD_ADDED_PURPOSE = "auth.password_added"
 _OUTCOMES = frozenset({"accepted", "unknown", "failed"})
 
 
@@ -230,7 +232,7 @@ class AuthWhatsAppDeliveryProcessor:
     async def process(self, lease: AuthWhatsAppDeliveryLease) -> None:
         if lease.purpose == SIGN_IN_CODE_PURPOSE:
             values, expires_at = await self._fresh_code(lease)
-        elif lease.purpose == PASSKEY_ADDED_PURPOSE:
+        elif lease.purpose in (PASSKEY_ADDED_PURPOSE, PASSWORD_ADDED_PURPOSE):
             values, expires_at = dict(lease.render_values), lease.deliver_before
         else:
             raise PermanentWorkError("unknown_auth_whatsapp_purpose")

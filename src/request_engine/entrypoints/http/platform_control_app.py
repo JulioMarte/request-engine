@@ -52,6 +52,7 @@ from request_engine.modules.tenancy.api.platform_provisioner_management import (
     install_native_platform_provisioner_management_http,
 )
 from request_engine.platform.db.instance_setup_store import PostgresInstanceSetupStore
+from request_engine.platform.db.native_password_set_store import PostgresNativePasswordSetStore
 from request_engine.platform.db.native_recovery_address_store import (
     PostgresNativeRecoveryAddressStore,
 )
@@ -67,6 +68,7 @@ from request_engine.platform.secrets.platform_store import PlatformSecretStore
 from request_engine.platform.security.execution_context import clear_actor_context
 from request_engine.platform.security.http import request_correlation_id
 from request_engine.platform.security.instance_setup import InstanceSetupService
+from request_engine.platform.security.native_password_set import NativePasswordSetService
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressService,
     NativeRecoveryMessenger,
@@ -181,6 +183,9 @@ def create_platform_control_app(
                     if native_sign_in_code_key is None
                     else SignInCodeKey(native_sign_in_code_key)
                 ),
+            ),
+            password_set=NativePasswordSetService(
+                store=PostgresNativePasswordSetStore(auth_session_factory)
             ),
         )
     )

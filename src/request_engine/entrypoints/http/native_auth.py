@@ -19,6 +19,7 @@ from request_engine.entrypoints.http.native_auth_errors import (
 from request_engine.entrypoints.http.native_passkey_recovery import (
     register_passkey_recovery_routes,
 )
+from request_engine.entrypoints.http.native_password_set import register_password_set_routes
 from request_engine.entrypoints.http.native_sign_in_code import register_sign_in_code_routes
 from request_engine.platform.db.passkey_enrollment_store import PostgresPasskeyEnrollmentStore
 from request_engine.platform.http.errors import ErrorEnvelope
@@ -51,6 +52,7 @@ from request_engine.platform.security.native_human_auth import (
 from request_engine.platform.security.native_passkey_enrollment import (
     NativePasskeyEnrollmentService,
 )
+from request_engine.platform.security.native_password_set import NativePasswordSetService
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressDeliveryUnavailable,
     NativeRecoveryAddressInvalid,
@@ -370,6 +372,7 @@ def create_native_auth_router(
     passkey_store: PostgresPasskeyEnrollmentStore | None = None,
     recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
     sign_in_codes: NativeSignInCodeService | None = None,
+    password_set: NativePasswordSetService | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/auth/native", tags=["Native authentication"])
 
@@ -1262,6 +1265,12 @@ def create_native_auth_router(
         completion=passkey_store,
         recovery_cooldown=recovery_cooldown,
     )
+    # ADR 0028: an optional password, added only from a recent passkey session.
+    set_password = (
+        None
+        if password_set is None
+        else register_password_set_routes(router, authenticator=authenticator, service=password_set)
+    )
     if webauthn_credentials is not None:
         _register_passkey_management_routes(
             router, list_own=list_own_passkeys, rename=rename_own_passkey, revoke=revoke_own_passkey
@@ -1296,6 +1305,7 @@ def create_native_auth_router(
         list_own_passkeys,
         rename_own_passkey,
         revoke_own_passkey,
+        *(() if set_password is None else (set_password,)),
     )
     for route in router.routes:
         if not isinstance(route, APIRoute):

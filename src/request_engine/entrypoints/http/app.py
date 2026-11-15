@@ -37,6 +37,7 @@ from request_engine.platform.changes.feed import ChangeFeedSettings
 from request_engine.platform.db.agent_budget_enforcer import PostgresAgentBudgetEnforcer
 from request_engine.platform.db.agent_policy_reader import PostgresAgentPolicyReader
 from request_engine.platform.db.delegation_reader import PostgresDelegationReader
+from request_engine.platform.db.native_password_set_store import PostgresNativePasswordSetStore
 from request_engine.platform.db.native_recovery_address_store import (
     PostgresNativeRecoveryAddressStore,
 )
@@ -70,6 +71,7 @@ from request_engine.platform.security.native_human_auth import NativeHumanAuthSe
 from request_engine.platform.security.native_passkey_enrollment import (
     NativePasskeyEnrollmentService,
 )
+from request_engine.platform.security.native_password_set import NativePasswordSetService
 from request_engine.platform.security.native_recovery_addresses import (
     NativeRecoveryAddressService,
     NativeRecoveryMessenger,
@@ -144,6 +146,7 @@ def create_app(
     native_passkey_store: PostgresPasskeyEnrollmentStore | None = None,
     native_recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
     native_sign_in_codes: NativeSignInCodeService | None = None,
+    native_password_set: NativePasswordSetService | None = None,
     identity_link_verifier: OidcLinkVerifier | None = None,
     provider_callback_authenticator: ProviderCallbackAuthenticator | None = None,
     change_feed_settings: ChangeFeedSettings | None = None,
@@ -240,6 +243,7 @@ def create_app(
                 passkey_store=native_passkey_store,
                 recovery_cooldown=native_recovery_cooldown,
                 sign_in_codes=native_sign_in_codes,
+                password_set=native_password_set,
             )
         )
         if native_webauthn_action is not None:
@@ -450,6 +454,9 @@ def create_native_app(
         native_sign_in_codes=NativeSignInCodeService(
             store=PostgresSignInCodeStore(session_factory),
             key=None if native_sign_in_code_key is None else SignInCodeKey(native_sign_in_code_key),
+        ),
+        native_password_set=NativePasswordSetService(
+            store=PostgresNativePasswordSetStore(session_factory)
         ),
         native_recovery_addresses=NativeRecoveryAddressService(
             store=PostgresNativeRecoveryAddressStore(session_factory),

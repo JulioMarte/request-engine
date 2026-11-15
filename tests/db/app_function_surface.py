@@ -25,6 +25,12 @@ _PASSKEY_ENROLLMENT_TAIL = (
 )
 
 REVIEWED_APP_EXECUTE_ALLOWLIST = {
+    # 0051 (ADR 0028): the first password of a passkey-only identity, only from a recent
+    # user-verified passkey session (never a code, password or recovery session).
+    (
+        "request_auth.set_native_password_from_session(p_session_id uuid, "
+        "p_credential_id uuid, p_verifier text)"
+    ),
     # 0050 (ADR 0027): neutral WhatsApp sign-in code start, its redemption into an
     # out-of-band session (HMAC digest only, failures committed) and the session-bound
     # passkey registration that applies the code-session cool-down.
