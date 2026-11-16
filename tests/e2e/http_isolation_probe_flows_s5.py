@@ -96,7 +96,11 @@ def _queue_day_request(
     operation: PublicHttpOperation, actor: TenantSandbox, foreign: TenantSandbox
 ) -> tuple[str, dict[str, str], dict[str, object] | None, int] | None:
     queue = foreign.queue_id
-    session = {"display_name": "Mañana", "iso_weekdays": [1], "starts_at": "08:00"}
+    session: dict[str, object] = {
+        "display_name": "Mañana",
+        "iso_weekdays": [1],
+        "starts_at": "08:00",
+    }
     probes: dict[str, tuple[str, dict[str, object] | None, int]] = {
         "queue.sessions_list": (f"/v1/queues/{queue}/sessions", None, 404),
         "queue.session_create": (f"/v1/queues/{queue}/sessions", session, 404),
