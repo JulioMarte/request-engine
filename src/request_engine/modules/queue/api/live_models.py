@@ -117,10 +117,20 @@ class StaffQueueEntryView(BaseModel):
     order_position: int | None = Field(
         default=None,
         description=(
-            "1-based calling position of a waiting turn of today (the order call_next "
+            "1-based calling position of a waiting turn of the listed day (the order call_next "
             "uses: priority tiers, visitor spacing, then desk placements); null otherwise. "
             "Rows are listed by admission: sort by this field to show the line."
         ),
+    )
+    queue_session_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Session (tanda) of the turn (ADR 0030); null = the whole day. Numbers restart "
+            "per session: group by this field (two «#1» belong to different sessions)."
+        ),
+    )
+    session_display_name: str | None = Field(
+        default=None, description="Name of the session («Mañana», «Tarde»)."
     )
 
     @classmethod

@@ -589,3 +589,97 @@ async def remote_join_on(
     response = await join_on(client, queue, party, number, day, None)
     assert response.status_code == 201, response.text
     return cast(dict[str, Any], response.json())
+
+
+@pytest.mark.asyncio
+async def test_staff_list_groups_by_session_and_reads_a_later_day(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """The board groups turns by session and lists a later day by name (ADR 0030).
+
+    Plausible defects: two «#1» without their session; a later day answering only counts
+    (or today's turns); a past day or a day beyond advance_days listed; another tenant
+    reading the queue.
+    """
+
+    sandbox, actors = world(e2e_admin_conn, "queue-staff-days")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    ana = turn_party(e2e_admin_conn, org, "Ana", ANA)
+    rosa = turn_party(e2e_admin_conn, org, "Rosa", ROSA)
+    today = queue_today(e2e_admin_conn, org, queue)
+    later = today + timedelta(days=3)
+    every_day = [1, 2, 3, 4, 5, 6, 7]
+    foreign, foreign_actors = world(e2e_admin_conn, "queue-staff-days-foreign")
+    actors["foreign"] = foreign_actors["staff"]
+    async with client_for(e2e_session_factory, actors) as client:
+        morning = await create_session(
+            client, queue, display_name="Mañana", iso_weekdays=every_day, starts_at="00:00"
+        )
+        afternoon = await create_session(
+            client, queue, display_name="Tarde", iso_weekdays=every_day, starts_at="12:00"
+        )
+        for party, session_id, day, presence in (
+            (juan, morning["queue_session_id"], today, "on_site"),
+            (ana, afternoon["queue_session_id"], today, "on_site"),
+            (rosa, morning["queue_session_id"], later, "remote"),
+        ):
+            issued = await client.post(
+                f"/v1/queues/{queue}/turns",
+                json={
+                    "subject_party_id": str(party),
+                    "presence": presence,
+                    "service_date": day.isoformat(),
+                    "queue_session_id": session_id,
+                },
+                headers=desk(),
+            )
+            assert issued.status_code == 201, issued.text
+
+        board = await client.get(f"/v1/queues/{queue}/staff", headers=desk(False))
+        assert board.status_code == 200, board.text
+        rows = {
+            (item["subject_display_name"], item["session_display_name"]): item
+            for item in board.json()
+        }
+        assert set(rows) == {("Juan", "Mañana"), ("Ana", "Tarde")}
+        assert {item["ticket_number"] for item in board.json()} == {1}
+        assert rows[("Juan", "Mañana")]["queue_session_id"] == morning["queue_session_id"]
+        assert rows[("Ana", "Tarde")]["service_date"] == today.isoformat()
+
+        ahead = await client.get(
+            f"/v1/queues/{queue}/staff",
+            params={"service_date": later.isoformat()},
+            headers=desk(False),
+        )
+        assert ahead.status_code == 200, ahead.text
+        assert [
+            (item["subject_display_name"], item["session_display_name"], item["ticket_number"])
+            for item in ahead.json()
+        ] == [("Rosa", "Mañana", 1)]
+        assert ahead.json()[0]["service_date"] == later.isoformat()
+        assert ahead.json()[0]["present"] is False
+        assert ahead.json()[0]["order_position"] == 1
+
+        for day, reason in (
+            (today - timedelta(days=1), "past_day"),
+            (today + timedelta(days=8), "beyond_advance_days"),
+        ):
+            refused = await client.get(
+                f"/v1/queues/{queue}/staff",
+                params={"service_date": day.isoformat()},
+                headers=desk(False),
+            )
+            assert refused.status_code == 422, refused.text
+            assert refused.json()["error"]["code"] == "queue_day_range_invalid"
+            assert refused.json()["error"]["details"]["reason"] == reason
+
+        other = await client.get(
+            f"/v1/queues/{queue}/staff",
+            params={"service_date": later.isoformat()},
+            headers={"Authorization": "Bearer foreign"},
+        )
+        # Another tenant's queue lists nothing (unchanged behaviour of this read).
+        assert other.status_code == 200, other.text
+        assert other.json() == []
+    assert foreign.organization_id != org

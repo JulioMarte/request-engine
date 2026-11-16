@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import cast
 from uuid import UUID
 
@@ -11,6 +11,7 @@ from request_engine.modules.queue.adapters.db.live_queue_history_reader import (
 from request_engine.modules.queue.adapters.db.live_queue_mapping import staff_entry_from_row
 from request_engine.modules.queue.adapters.db.turn_order import load_turn_order, queue_service_day
 from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
+from request_engine.modules.queue.application.turn_day_errors import QueueDayRangeInvalid
 from request_engine.modules.queue.contracts.live_queue import (
     StaffQueueEntry,
     StaffQueueHistoryPage,
@@ -27,8 +28,32 @@ class PostgresLiveQueueReader:
         self,
         organization_id: UUID,
         queue_id: UUID,
+        service_date: date | None = None,
     ) -> tuple[StaffQueueEntry, ...]:
+        """Active turns of a queue's day: today by default, or a later day within the
+        policy's ``advance_days`` (ADR 0030); a past day or one beyond it is
+        ``QueueDayRangeInvalid``."""
+
         async with tenant_transaction(self._session_factory, organization_id) as session:
+            visible = (
+                await session.execute(
+                    text(
+                        "SELECT 1 FROM request_engine.service_queues "
+                        "WHERE organization_id = :organization_id AND id = :queue_id"
+                    ),
+                    {"organization_id": organization_id, "queue_id": queue_id},
+                )
+            ).first()
+            if visible is None:
+                # Unknown or another tenant's queue: nothing to list, as before.
+                return ()
+            today = await queue_service_day(session, organization_id, queue_id)
+            policy = (await load_turn_policy(session, organization_id, queue_id)).policy
+            day = service_date or today
+            if day < today:
+                raise QueueDayRangeInvalid("past_day")
+            if day > today + timedelta(days=policy.advance_days):
+                raise QueueDayRangeInvalid("beyond_advance_days")
             rows = (
                 (
                     await session.execute(
@@ -56,11 +81,16 @@ class PostgresLiveQueueReader:
                                    qe.ticket_number, qe.service_date,
                                    qe.passed_while_remote_at, qe.joined_via,
                                    COALESCE(pr.priority, 'none') AS priority,
-                                   pr.reason AS priority_reason
+                                   pr.reason AS priority_reason,
+                                   qe.queue_session_id,
+                                   qs.display_name AS session_display_name
                               FROM request_read.live_service_staff_v1 v
                               JOIN request_engine.queue_entries qe
                                 ON qe.organization_id = v.organization_id
                                AND qe.id = v.queue_entry_id
+                              LEFT JOIN request_engine.queue_sessions qs
+                                ON qs.organization_id = qe.organization_id
+                               AND qs.id = qe.queue_session_id
                               LEFT JOIN LATERAL (
                                   SELECT id, condition_kind, until_at, event_key, reason
                                     FROM request_engine.queue_entry_recall_holds
@@ -95,34 +125,34 @@ class PostgresLiveQueueReader:
                                AND v.queue_id = :queue_id
                                AND v.queue_entry_id IS NOT NULL
                                AND v.status IN ('waiting','called','serving')
-                               -- Today's turns; a past day's serving visit stays visible
+                               -- The day's turns (today by default, ADR 0030: a later day
+                               -- by name); today a past day's serving visit stays visible
                                -- until staff finish it (the day close leaves it).
                                AND (
-                                   qe.service_date = (
-                                       clock_timestamp() AT TIME ZONE
-                                       request_engine.service_queue_timezone(
-                                           v.organization_id, v.queue_id)
-                                   )::date
-                                   OR v.status = 'serving'
+                                   qe.service_date = :service_date
+                                   OR (v.status = 'serving' AND :is_today)
                                )
                              ORDER BY v.admitted_at, v.queue_entry_id
                             """
                         ),
-                        {"organization_id": organization_id, "queue_id": queue_id},
+                        {
+                            "organization_id": organization_id,
+                            "queue_id": queue_id,
+                            "service_date": day,
+                            "is_today": day == today,
+                        },
                     )
                 )
                 .mappings()
                 .all()
             )
-            # F7g: the calling position of each waiting turn of today, from the one
+            # F7g: the calling position of each waiting turn of that day, from the one
             # order definition (turn_order) that call_next uses.
-            today = await queue_service_day(session, organization_id, queue_id)
-            policy = (await load_turn_policy(session, organization_id, queue_id)).policy
             order = await load_turn_order(
                 session,
                 organization_id=organization_id,
                 queue_id=queue_id,
-                service_date=today,
+                service_date=day,
                 policy=policy,
             )
         positions = {turn.entry_id: turn.position for turn in order}

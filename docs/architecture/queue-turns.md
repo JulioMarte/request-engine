@@ -159,7 +159,10 @@ Decision and rules: `docs/adr/0030-complete-arrival-order-queue.md`. In short:
 | F10 metrics | `queue_metrics_read` (`queue.read_metrics`) | per day and session |
 
 With sessions, «van por el …» (`now_serving_number`) and the professional's start are the
-turn's own session's. Ticket reads add `queue_session_id`, `session_display_name`,
+turn's own session's. The staff list `queue_staff_read` (`GET /v1/queues/{id}/staff`,
+`queue.staff_read`) gives each entry `queue_session_id` and `session_display_name` (and
+`service_date`) and takes an optional `service_date` (default today; a later day within
+`advance_days`; otherwise `422 queue_day_range_invalid`). Ticket reads add `queue_session_id`, `session_display_name`,
 `planned_start_at` and `reported_start_at`, and give «ahead» for later days too.
 
 ## Not done / limits

@@ -42,4 +42,6 @@ def staff_entry_from_row(item: RowMapping) -> StaffQueueEntry:
         joined_via=cast(str | None, item.get("joined_via")),
         priority=cast(str | None, item.get("priority")) or "none",
         priority_reason=cast(str | None, item.get("priority_reason")),
+        queue_session_id=cast(UUID | None, item.get("queue_session_id")),
+        session_display_name=cast(str | None, item.get("session_display_name")),
     )

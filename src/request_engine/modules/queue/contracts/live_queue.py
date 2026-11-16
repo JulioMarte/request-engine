@@ -56,6 +56,9 @@ class StaffQueueEntry:
     priority: str = "none"
     priority_reason: str | None = None
     order_position: int | None = None
+    # ADR 0030: the session (tanda) of the turn; numbers restart per session.
+    queue_session_id: UUID | None = None
+    session_display_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
