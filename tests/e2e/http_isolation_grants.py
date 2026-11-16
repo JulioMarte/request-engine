@@ -35,6 +35,12 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         "queue.place",
         "queue.set_priority",
         "queue.return_to_waiting",
+        # ADR 0030 (0053): sessions, delays, desk turns, availability, metrics.
+        "queue.configure_sessions",
+        "queue.report_delay",
+        "queue.issue_turn",
+        "queue.read_metrics",
+        "queue.list",
         "service_session.start",
         "staff.manage_own_admin_contact",
         "staff.confirm_own_admin_contact",

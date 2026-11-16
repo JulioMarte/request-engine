@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from .http_isolation_probe_flows_s0b import foreign_request as _s0b_request
 from .http_isolation_probe_flows_s0c import foreign_request as _s0c_request
+from .http_isolation_probe_flows_s5 import QUEUE_DAY_OPERATIONS
 from .http_isolation_probe_flows_s5 import foreign_request as _s5_request
 from .http_surface import PublicHttpOperation
 
@@ -35,7 +36,7 @@ def foreign_request(
         "queue.place",
         "queue.set_priority",
         "queue.return_to_waiting",
-    }:
+    } or name in QUEUE_DAY_OPERATIONS:
         return _s5_request(operation, actor, foreign, objects)
     if name == "queue.list":
         return "/v1/queues", {}, None, 200
