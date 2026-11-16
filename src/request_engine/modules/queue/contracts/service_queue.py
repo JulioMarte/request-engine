@@ -25,6 +25,8 @@ class QueueEntry:
     ticket_number: int | None = None
     service_date: date | None = None
     present: bool = True
+    # ADR 0030: the session (tanda) of the turn; None = the whole day.
+    queue_session_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

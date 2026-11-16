@@ -27,11 +27,14 @@ from request_engine.modules.queue.adapters.db.live_queue_validation import (
     require_reservation_match,
 )
 from request_engine.modules.queue.adapters.db.queue_order_commands import insert_priority_fact
+from request_engine.modules.queue.adapters.db.queue_session_store import load_sessions
+from request_engine.modules.queue.adapters.db.turn_admission import queue_local_now
 from request_engine.modules.queue.adapters.db.turn_arrival import mark_turn_arrived
 from request_engine.modules.queue.adapters.db.turn_order import queue_service_day
 from request_engine.modules.queue.application.errors import TenantReferenceNotUsable
 from request_engine.modules.queue.application.live_commands import CheckInCommand
 from request_engine.modules.queue.contracts.live_queue import LiveQueueEntry
+from request_engine.modules.queue.domain.turn_sessions import session_for_arrival, sessions_on
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
     acquire_idempotency,
@@ -123,7 +126,23 @@ async def check_in(
                     raise TenantReferenceNotUsable("offering_id", offering_id)
             elif offering_id is not None:
                 await require_offering(session, command.organization_id, offering_id)
-            result = entry_from_row(await insert_queue_entry(session, command, offering_id))
+            # ADR 0030: somebody in the room belongs to the session that already started.
+            local_now, _ = await queue_local_now(session, command.organization_id, command.queue_id)
+            arrival_session = session_for_arrival(
+                sessions_on(
+                    await load_sessions(session, command.organization_id, command.queue_id),
+                    today,
+                ),
+                local_now.time(),
+            )
+            result = entry_from_row(
+                await insert_queue_entry(
+                    session,
+                    command,
+                    offering_id,
+                    arrival_session.id if arrival_session is not None else None,
+                )
+            )
             attendance = await record_reservation_arrival(
                 session, command.organization_id, command.reservation_id
             )

@@ -326,6 +326,7 @@ uv run pytest \
   tests/integration/v3_first_vertical/test_customer_queue_position_triage.py \
   tests/integration/v3_first_vertical/test_day_board_recall_projection.py \
   tests/integration/v3_first_vertical/test_day_board_queue_ambiguity.py \
+  tests/integration/v3_first_vertical/test_queue_session_cap_race.py \
   -q -m postgres --tb=short --durations=20 \
   --junitxml="$ARTIFACT_DIR/queue-current-read-truth.xml"
 

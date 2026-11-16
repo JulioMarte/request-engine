@@ -5,6 +5,8 @@ the owner defaults apply); afterwards it must equal the stored revision. One ten
 transaction: lock service queue -> lock policy row -> write -> audit -> idempotency.
 """
 
+from dataclasses import replace
+from datetime import time
 from typing import cast
 from uuid import UUID
 
@@ -40,6 +42,10 @@ def _policy_json(policy: QueueTurnPolicy) -> dict[str, object]:
         "approaching_lead_minutes": policy.approaching_lead_minutes,
         "max_auto_notices_per_ticket": policy.max_auto_notices_per_ticket,
         "visitor_every_n_patients": policy.visitor_every_n_patients,
+        "advance_days": policy.advance_days,
+        "day_before_notice_at": (
+            policy.day_before_notice_at.isoformat() if policy.day_before_notice_at else None
+        ),
     }
 
 
@@ -58,7 +64,12 @@ class PostgresTurnPolicyCommands:
             {
                 "queue_id": command.queue_id,
                 "expected_revision": command.expected_revision,
-                **_policy_json(command.policy),
+                **{
+                    key: value
+                    for key, value in _policy_json(command.policy).items()
+                    if key not in command.inherit
+                },
+                **({"inherit": sorted(command.inherit)} if command.inherit else {}),
             },
         )
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
@@ -71,8 +82,10 @@ class PostgresTurnPolicyCommands:
                 fingerprint=fingerprint,
             )
             if replay is not None:
+                stored = cast(dict[str, object], replay.get("policy") or {})
                 return StoredTurnPolicy(
-                    policy=command.policy, revision=cast(int, replay["revision"])
+                    policy=_with_inherited(command.policy, command.inherit, stored),
+                    revision=cast(int, replay["revision"]),
                 )
             await lock_active_queue(session, command.organization_id, command.queue_id)
             current = await load_turn_policy(
@@ -82,12 +95,16 @@ class PostgresTurnPolicyCommands:
                 raise QueuePolicyRevisionConflict(
                     command.queue_id, command.expected_revision, current.revision
                 )
+            policy = replace(
+                command.policy,
+                **{name: getattr(current.policy, name) for name in command.inherit},
+            )
             revision = await write_turn_policy(
                 session,
                 organization_id=command.organization_id,
                 queue_id=command.queue_id,
                 principal_id=command.principal_id,
-                policy=command.policy,
+                policy=policy,
                 current_revision=current.revision,
             )
             await append_audit(
@@ -98,7 +115,23 @@ class PostgresTurnPolicyCommands:
                 aggregate_kind="ServiceQueue",
                 aggregate_id=command.queue_id,
                 idempotency_id=idempotency_id,
-                details={"policy": _policy_json(command.policy), "revision": revision},
+                details={"policy": _policy_json(policy), "revision": revision},
             )
-            await complete_idempotency(session, idempotency_id, {"revision": revision})
-            return StoredTurnPolicy(policy=command.policy, revision=revision)
+            await complete_idempotency(
+                session, idempotency_id, {"revision": revision, "policy": _policy_json(policy)}
+            )
+            return StoredTurnPolicy(policy=policy, revision=revision)
+
+
+def _with_inherited(
+    policy: QueueTurnPolicy, inherit: frozenset[str], stored: dict[str, object]
+) -> QueueTurnPolicy:
+    """The replayed answer: inherited fields come from the stored receipt."""
+
+    values: dict[str, object] = {}
+    if "advance_days" in inherit and "advance_days" in stored:
+        values["advance_days"] = int(cast(int, stored["advance_days"]))
+    if "day_before_notice_at" in inherit and "day_before_notice_at" in stored:
+        raw = stored["day_before_notice_at"]
+        values["day_before_notice_at"] = time.fromisoformat(cast(str, raw)) if raw else None
+    return replace(policy, **values)  # type: ignore[arg-type]

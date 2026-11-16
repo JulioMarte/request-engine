@@ -148,6 +148,7 @@ def create_router(
                 allow_subject_override=override,
                 presence=body.presence,
                 service_date=body.service_date,
+                queue_session_id=body.queue_session_id,
                 arrival_lead_minutes=body.arrival_lead_minutes,
                 joined_via=(
                     "agent"

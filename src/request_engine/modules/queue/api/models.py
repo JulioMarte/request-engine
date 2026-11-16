@@ -48,6 +48,9 @@ class QueueEntryView(BaseModel):
     present: bool = Field(
         default=True, description="False while a remote turn has not arrived («ya llegué»)."
     )
+    queue_session_id: UUID | None = Field(
+        default=None, description="Session (tanda) of the turn; null = the whole day."
+    )
 
     @classmethod
     def from_contract(cls, entry: QueueEntry) -> "QueueEntryView":
@@ -62,6 +65,7 @@ class QueueEntryView(BaseModel):
             ticket_number=entry.ticket_number,
             service_date=entry.service_date,
             present=entry.present,
+            queue_session_id=entry.queue_session_id,
         )
 
 
@@ -101,7 +105,19 @@ class JoinQueueBody(BaseModel):
         ),
     )
     service_date: date | None = Field(
-        default=None, description="Only today is supported; omit for today."
+        default=None,
+        description=(
+            "The day of the turn; omit for today. A later day needs advance_days > 0 in the "
+            "queue policy and presence remote (queue_turn_availability lists open days)."
+        ),
+    )
+    queue_session_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Session (tanda) of the turn. Omit for today (the current or next session is "
+            "used) or for a day with a single session; required on a later day with several "
+            "sessions (422 queue_session_required lists them)."
+        ),
     )
     arrival_lead_minutes: int | None = Field(
         default=None, ge=0, le=600, description="How long the client needs to arrive."

@@ -142,12 +142,32 @@ and `render_context` are listed in the channels plan
 (`request-engine-app/docs/planes/fila-avisos-y-seguimiento.md`). Channels holds a notice
 while a person of the team has the chat or the patient wrote in the last two minutes.
 
+## The complete queue (ADR 0030, migrations `0053`, `0054`)
+
+Decision and rules: `docs/adr/0030-complete-arrival-order-queue.md`. In short:
+
+| piece | operation (capability) | notes |
+|---|---|---|
+| F1 attendance mode | booking policy `attendance_mode` (`catalog.*` policy command) | arrival-only: `409 offering_is_arrival_only` on every timed path |
+| F2 sessions | `queue_sessions_list` (`queue.read_configuration`), `queue_session_create` / `_update` / `_deactivate` (`queue.configure_sessions`) | number per (queue, day, session); earlier session called first |
+| F3 later days | `queue_join` with `service_date` / `queue_session_id`; `queue_turn_availability` (`queue.list`) | policy `advance_days`; refusals counted in `queue_turn_refusals` |
+| F4 another person / desk | `queue_join`, ticket reads, `queue_leave` with representation; `queue_turn_issue` (`queue.issue_turn`) | same rule as appointments |
+| F5 day before | notice `queue_turn_day_before` (reply kind `queue_turn`) | policy `day_before_notice_at`; «no» = `queue_leave` |
+| F6 delay | `queue_session_delay_report` (`queue.report_delay`) | notice `queue_session_delayed`; estimator uses the reported start |
+| F7 closed day | worker on `catalog.location_closed.v1` / `booking.resource_unavailable.v1` | releases covered waiting turns; notice `queue_turn_released` |
+| F8 arrival with appointment | `queue_join` `presence = on_site` + `reservation_id` from the holder | today's appointment only; marks attendance |
+| F10 metrics | `queue_metrics_read` (`queue.read_metrics`) | per day and session |
+
+With sessions, «van por el …» (`now_serving_number`) and the professional's start are the
+turn's own session's. Ticket reads add `queue_session_id`, `session_display_name`,
+`planned_start_at` and `reported_start_at`, and give «ahead» for later days too.
+
 ## Not done / limits
 
-- Turns for another day (Q3), owner metrics and arrival windows (Q4), the room screen.
-- Turns for another person (holder only).
-- The walk-in reserve applies only with a `daily_cap` (the estimator's day capacity is not
-  used for it yet).
+- Arrival windows (Q4), the room screen, the owner's weekly proposal (agent side of F10),
+  a staff «move this turn to another day» command (the desk leaves and issues).
+- The walk-in reserve applies only with a `daily_cap` or a session `turn_cap` (the
+  estimator's day capacity is not used for it yet).
 - Pace is per queue, not per professional across queues; resource activities are not
   excluded from intervals yet.
 - `queue_day_cancelled` is detected from an active location closure only (not a resource

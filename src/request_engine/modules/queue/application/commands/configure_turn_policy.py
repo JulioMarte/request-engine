@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
@@ -13,6 +13,10 @@ class UpdateTurnPolicyCommand:
     policy: QueueTurnPolicy
     expected_revision: int
     idempotency_key: str
+    # Policy fields the caller did not send: they keep their current stored value (ADR
+    # 0030 fields added after clients were written; a client that does not know them
+    # must not reset them).
+    inherit: frozenset[str] = field(default_factory=lambda: frozenset[str]())
 
 
 class TurnPolicyExecutor(Protocol):

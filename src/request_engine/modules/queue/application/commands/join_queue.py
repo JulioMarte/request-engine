@@ -22,6 +22,7 @@ class JoinQueueCommand:
     allow_subject_override: bool = False
     presence: TurnPresence = "on_site"
     service_date: date | None = None
+    queue_session_id: UUID | None = None
     arrival_lead_minutes: int | None = None
     joined_via: JoinedVia = "self"
     inbound_contact: InboundContact | None = None

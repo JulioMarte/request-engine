@@ -59,6 +59,12 @@ class QueueTicket:
     recall_hold_id: UUID | None = None
     hold_kind: str | None = None
     hold_until_at: datetime | None = None
+    # ADR 0030: the session (tanda) of the turn and when its consultation starts: planned
+    # (session start, else the clinic's opening) and reported by the desk (a delay).
+    queue_session_id: UUID | None = None
+    session_display_name: str | None = None
+    planned_start_at: datetime | None = None
+    reported_start_at: datetime | None = None
 
     @property
     def on_hold(self) -> bool:

@@ -56,6 +56,10 @@ _PRE_N0_PURPOSES = {
     "payment_overdue",
     # N1 (migration 0040): the unanswered-attendance call step.
     "attendance_confirmation_call",
+    # ADR 0030 (migration 0053): the day before, a reported delay, a closed day.
+    "queue_turn_day_before",
+    "queue_session_delayed",
+    "queue_turn_released",
 }
 
 

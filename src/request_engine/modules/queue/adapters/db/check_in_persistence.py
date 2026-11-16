@@ -46,6 +46,7 @@ async def insert_queue_entry(
     session: AsyncSession,
     command: CheckInCommand,
     offering_id: UUID | None,
+    queue_session_id: UUID | None = None,
 ) -> RowMapping:
     raw_now = (await session.execute(text("SELECT clock_timestamp()"))).scalar_one()
     if not isinstance(raw_now, datetime):
@@ -57,12 +58,12 @@ async def insert_queue_entry(
                     "INSERT INTO request_engine.queue_entries "
                     "(organization_id,service_queue_id,subject_party_id,reservation_id,"
                     "offering_id,arrived_at,admitted_at,"
-                    "expected_workload_classification_id) VALUES "
+                    "expected_workload_classification_id,queue_session_id) VALUES "
                     "(:organization_id,:queue_id,:subject_party_id,:reservation_id,"
-                    ":offering_id,:now,:now,:workload_id) RETURNING "
+                    ":offering_id,:now,:now,:workload_id,:session_id) RETURNING "
                     "id,service_queue_id,subject_party_id,reservation_id,offering_id,status,"
                     "arrived_at,admitted_at,called_at,expected_workload_classification_id,revision,"
-                    "ticket_number,service_date"
+                    "ticket_number,service_date,queue_session_id"
                 ),
                 {
                     "organization_id": command.organization_id,
@@ -72,6 +73,7 @@ async def insert_queue_entry(
                     "offering_id": offering_id,
                     "now": raw_now,
                     "workload_id": command.expected_workload_classification_id,
+                    "session_id": queue_session_id,
                 },
             )
         )

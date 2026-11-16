@@ -460,7 +460,9 @@ for _destination, _reason, _ids in (
             "thresholds, visitor spacing) and the desk's order facts (move a turn, "
             "urgent/preferential/visitor, return a called turn to waiting, F7g): the "
             "business app and the owner's bot; owner defaults apply until stored (design "
-            "fila); not part of this admin panel yet"
+            "fila); the complete queue (ADR 0030): sessions (tandas), a session's late "
+            "start, the desk's turns by phone, days with places and per-session metrics; "
+            "not part of this admin panel yet"
         ),
         (
             "queue_entry_place",
@@ -468,6 +470,13 @@ for _destination, _reason, _ids in (
             "queue_entry_set_priority",
             "queue_service_policy_read",
             "queue_service_policy_update",
+            "queue_sessions_list",
+            "queue_session_create",
+            "queue_session_update",
+            "queue_session_deactivate",
+            "queue_session_delay_report",
+            "queue_turn_issue",
+            "queue_metrics_read",
         ),
     ),
     (

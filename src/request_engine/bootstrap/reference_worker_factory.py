@@ -116,6 +116,9 @@ from request_engine.modules.queue.adapters.db.released_slot_recovery import (
 from request_engine.modules.queue.adapters.db.slot_offer_commands import (
     PostgresSlotOfferCommands,
 )
+from request_engine.modules.queue.adapters.db.turn_closure_release import (
+    PostgresTurnClosureRelease,
+)
 from request_engine.modules.queue.adapters.db.turn_notice_reader import PostgresTurnNoticeReader
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
@@ -339,7 +342,9 @@ def create_worker() -> WorkerProcess:
             )
         ),
         queue_turn_notices_factory=lambda factory: QueueTurnNoticeHandler(
-            PostgresTurnNoticeReader(factory), PostgresQueueTurnNoticeIntent(factory)
+            PostgresTurnNoticeReader(factory),
+            PostgresQueueTurnNoticeIntent(factory),
+            closures=PostgresTurnClosureRelease(factory),
         ),
         provider_event_handlers=build_communication_provider_event_handlers(domain_sessions),
         reservation_lifecycle_factory=lambda factory: ReservationLifecycleOutboxHandler(

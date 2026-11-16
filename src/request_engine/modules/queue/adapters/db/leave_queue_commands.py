@@ -117,6 +117,7 @@ class PostgresLeaveQueueCommands:
                 scope_key="queue.manage",
                 allow_operator_override=command.allow_subject_override,
                 inbound_contact=command.inbound_contact,
+                queue_entry_id=command.queue_entry_id,
             )
 
             current_revision = cast(int, row["revision"])

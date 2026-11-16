@@ -22,7 +22,8 @@ Fields describe TODAY's behavior (no behavior change in N0):
   channel the policy parser knows); N3 narrows per purpose when senders exist.
 * ``replyable`` / ``reply_kind``: how apps/channels links a reply to the notice today
   (``rememberReminder``): ``reservation`` (the appointment the notice is about),
-  ``payment`` (the receivable), ``consent`` (the third-party envelope) or ``None``.
+  ``payment`` (the receivable), ``consent`` (the third-party envelope), ``queue_turn``
+  (the queue turn, ADR 0030) or ``None``.
 * ``quiet_hours``: ``always_shift`` (always moved to the window end), ``shift`` (moved
   only when the window end is before ``expires_at`` and the appointment start, else
   kept), ``expire`` (reserved: drop instead of shifting; no purpose uses it yet).
@@ -61,6 +62,8 @@ class ReplyKind(StrEnum):
     RESERVATION = "reservation"
     PAYMENT = "payment"
     CONSENT = "consent"
+    # ADR 0030: the queue turn the notice is about (``queue_entry_id``; «no» = leave it).
+    QUEUE_TURN = "queue_turn"
 
 
 ALL_CHANNELS: Final = ("whatsapp", "sms", "email", "phone", "voice")
@@ -447,6 +450,65 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
                 "return_phrase": _STR,
             },
             _QUEUE_REQUIRED,
+        ),
+        default_channels=_WHATSAPP,
+    ),
+    _spec(
+        "queue_turn_day_before",
+        _R,
+        30,
+        "The day before a turn of a later day: number, session, range; asks «¿viene?» "
+        "(a «no» leaves the turn with queue_leave; no answer keeps it).",
+        _schema(
+            {
+                **_QUEUE,
+                "expected_revision": _INT,
+                "queue_session_id": _NUUID,
+                "session_display_name": _NSTR,
+                "planned_start_at": _NINSTANT,
+                "reported_start_at": _NINSTANT,
+                "release_operation": _STR,
+            },
+            (*_QUEUE_REQUIRED, "ticket_number", "service_date"),
+        ),
+        reply=ReplyKind.QUEUE_TURN,
+        default_channels=_WHATSAPP,
+    ),
+    _spec(
+        "queue_session_delayed",
+        _T,
+        20,
+        "The desk reported that the turn's session starts later (new start, never the "
+        "staff's free-text reason).",
+        _schema(
+            {
+                **_QUEUE,
+                "expected_revision": _INT,
+                "queue_session_id": _NUUID,
+                "session_display_name": _NSTR,
+                "planned_start_at": _NINSTANT,
+                "reported_start_at": _NINSTANT,
+            },
+            (*_QUEUE_REQUIRED, "reported_start_at"),
+        ),
+        default_channels=_WHATSAPP,
+    ),
+    _spec(
+        "queue_turn_released",
+        _T,
+        15,
+        "A closed day released the patient's turn (the assistant offers another day).",
+        _schema(
+            {
+                **_QUEUE,
+                "queue_session_id": _NUUID,
+                "session_display_name": _NSTR,
+                "closure_kind": _STR,
+                "patient_reason": _NSTR,
+                "closure_start_at": _INSTANT,
+                "closure_end_at": _INSTANT,
+            },
+            (*_QUEUE_REQUIRED, "closure_kind"),
         ),
         default_channels=_WHATSAPP,
     ),

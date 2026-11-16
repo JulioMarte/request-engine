@@ -206,7 +206,11 @@ class ServiceQueueHasActiveEntries(QueueError):
 
 
 class QueueTurnNotAdmissible(QueueError):
-    """A remote turn cannot be issued now (policy, opening time, caps or day)."""
+    """A turn cannot be issued (policy, opening time, caps, day or session).
+
+    ``details`` carries the closed context of the reason (``max_date``, ``cap``,
+    ``queue_session_id``, ``service_date``); never another patient's data.
+    """
 
     REASONS = frozenset(
         {
@@ -216,17 +220,44 @@ class QueueTurnNotAdmissible(QueueError):
             "daily_cap_reached",
             "remote_cap_reached",
             "contact_ticket_cap_reached",
+            # ADR 0030: later days and sessions.
             "future_day_not_supported",
+            "beyond_advance_days",
+            "past_day",
+            "day_closed",
+            "session_cap_reached",
+            "session_closed_for_today",
+            "session_not_on_day",
+            "on_site_requires_today",
+        }
+    )
+    # Refusals counted for the owner metrics (queue_metrics_read).
+    COUNTED = frozenset(
+        {
+            "daily_cap_reached",
+            "remote_cap_reached",
+            "session_cap_reached",
+            "future_day_not_supported",
+            "beyond_advance_days",
+            "contact_ticket_cap_reached",
         }
     )
 
-    def __init__(self, queue_id: UUID, reason: str, *, opens_at: str | None = None) -> None:
+    def __init__(
+        self,
+        queue_id: UUID,
+        reason: str,
+        *,
+        opens_at: str | None = None,
+        details: dict[str, object] | None = None,
+    ) -> None:
         if reason not in self.REASONS:
             raise ValueError(f"unknown turn admission reason {reason}")
-        super().__init__(f"queue {queue_id} cannot issue a remote turn now: {reason}")
+        super().__init__(f"queue {queue_id} cannot issue the turn: {reason}")
         self.queue_id = queue_id
         self.reason = reason
         self.opens_at = opens_at
+        self.details = dict(details or {})
 
 
 class QueueEntryNotArrivable(QueueError):

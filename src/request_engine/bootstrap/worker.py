@@ -9,6 +9,7 @@ from request_engine.entrypoints.worker.closure_offer_events import ClosureOfferS
 from request_engine.entrypoints.worker.outbox_runtime import (
     RESERVATION_LIFECYCLE_EVENT_TYPES,
     FencedOutboxInternalHandler,
+    OutboxEvent,
     OutboxInternalHandler,
     OutboxPipelineProcessor,
     OutboxPublisher,
@@ -58,6 +59,19 @@ from request_engine.platform.outbox.worker import PostgresOutboxWorker
 from request_engine.platform.scheduling.postgres import PostgresScheduledActionWorker
 from request_engine.platform.secrets.delivery import RecoverySecretDelivery
 from request_engine.platform.worker.runtime import FencedWorkerRuntime, WorkerRuntimeConfig
+
+
+def _chain_handlers(
+    first: OutboxInternalHandler, second: OutboxInternalHandler
+) -> OutboxInternalHandler:
+    """Run two idempotent handlers of the same Outbox fact, in order."""
+
+    async def chained(event: OutboxEvent) -> None:
+        await first(event)
+        await second(event)
+
+    return chained
+
 
 NoShowHandlerFactory = Callable[[SessionFactory], NoShowScheduledHandler]
 SlotOfferExpiryHandlerFactory = Callable[[SessionFactory], SlotOfferExpiryScheduledHandler]
@@ -166,7 +180,13 @@ def build_worker_process(
         else None
     )
     if turn_notices is not None:
-        internal_handlers.update(turn_notices.handlers())
+        for event_type, handler in turn_notices.handlers().items():
+            existing = internal_handlers.get(event_type)
+            # A closed day (ADR 0030) tells the appointments and releases the turns: both
+            # handlers run; each is idempotent, so an Outbox retry repeats nothing.
+            internal_handlers[event_type] = (
+                _chain_handlers(existing, handler) if existing is not None else handler
+            )
 
     fenced_internal_handlers: dict[str, FencedOutboxInternalHandler] = {}
     if reservation_lifecycle_factory is not None:

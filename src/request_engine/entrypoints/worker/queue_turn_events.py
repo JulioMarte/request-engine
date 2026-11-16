@@ -11,15 +11,21 @@ Replays are safe: Communications dedupes per turn and purpose and enforces the p
 cap under a per-turn lock; the range a notice tells is logged only once its task exists.
 """
 
+from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
 from request_engine.entrypoints.worker.outbox_runtime import OutboxEvent, OutboxInternalHandler
+from request_engine.modules.catalog.contracts.patient_reasons import is_patient_reason
 from request_engine.modules.communications.contracts.turn_notices import (
     TurnNoticeIntent,
     TurnNoticeRequest,
 )
-from request_engine.modules.queue.contracts.turn_notices import CAPPED_TURN_NOTICES, TurnNotice
+from request_engine.modules.queue.contracts.turn_notices import (
+    CAPPED_TURN_NOTICES,
+    TurnClosure,
+    TurnNotice,
+)
 from request_engine.platform.worker.runtime import PermanentWorkError
 
 QUEUE_TURN_EVENT_TYPES = frozenset(
@@ -35,8 +41,17 @@ QUEUE_TURN_EVENT_TYPES = frozenset(
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
         "queue.entry_returned.v1",
+        # ADR 0030: a reported later start; a turn released by a closed day.
+        "queue.session_delayed.v1",
+        "queue.entry_released.v1",
     }
 )
+# ADR 0030 (F7): a closed day releases the turns it covers. The same facts also drive the
+# appointments' «día cerrado» notice; the worker composition chains both handlers.
+CLOSURE_EVENT_TYPES = {
+    "catalog.location_closed.v1": "location_closed",
+    "booking.resource_unavailable.v1": "resource_unavailable",
+}
 
 
 class TurnNoticeSource(Protocol):
@@ -47,10 +62,50 @@ class TurnNoticeSource(Protocol):
     async def record_told(self, notice: TurnNotice) -> None: ...
 
 
+class TurnClosureSource(Protocol):
+    async def release_for_closure(self, closure: TurnClosure) -> tuple[TurnNotice, ...]: ...
+
+
 class QueueTurnNoticeHandler:
-    def __init__(self, source: TurnNoticeSource, intent: TurnNoticeIntent) -> None:
+    def __init__(
+        self,
+        source: TurnNoticeSource,
+        intent: TurnNoticeIntent,
+        *,
+        closures: TurnClosureSource | None = None,
+    ) -> None:
         self._source = source
         self._intent = intent
+        self._closures = closures
+
+    async def handle_closure(self, event: OutboxEvent) -> None:
+        """Release the turns a closed day covers, then tell each released patient."""
+
+        kind = CLOSURE_EVENT_TYPES.get(event.event_type)
+        if kind is None or event.schema_version != 1 or self._closures is None:
+            raise PermanentWorkError("unsupported_queue_closure_event")
+        payload = event.payload
+        start_at = _instant(payload.get("start_at"))
+        end_at = _instant(payload.get("end_at"))
+        if end_at <= start_at:
+            raise PermanentWorkError("queue_closure_payload_invalid")
+        reason = payload.get("patient_reason")
+        if reason is not None and not is_patient_reason(reason):
+            raise PermanentWorkError("queue_closure_payload_invalid")
+        closure = TurnClosure(
+            organization_id=event.organization_id,
+            kind=kind,
+            closure_id=_uuid(payload.get("exception_id")),
+            location_id=(_uuid(payload.get("location_id")) if kind == "location_closed" else None),
+            resource_id=(
+                _uuid(payload.get("resource_id")) if kind == "resource_unavailable" else None
+            ),
+            start_at=start_at,
+            end_at=end_at,
+            patient_reason=reason,
+        )
+        for notice in await self._closures.release_for_closure(closure):
+            await self._intent.create_turn_notice(_request(notice))
 
     async def notify_queue(self, organization_id: UUID, queue_id: UUID) -> int:
         created = 0
@@ -71,7 +126,33 @@ class QueueTurnNoticeHandler:
         await self.notify_queue(event.organization_id, queue_id)
 
     def handlers(self) -> dict[str, OutboxInternalHandler]:
-        return dict.fromkeys(QUEUE_TURN_EVENT_TYPES, self.handle)
+        handlers: dict[str, OutboxInternalHandler] = dict.fromkeys(
+            QUEUE_TURN_EVENT_TYPES, self.handle
+        )
+        if self._closures is not None:
+            handlers.update(dict.fromkeys(CLOSURE_EVENT_TYPES, self.handle_closure))
+        return handlers
+
+
+def _uuid(value: object) -> UUID:
+    if not isinstance(value, str):
+        raise PermanentWorkError("queue_closure_payload_invalid")
+    try:
+        return UUID(value)
+    except ValueError as exc:
+        raise PermanentWorkError("queue_closure_payload_invalid") from exc
+
+
+def _instant(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise PermanentWorkError("queue_closure_payload_invalid")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise PermanentWorkError("queue_closure_payload_invalid") from exc
+    if parsed.utcoffset() is None:
+        raise PermanentWorkError("queue_closure_payload_invalid")
+    return parsed
 
 
 def _request(notice: TurnNotice) -> TurnNoticeRequest:

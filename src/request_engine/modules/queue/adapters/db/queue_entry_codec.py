@@ -9,7 +9,7 @@ from request_engine.modules.queue.contracts.service_queue import QueueEntry, Que
 # Columns every QueueEntry-returning statement selects/returns.
 QUEUE_ENTRY_COLUMNS = (
     "id, service_queue_id, subject_party_id, status, admitted_at, called_at, revision, "
-    "ticket_number, service_date, arrived_at"
+    "ticket_number, service_date, arrived_at, queue_session_id"
 )
 
 
@@ -27,6 +27,7 @@ def queue_entry_from_row(row: RowMapping) -> QueueEntry:
         ticket_number=cast(int | None, row.get("ticket_number")),
         service_date=cast(date | None, row.get("service_date")),
         present=row.get("arrived_at", True) is not None,
+        queue_session_id=cast(UUID | None, row.get("queue_session_id")),
     )
 
 
@@ -44,6 +45,7 @@ def queue_entry_to_json(entry: QueueEntry) -> dict[str, object]:
         "ticket_number": entry.ticket_number,
         "service_date": entry.service_date.isoformat() if entry.service_date else None,
         "present": entry.present,
+        "queue_session_id": str(entry.queue_session_id) if entry.queue_session_id else None,
     }
 
 
@@ -52,6 +54,7 @@ def queue_entry_from_json(data: dict[str, object]) -> QueueEntry:
 
     called_at = cast(str | None, data["called_at"])
     service_date = cast(str | None, data.get("service_date"))
+    session_id = cast(str | None, data.get("queue_session_id"))
     return QueueEntry(
         id=UUID(cast(str, data["id"])),
         queue_id=UUID(cast(str, data["queue_id"])),
@@ -63,4 +66,5 @@ def queue_entry_from_json(data: dict[str, object]) -> QueueEntry:
         ticket_number=cast(int | None, data.get("ticket_number")),
         service_date=date.fromisoformat(service_date) if service_date else None,
         present=cast(bool, data.get("present", True)),
+        queue_session_id=UUID(session_id) if session_id else None,
     )

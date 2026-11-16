@@ -65,7 +65,7 @@ class NotificationPurposeView(BaseModel):
     default_channels: tuple[str, ...]
     allowed_channels: tuple[str, ...]
     replyable: bool
-    reply_kind: Literal["reservation", "payment", "consent"] | None
+    reply_kind: Literal["reservation", "payment", "consent", "queue_turn"] | None
     quiet_hours: Literal["shift", "always_shift", "expire"]
     description: str
     render_context_schema: dict[str, object]

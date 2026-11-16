@@ -52,6 +52,10 @@ class ChannelPolicyPurpose(StrEnum):
     QUEUE_DAY_CANCELLED = "queue_day_cancelled"
     # F7g (migration 0031): a patient who stepped out is almost next.
     QUEUE_HOLD_RETURN = "queue_hold_return"
+    # ADR 0030 (migration 0053): later-day turns, delays and closed days.
+    QUEUE_TURN_DAY_BEFORE = "queue_turn_day_before"
+    QUEUE_SESSION_DELAYED = "queue_session_delayed"
+    QUEUE_TURN_RELEASED = "queue_turn_released"
     # Payment reminders (migration 0036, design cobros §5).
     PAYMENT_DUE_SOON = "payment_due_soon"
     PAYMENT_DUE_TODAY = "payment_due_today"

@@ -32,6 +32,8 @@ from request_engine.modules.queue.application.commands.configure_turn_policy imp
 from request_engine.modules.queue.application.queries.turn_tickets import TurnTicketReader
 from request_engine.modules.queue.contracts.turns import QueueTicket
 from request_engine.modules.queue.domain.turn_policy import (
+    DEFAULT_DAY_BEFORE_NOTICE_AT,
+    MAX_ADVANCE_DAYS,
     MissedTurn,
     QueueTurnPolicy,
     StoredTurnPolicy,
@@ -101,6 +103,21 @@ class QueueTicketView(BaseModel):
     recall_hold_id: UUID | None = None
     hold_kind: Literal["until_time", "until_event", "until_customer_initiates"] | None = None
     hold_until_at: datetime | None = None
+    queue_session_id: UUID | None = Field(
+        default=None, description="Session (tanda) of the turn; numbers restart per session."
+    )
+    session_display_name: str | None = Field(default=None, description="«Mañana», «Tarde».")
+    planned_start_at: datetime | None = Field(
+        default=None,
+        description="When the session (else the clinic) starts that day, as planned.",
+    )
+    reported_start_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Set when the desk reported a later start (queue_session_delay_report): «la "
+            "doctora empieza a las 10:00». The range already uses it."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: QueueTicket) -> "QueueTicketView":
@@ -143,6 +160,10 @@ class QueueTicketView(BaseModel):
             recall_hold_id=item.recall_hold_id,
             hold_kind=item.hold_kind,  # type: ignore[arg-type]
             hold_until_at=item.hold_until_at,
+            queue_session_id=item.queue_session_id,
+            session_display_name=item.session_display_name,
+            planned_start_at=item.planned_start_at,
+            reported_start_at=item.reported_start_at,
         )
 
 
@@ -174,6 +195,22 @@ class TurnPolicyBody(BaseModel):
             "0 = visitors after every patient. Omitted = 3 (owner default)."
         ),
     )
+    advance_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_ADVANCE_DAYS,
+        description=(
+            "Days ahead a turn may be taken for (0 = today only). Omitted on PUT = keep the "
+            "current value. Queues created since 2026-11-14 start at 7, older ones at 0."
+        ),
+    )
+    day_before_notice_at: time | None = Field(
+        default=DEFAULT_DAY_BEFORE_NOTICE_AT,
+        description=(
+            "Local time of the day-before notice (queue_turn_day_before) for turns of the "
+            "next day; null = no day-before notice. Omitted on PUT = keep the current value."
+        ),
+    )
 
     def to_policy(self) -> QueueTurnPolicy:
         return QueueTurnPolicy(
@@ -188,6 +225,17 @@ class TurnPolicyBody(BaseModel):
             approaching_lead_minutes=self.approaching_lead_minutes,
             max_auto_notices_per_ticket=self.max_auto_notices_per_ticket,
             visitor_every_n_patients=self.visitor_every_n_patients,
+            advance_days=self.advance_days or 0,
+            day_before_notice_at=self.day_before_notice_at,
+        )
+
+    def inherited_fields(self) -> frozenset[str]:
+        """ADR 0030 fields the caller did not send keep their stored value."""
+
+        return frozenset(
+            name
+            for name in ("advance_days", "day_before_notice_at")
+            if name not in self.model_fields_set
         )
 
 
@@ -218,6 +266,8 @@ class TurnPolicyView(TurnPolicyBody):
             approaching_lead_minutes=policy.approaching_lead_minutes,
             max_auto_notices_per_ticket=policy.max_auto_notices_per_ticket,
             visitor_every_n_patients=policy.visitor_every_n_patients,
+            advance_days=policy.advance_days,
+            day_before_notice_at=policy.day_before_notice_at,
         )
 
 
@@ -309,6 +359,7 @@ def add_turn_routes(
                 policy=body.to_policy(),
                 expected_revision=body.expected_revision,
                 idempotency_key=idempotency_key,
+                inherit=body.inherited_fields(),
             )
         )
         return TurnPolicyView.from_stored(queue_id, stored)
@@ -322,10 +373,12 @@ def add_turn_routes(
         operation_id="queue_tickets_list_mine",
         summary="The attested holder's turns of today and later days",
         description=(
-            "Requires X-RE-Inbound-Contact. Active turns (waiting, called, serving) of the "
-            "Party that currently possesses the sender's own number, each with its number, "
-            "the number being served, how many are ahead and the engine's advisory range. "
-            "Use expected_revision with queue_ticket_arrive or queue_leave."
+            "Requires X-RE-Inbound-Contact. Active turns (waiting, called, serving) of today "
+            "and later days of the Party that currently possesses the sender's own number, "
+            "of the people it represents (appointments.manage) and of the people without a "
+            "number of their own whose turn this number took; each with its number, session, "
+            "the number being served in that session, how many are ahead and the engine's "
+            "advisory range. Use expected_revision with queue_ticket_arrive or queue_leave."
         ),
         response_model=tuple[QueueTicketView, ...],
         responses={400: {"model": ErrorEnvelope, "description": "Sender attestation missing"}},
@@ -340,8 +393,9 @@ def add_turn_routes(
         summary="One turn as its client sees it",
         description=(
             "Number, number being served, people ahead (present/remote) and the advisory "
-            "range. With X-RE-Inbound-Contact the turn must belong to the sender's own "
-            "Party. Times are a range from the engine; never quote a time it did not give."
+            "range. With X-RE-Inbound-Contact the turn must be the sender's own, of a person "
+            "it represents, or one its number took for someone without a number. Times are "
+            "a range from the engine; never quote a time it did not give."
         ),
         response_model=QueueTicketView,
     )

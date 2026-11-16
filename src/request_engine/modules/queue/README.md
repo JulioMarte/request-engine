@@ -20,8 +20,13 @@ ServiceQueue serializes `CallNext` through the stable queue row and selects, amo
 order (`adapters/db/turn_order.py`):
 
 ```text
-(appointment whose hour has come, by start) then (admitted_at, stable id)
+(appointment whose hour has come, by start) then (session start) then (admitted_at, stable id)
 ```
+
+Sessions (tandas), turns for later days and for another person, the desk's turns by
+phone, reported delays, closed days releasing turns, day availability and per-session
+metrics are ADR 0030 (`docs/adr/0030-complete-arrival-order-queue.md`; summary in
+`docs/architecture/queue-turns.md`).
 
 With desk order facts (F7g, `docs/v3/44-queue-order-facts.md`) that base order is
 derived further by `domain/turn_ordering.py`: urgent first, preferential before the rest,
@@ -201,7 +206,7 @@ This vocabulary is intentionally separate from F2 discovery `ServiceClassificati
 
 Queue action capability and authority over a Party remain separate decisions.
 
-- `JoinQueue` requires exact current Representation scope `queue.join` for the subject Party unless the authenticated actor has explicit `queue.subject_override`.
+- `JoinQueue` requires exact current Representation scope `queue.join` for the subject Party unless the authenticated actor has explicit `queue.subject_override`. With an attested inbound contact the appointments' rule applies (ADR 0030): holder, client-to-client Representation (`appointments.book` / `appointments.manage`), listed contact (join only) or joined-by (manage only). The desk gives a turn without Party authority only with `queue.issue_turn`.
 - `GetQueueStatus` and `LeaveQueue` require exact current Representation scope `queue.manage`, unless that same explicit operator override is present.
 - `CallNext`, `queue.check_in`, `queue.classify_expected_workload`, `queue.mark_no_show`, `queue.staff_read`, `queue.staff_history_read` and workload management are operator capabilities; possessing a Party or workload UUID never grants authority by itself.
 - mutation-time Representation resolution uses the locking Party-authority primitive inside the authoritative PostgreSQL transaction where subject authority is required.

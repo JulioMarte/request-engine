@@ -26,6 +26,26 @@ CAPPED_TURN_NOTICES = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class TurnClosure:
+    """A closed day (ADR 0030, F7) as Catalog (location) or Booking (provider) told it.
+
+    Queue releases the waiting turns whose whole session (or day) the range covers and
+    answers the ``queue_turn_released`` notices of every turn released by this closure
+    (also those released by an earlier attempt, so a retry tells nobody twice and loses
+    nobody: Communications dedupes per turn and purpose).
+    """
+
+    organization_id: UUID
+    kind: str  # location_closed | resource_unavailable
+    closure_id: UUID
+    location_id: UUID | None
+    resource_id: UUID | None
+    start_at: datetime
+    end_at: datetime
+    patient_reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TurnNotice:
     organization_id: UUID
     queue_entry_id: UUID

@@ -8,7 +8,9 @@ Base order of the waiting entries of one queue and service day (F7e/Q1):
 
 1. with ``ordering = appointment_first``: present patients whose Reservation start has
    come, by Reservation start;
-2. everybody else by admission (``admitted_at``, ``id``) - which is ticket-number order.
+2. everybody else by session (ADR 0030: the morning session before the afternoon one,
+   by the session's start; a turn without session first), then by admission
+   (``admitted_at``, ``id``) - which is ticket-number order within the session.
    With ``missed_turn = lose_place`` a remote turn that was passed while away is ordered
    by its arrival instead.
 
@@ -72,8 +74,10 @@ WITH waiting AS (
            CASE WHEN :lose_place AND e.passed_while_remote_at IS NOT NULL
                 THEN COALESCE(e.arrived_at, clock_timestamp())
                 ELSE e.admitted_at END AS order_at,
-           pr.priority, pr.created_at AS priority_set_at
+           pr.priority, pr.created_at AS priority_set_at, qs.starts_at AS session_starts_at
       FROM request_engine.queue_entries e
+      LEFT JOIN request_engine.queue_sessions qs
+        ON qs.organization_id = e.organization_id AND qs.id = e.queue_session_id
       LEFT JOIN request_engine.reservations r
         ON r.organization_id = e.organization_id AND r.id = e.reservation_id
       LEFT JOIN LATERAL ({_LATEST_PRIORITY}) pr ON TRUE
@@ -85,7 +89,8 @@ WITH waiting AS (
 SELECT id, arrived_at, passed_while_remote_at, held, skipped,
        priority_at IS NOT NULL AS appointment_due, priority, priority_set_at
   FROM waiting
- ORDER BY (priority_at IS NULL), priority_at, order_at, admitted_at, id
+ ORDER BY (priority_at IS NULL), priority_at, session_starts_at NULLS FIRST, order_at,
+          admitted_at, id
 """
 
 _PLACEMENTS = """
@@ -310,9 +315,17 @@ async def select_next_present_entry(
 
 
 async def now_serving_number(
-    session: AsyncSession, *, organization_id: UUID, queue_id: UUID, service_date: date
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    queue_id: UUID,
+    service_date: date,
+    queue_session_id: UUID | None = None,
 ) -> int | None:
-    """Ticket number of the most recently called entry of the day («van por el 6»)."""
+    """Ticket number of the most recently called entry of the day («van por el 6»).
+
+    With a session (ADR 0030) only that session's calls count: numbers restart per
+    session, so «van por el 6» of the morning means nothing to the afternoon."""
 
     value = (
         await session.execute(
@@ -321,6 +334,7 @@ async def now_serving_number(
                 SELECT ticket_number FROM request_engine.queue_entries
                  WHERE organization_id = :organization_id AND service_queue_id = :queue_id
                    AND service_date = :service_date AND called_at IS NOT NULL
+                   AND (CAST(:session_id AS uuid) IS NULL OR queue_session_id = :session_id)
                  ORDER BY called_at DESC, id DESC LIMIT 1
                 """
             ),
@@ -328,6 +342,7 @@ async def now_serving_number(
                 "organization_id": organization_id,
                 "queue_id": queue_id,
                 "service_date": service_date,
+                "session_id": queue_session_id,
             },
         )
     ).scalar_one_or_none()

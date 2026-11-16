@@ -1066,3 +1066,38 @@ statement = "A recurring charge plan (RRULE subset FREQ=WEEKLY|MONTHLY|YEARLY, I
 severity = "high"
 required_evidence = ["invariant", "contract"]
 risk = ["security", "provenance"]
+
+[[guarantees]]
+id = "INV-BOOKING-ATTENDANCE-MODE-001"
+statement = "A service whose effective booking policy is attendance_mode = arrival (ADR 0030, F1) offers and books no exact time: appointments_find_slots and every timed booking path answer 409 offering_is_arrival_only naming the offering's active queues and create nothing; appointment (default, stored only by absence) and both keep timed booking."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["capacity"]
+
+[[guarantees]]
+id = "INV-QUEUE-SESSION-001"
+statement = "A queue's sessions (ADR 0030, F2) never overlap on a shared weekday nor share an active name; a turn belongs to at most one session, fixed at admission (database guard); its number comes from the (queue, day, session) counter in the same INSERT (consecutive, never reused, restarting per session); a session or one of its weekdays is never removed while active turns of today or later remain; the calling order puts the earlier session first and keeps admission order within it."
+severity = "high"
+required_evidence = ["invariant", "contract", "concurrency"]
+risk = ["capacity", "temporal"]
+
+[[guarantees]]
+id = "INV-QUEUE-FUTURE-001"
+statement = "A turn for a later day (ADR 0030, F3) is admitted only remotely, within advance_days, on a day its session runs and the clinic is open, and under the queue lock within the day cap and the session cap each minus the walk-in reserve, also under concurrency; every refusal by a cap or by the day is recorded once per (principal, idempotency key) without contact data and is what queue_metrics_read counts."
+severity = "high"
+required_evidence = ["invariant", "contract", "concurrency"]
+risk = ["capacity", "temporal"]
+
+[[guarantees]]
+id = "INV-QUEUE-REPRESENTATION-001"
+statement = "With an attested inbound contact a turn (ADR 0030, F4) is taken or managed for a Party only by the holder of its own number, a current client-to-client Representation (appointments.book for queue.join, appointments.manage for queue.manage, never chained), a record of the Party listing the sender's number (take only) or the number that took the turn while the Party holds no number of its own (manage only, 180 days); reads follow the same rule without attesting; a stranger's number neither takes, manages nor reads; the desk gives a turn only with queue.issue_turn."
+severity = "critical"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security"]
+
+[[guarantees]]
+id = "INV-QUEUE-RELEASE-001"
+statement = "A closed day (location exception or the queue professional's block, ADR 0030, F7) releases exactly the waiting turns of today or later whose whole session (or day) its range covers, with one immutable release fact each; called, serving and other-day turns are untouched; each released patient is told once (queue_turn_released), also across retries; reported delays and release facts are immutable and a delay is told once per waiting turn taken before it."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["availability", "provenance"]

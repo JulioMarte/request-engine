@@ -371,17 +371,23 @@ async def test_policy_caps_and_opening_time_gate_remote_turns(
         details = not_open.json()["error"]["details"]
         assert details["reason"] == "remote_turns_not_open_yet"
         assert details["opens_at_local"] == "23:59"
-        future = await client.post(
-            f"/v1/queues/{queue}/join",
-            json={
-                "subject_party_id": str(ana),
-                "presence": "remote",
-                "service_date": "2099-01-01",
-            },
-            headers=turn_headers(ANA, key=True),
-        )
-        assert future.status_code == 409
-        assert future.json()["error"]["details"]["reason"] == "future_day_not_supported"
+        # A stored policy without advance_days (0 = today only, ADR 0030) takes no later
+        # day; a queue without a stored policy takes 7 days ahead, not 2099.
+        for target, reason in (
+            (second_queue, "future_day_not_supported"),
+            (queue, "beyond_advance_days"),
+        ):
+            future = await client.post(
+                f"/v1/queues/{target}/join",
+                json={
+                    "subject_party_id": str(ana),
+                    "presence": "remote",
+                    "service_date": "2099-01-01",
+                },
+                headers=turn_headers(ANA, key=True),
+            )
+            assert future.status_code == 409
+            assert future.json()["error"]["details"]["reason"] == reason
 
 
 @pytest.mark.asyncio
@@ -525,7 +531,7 @@ async def test_concurrent_joins_get_distinct_consecutive_numbers(
     ).fetchone() == (20,)
 
 
-def _started_reservation(conn: PgConnection, sandbox: TenantSandbox, party: UUID) -> UUID:
+def started_reservation(conn: PgConnection, sandbox: TenantSandbox, party: UUID) -> UUID:
     assignment = row_id(
         conn,
         "SELECT id FROM request_engine.resource_location_assignments "
@@ -560,7 +566,7 @@ async def test_appointment_whose_hour_came_goes_first_and_arrival_is_attendance(
     org, queue = sandbox.organization_id, sandbox.queue_id
     walk_ins = [turn_party(e2e_admin_conn, org, f"W{index}", None) for index in range(2)]
     patient = turn_party(e2e_admin_conn, org, "Con cita", None)
-    reservation = _started_reservation(e2e_admin_conn, sandbox, patient)
+    reservation = started_reservation(e2e_admin_conn, sandbox, patient)
     async with client_with_actors(e2e_session_factory, actors) as client:
         for party in walk_ins:
             await desk_check_in(client, queue, party)

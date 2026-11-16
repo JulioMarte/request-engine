@@ -25,6 +25,12 @@ logged only after Communications actually creates it (``record_told``).
   minutes passed since the hold: «ya casi te toca; cuando vuelvas escríbeme "ya volví"».
   Once per hold (dedupe token = hold id); not counted against the per-turn cap. While a
   turn is set aside it gets no «es el próximo» / «ya casi» / range notices.
+* ADR 0030 (``turn_notice_later``): ``queue_session_delayed`` once per reported delay
+  for every waiting turn of that day and session taken before the report (today and
+  later days; it replaces the generic ``queue_doctor_delayed``), and
+  ``queue_turn_day_before`` («mañana es el número 12… ¿viene?») for tomorrow's turns
+  from the policy's ``day_before_notice_at``. With sessions, «van por el …» and the
+  professional's start are the turn's own session's.
 """
 
 from collections.abc import Callable
@@ -36,6 +42,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.queue.adapters.db.turn_day_start import TurnDayStart, TurnDayStarts
 from request_engine.modules.queue.adapters.db.turn_estimate_log import (
     last_told_likely,
     log_estimate,
@@ -45,6 +52,7 @@ from request_engine.modules.queue.adapters.db.turn_estimate_source import (
     estimate_for_entry,
     queue_day_facts,
 )
+from request_engine.modules.queue.adapters.db.turn_notice_later import later_day_notices
 from request_engine.modules.queue.adapters.db.turn_order import (
     ahead_of,
     load_turn_order,
@@ -122,7 +130,7 @@ async def due_turn_notices(
                 text(
                     """
                     SELECT id, subject_party_id, status, ticket_number, arrived_at, called_at,
-                           arrival_lead_minutes, admitted_at
+                           arrival_lead_minutes, admitted_at, queue_session_id
                       FROM request_engine.queue_entries
                      WHERE organization_id = :organization_id AND service_queue_id = :queue_id
                        AND service_date = :today AND status IN ('waiting', 'called')
@@ -135,12 +143,10 @@ async def due_turn_notices(
         .mappings()
         .all()
     )
-    if not rows:
-        return ()
     serving = await now_serving_number(
         session, organization_id=organization_id, queue_id=queue_id, service_date=today
     )
-    base = {
+    base: dict[str, object] = {
         "queue_id": str(queue_id),
         "queue_display_name": cast(str, queue["display_name"]),
         "location_name": cast(str | None, queue["location"]),
@@ -148,6 +154,20 @@ async def due_turn_notices(
         "service_date": today.isoformat(),
         "now_serving_number": serving,
     }
+    # ADR 0030: reported delays (today and later days) and the day-before question.
+    later = await later_day_notices(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        today=today,
+        policy=policy,
+        facts=facts,
+        base=base,
+    )
+    if not rows:
+        return later
+    starts = TurnDayStarts(session, organization_id, queue_id, facts.timezone)
+    serving_by_session: dict[UUID | None, int | None] = {None: serving}
     closure = await _location_closed_now(session, organization_id, queue["location_id"])
     order = await load_turn_order(
         session,
@@ -161,8 +181,25 @@ async def due_turn_notices(
     notices: list[TurnNotice] = []
     for row in rows:
         entry_id = cast(UUID, row["id"])
+        session_id = cast(UUID | None, row["queue_session_id"])
+        if session_id not in serving_by_session:
+            serving_by_session[session_id] = await now_serving_number(
+                session,
+                organization_id=organization_id,
+                queue_id=queue_id,
+                service_date=today,
+                queue_session_id=session_id,
+            )
+        start = await starts.get(today, session_id)
+        # The session's own start (ADR 0030); an explicit delay is told on its own.
+        entry_facts = (
+            replace(facts, opening_today=start.planned_start_at)
+            if session_id is not None and start.planned_start_at is not None
+            else facts
+        )
         context: dict[str, object] = {
             **base,
+            "now_serving_number": serving_by_session[session_id],
             "queue_entry_id": str(entry_id),
             "ticket_number": int(row["ticket_number"]),
             "present": row["arrived_at"] is not None,
@@ -199,7 +236,7 @@ async def due_turn_notices(
         )
         context["ahead_total"] = ahead.total
         context["ahead_on_site"] = ahead.on_site
-        delayed = _doctor_delayed(facts)
+        delayed = None if start.delayed else _doctor_delayed(entry_facts)
         if delayed is not None:
             notices.append(notice("queue_doctor_delayed", timedelta(hours=2), delayed))
         hold = holds.get(entry_id)
@@ -225,9 +262,10 @@ async def due_turn_notices(
                     entry_id=entry_id,
                     service_date=today,
                     make=notice,
+                    start=start,
                 )
             )
-    return tuple(notices)
+    return tuple(notices) + later
 
 
 async def _remote_notices(
@@ -243,6 +281,7 @@ async def _remote_notices(
     entry_id: UUID,
     service_date: date,
     make: Callable[..., TurnNotice],
+    start: TurnDayStart | None = None,
 ) -> list[TurnNotice]:
     estimate = await estimate_for_entry(
         session,
@@ -251,6 +290,7 @@ async def _remote_notices(
         service_date=service_date,
         ahead=ahead,
         policy=policy,
+        start=start,
     )
     build = make
     times: dict[str, object] = {

@@ -1814,6 +1814,418 @@
       }
     },
     {
+      "key": "queue_turn_day_before",
+      "category": "reminders",
+      "priority": 30,
+      "default_channels": [
+        "whatsapp"
+      ],
+      "allowed_channels": [
+        "whatsapp",
+        "sms",
+        "email",
+        "phone",
+        "voice"
+      ],
+      "replyable": true,
+      "reply_kind": "queue_turn",
+      "quiet_hours": "shift",
+      "description": "The day before a turn of a later day: number, session, range; asks «¿viene?» (a «no» leaves the turn with queue_leave; no answer keeps it).",
+      "render_context_schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "queue_id",
+          "queue_entry_id",
+          "ticket_number",
+          "service_date"
+        ],
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queue_display_name": {
+            "type": "string"
+          },
+          "location_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "service_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "now_serving_number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queue_entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_number": {
+            "type": "integer"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "ahead_total": {
+            "type": "integer"
+          },
+          "ahead_on_site": {
+            "type": "integer"
+          },
+          "earliest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "likely_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recommended_arrival_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "estimate_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "queue_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "session_display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planned_start_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reported_start_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "release_operation": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "key": "queue_session_delayed",
+      "category": "transactional",
+      "priority": 20,
+      "default_channels": [
+        "whatsapp"
+      ],
+      "allowed_channels": [
+        "whatsapp",
+        "sms",
+        "email",
+        "phone",
+        "voice"
+      ],
+      "replyable": false,
+      "reply_kind": null,
+      "quiet_hours": "shift",
+      "description": "The desk reported that the turn's session starts later (new start, never the staff's free-text reason).",
+      "render_context_schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "queue_id",
+          "queue_entry_id",
+          "reported_start_at"
+        ],
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queue_display_name": {
+            "type": "string"
+          },
+          "location_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "service_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "now_serving_number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queue_entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_number": {
+            "type": "integer"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "ahead_total": {
+            "type": "integer"
+          },
+          "ahead_on_site": {
+            "type": "integer"
+          },
+          "earliest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "likely_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recommended_arrival_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "estimate_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_revision": {
+            "type": "integer"
+          },
+          "queue_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "session_display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "planned_start_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "reported_start_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    {
+      "key": "queue_turn_released",
+      "category": "transactional",
+      "priority": 15,
+      "default_channels": [
+        "whatsapp"
+      ],
+      "allowed_channels": [
+        "whatsapp",
+        "sms",
+        "email",
+        "phone",
+        "voice"
+      ],
+      "replyable": false,
+      "reply_kind": null,
+      "quiet_hours": "shift",
+      "description": "A closed day released the patient's turn (the assistant offers another day).",
+      "render_context_schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "queue_id",
+          "queue_entry_id",
+          "closure_kind"
+        ],
+        "properties": {
+          "queue_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "queue_display_name": {
+            "type": "string"
+          },
+          "location_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "service_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "now_serving_number": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queue_entry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_number": {
+            "type": "integer"
+          },
+          "present": {
+            "type": "boolean"
+          },
+          "ahead_total": {
+            "type": "integer"
+          },
+          "ahead_on_site": {
+            "type": "integer"
+          },
+          "earliest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "latest_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "likely_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "recommended_arrival_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "estimate_basis": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queue_session_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "session_display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closure_kind": {
+            "type": "string"
+          },
+          "patient_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closure_start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closure_end_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    {
       "key": "payment_due_soon",
       "category": "billing",
       "priority": 60,

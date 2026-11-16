@@ -144,9 +144,16 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
         "queue.entry_returned.v1",
+        # ADR 0030: a reported later start and a turn released by a closed day.
+        "queue.session_delayed.v1",
+        "queue.entry_released.v1",
         # Payment reminders (0036): Communications withdraws pending payment notices.
         "receivable.notices_withdrawn.v1",
     }
+    # ADR 0030: a closed day tells the appointments AND releases the queue turns; neither
+    # handler may replace the other.
+    for closure_event in ("catalog.location_closed.v1", "booking.resource_unavailable.v1"):
+        assert getattr(internal[0][closure_event], "__name__", None) == "chained"
     assert set(adapter_factories) == set(adapter_names)
     assert set(adapter_factories.values()) == {domain_factories[0]}
     assert domain_factories[0] is not worker_factories[0]

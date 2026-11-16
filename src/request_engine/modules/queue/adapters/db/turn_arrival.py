@@ -156,6 +156,7 @@ class PostgresTurnArrivalCommands:
                 scope_key="queue.manage",
                 allow_operator_override=command.allow_subject_override,
                 inbound_contact=command.inbound_contact,
+                queue_entry_id=command.queue_entry_id,
             )
             revision = int(current["revision"])
             if revision != command.expected_revision:

@@ -3,7 +3,10 @@
 Both go through ``turn_order`` for «ahead» (the single definition, B2) and through the
 estimator for the range (``turn_estimate_source``). Reads never attest possession; the
 holder is the Party that currently possesses the sender's own number (as the waitlist's
-``waitlist_list_mine``), and client-to-client Representations do not reach turns yet.
+``waitlist_list_mine``). ADR 0030: the sender also sees the turns of the people it
+represents (``appointments.manage``) and the turns its number took for someone without a
+number of their own. Later-day turns show «ahead» within their day and session, and the
+range starts at the session's start or the reported delay.
 """
 
 from datetime import date, datetime
@@ -15,6 +18,7 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.queue.adapters.db.subject_authority import require_subject_authority
+from request_engine.modules.queue.adapters.db.turn_day_start import turn_day_start
 from request_engine.modules.queue.adapters.db.turn_estimate_log import log_estimate
 from request_engine.modules.queue.adapters.db.turn_estimate_source import estimate_for_entry
 from request_engine.modules.queue.adapters.db.turn_order import (
@@ -49,12 +53,35 @@ _HOLDER = """
       AND p.active
 """
 
+# Who may read a turn through the sender's number (ADR 0030, same rule as appointments,
+# read-only: nothing is attested): the holder of the patient's own number; a holder
+# with a current client-to-client ``appointments.manage`` Representation of the patient
+# (the mother of Ana); or the number that took the turn while the patient holds no
+# number of their own (joined-by, 180 days).
+_SENDER_SEES_TURN = f"""
+    (e.subject_party_id IN ({_HOLDER})
+     OR (s.active AND e.subject_party_id IN (
+         SELECT pr.represented_party_id
+           FROM request_engine.party_representations pr
+          WHERE pr.organization_id = e.organization_id
+            AND pr.representative_party_id IN ({_HOLDER})
+            AND pr.scope_key = 'appointments.manage' AND pr.status = 'active'
+            AND pr.valid_from <= clock_timestamp() AND pr.valid_until > clock_timestamp()))
+     OR (e.joined_contact_point_id IN (
+             SELECT jc.id FROM request_engine.party_contact_points jc
+              WHERE jc.organization_id = e.organization_id
+                AND jc.channel = :channel AND jc.normalized_value = :value)
+         AND e.created_at > clock_timestamp() - interval '180 days'
+         AND NOT request_engine.party_holds_own_contact(e.organization_id, e.subject_party_id)))
+"""
+
 _TICKET_SELECT = """
     SELECT e.id, e.revision, e.service_queue_id, q.display_name AS queue_display_name,
            l.display_name AS location_name, e.subject_party_id,
            s.display_name AS subject_display_name, e.service_date, e.ticket_number,
            e.status, e.arrived_at, e.passed_while_remote_at, e.arrival_lead_minutes,
-           h.id AS recall_hold_id, h.condition_kind AS hold_kind, h.until_at AS hold_until_at
+           h.id AS recall_hold_id, h.condition_kind AS hold_kind, h.until_at AS hold_until_at,
+           e.queue_session_id
       FROM request_engine.queue_entries e
       JOIN request_engine.service_queues q
         ON q.organization_id = e.organization_id AND q.id = e.service_queue_id
@@ -85,7 +112,15 @@ async def build_ticket(
     today = await queue_service_day(session, organization_id, queue_id)
     policy = (await load_turn_policy(session, organization_id, queue_id)).policy
     ahead: TurnsAhead | None = None
-    if status == "waiting" and service_date == today:
+    start = await turn_day_start(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=service_date,
+        queue_session_id=cast(UUID | None, row["queue_session_id"]),
+    )
+    if status == "waiting" and service_date >= today:
+        # A later day too (ADR 0030): «usted es el 12; hay 11 antes en la tanda».
         counted = await entries_ahead(
             session,
             organization_id=organization_id,
@@ -105,11 +140,13 @@ async def build_ticket(
             service_date=service_date,
             ahead=ahead,
             policy=policy,
+            start=start,
         )
         if ahead is not None and status == "waiting"
         else TurnEstimate(state="unknown")
     )
-    if log_via is not None and ahead is not None:
+    # Only today's told ranges feed the window-change notices.
+    if log_via is not None and ahead is not None and service_date == today:
         await log_estimate(
             session,
             organization_id=organization_id,
@@ -133,13 +170,21 @@ async def build_ticket(
         present=row["arrived_at"] is not None,
         passed_while_remote=row["passed_while_remote_at"] is not None,
         now_serving_number=await now_serving_number(
-            session, organization_id=organization_id, queue_id=queue_id, service_date=service_date
+            session,
+            organization_id=organization_id,
+            queue_id=queue_id,
+            service_date=service_date,
+            queue_session_id=cast(UUID | None, row["queue_session_id"]),
         ),
         ahead=ahead,
         estimate=estimate,
         recall_hold_id=cast(UUID | None, row["recall_hold_id"]),
         hold_kind=cast(str | None, row["hold_kind"]),
         hold_until_at=cast(datetime | None, row["hold_until_at"]),
+        queue_session_id=cast(UUID | None, row["queue_session_id"]),
+        session_display_name=start.session.display_name if start.session is not None else None,
+        planned_start_at=start.planned_start_at,
+        reported_start_at=start.reported_start_at if start.delayed else None,
     )
 
 
@@ -176,9 +221,15 @@ class PostgresTicketReader:
             if inbound_contact is not None:
                 held = (
                     await session.execute(
-                        text(f"SELECT :subject IN ({_HOLDER})"),
+                        text(
+                            "SELECT EXISTS (SELECT 1 FROM request_engine.queue_entries e "
+                            "JOIN request_engine.parties s ON s.organization_id = "
+                            "e.organization_id AND s.id = e.subject_party_id "
+                            "WHERE e.organization_id = :organization_id AND e.id = :entry_id "
+                            f"AND {_SENDER_SEES_TURN})"
+                        ),
                         {
-                            "subject": subject,
+                            "entry_id": queue_entry_id,
                             "organization_id": organization_id,
                             "channel": inbound_contact.channel,
                             "value": inbound_contact.normalized_value,
@@ -217,7 +268,7 @@ class PostgresTicketReader:
                             + f"""
                              WHERE e.organization_id = :organization_id
                                AND e.status IN ('waiting', 'called', 'serving')
-                               AND e.subject_party_id IN ({_HOLDER})
+                               AND {_SENDER_SEES_TURN}
                                AND e.service_date >= (
                                    clock_timestamp() AT TIME ZONE
                                    request_engine.service_queue_timezone(

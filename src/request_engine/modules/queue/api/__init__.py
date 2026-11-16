@@ -11,6 +11,7 @@ from request_engine.modules.queue.adapters.db.configuration_reader import (
 from request_engine.modules.queue.adapters.db.holder_waitlist_reader import (
     PostgresHolderWaitlistReader,
 )
+from request_engine.modules.queue.adapters.db.issue_turn_commands import PostgresIssueTurnCommands
 from request_engine.modules.queue.adapters.db.leave_queue_commands import (
     PostgresLeaveQueueCommands,
 )
@@ -18,8 +19,14 @@ from request_engine.modules.queue.adapters.db.live_queue_commands import (
     PostgresLiveQueueCommands,
 )
 from request_engine.modules.queue.adapters.db.live_queue_reader import PostgresLiveQueueReader
+from request_engine.modules.queue.adapters.db.queue_delay_commands import (
+    PostgresQueueDelayCommands,
+)
 from request_engine.modules.queue.adapters.db.queue_order_commands import (
     PostgresQueueOrderCommands,
+)
+from request_engine.modules.queue.adapters.db.queue_session_commands import (
+    PostgresQueueSessionCommands,
 )
 from request_engine.modules.queue.adapters.db.service_queue_activation_commands import (
     PostgresServiceQueueActivationCommands,
@@ -40,6 +47,10 @@ from request_engine.modules.queue.adapters.db.slot_offer_commands import Postgre
 from request_engine.modules.queue.adapters.db.ticket_reader import PostgresTicketReader
 from request_engine.modules.queue.adapters.db.triage_commands import PostgresQueueTriageCommands
 from request_engine.modules.queue.adapters.db.turn_arrival import PostgresTurnArrivalCommands
+from request_engine.modules.queue.adapters.db.turn_day_reader import (
+    PostgresQueueMetricsReader,
+    PostgresTurnAvailabilityReader,
+)
 from request_engine.modules.queue.adapters.db.turn_policy_commands import (
     PostgresTurnPolicyCommands,
 )
@@ -49,6 +60,7 @@ from request_engine.modules.queue.api.configuration_router import create_configu
 from request_engine.modules.queue.api.errors import queue_error_handler
 from request_engine.modules.queue.api.intake_errors import queue_intake_stopped_handler
 from request_engine.modules.queue.api.live_router import create_live_router
+from request_engine.modules.queue.api.queue_day_router import create_queue_day_router
 from request_engine.modules.queue.api.queue_order_router import create_queue_order_router
 from request_engine.modules.queue.api.router import create_router
 from request_engine.modules.queue.api.service_queue_activation_router import (
@@ -148,4 +160,14 @@ def install_http(
     )
     app.include_router(
         create_queue_order_router(PostgresQueueOrderCommands(session_factory), actor_resolver)
+    )
+    app.include_router(
+        create_queue_day_router(
+            sessions=PostgresQueueSessionCommands(session_factory),
+            delays=PostgresQueueDelayCommands(session_factory),
+            turns=PostgresIssueTurnCommands(session_factory),
+            availability=PostgresTurnAvailabilityReader(session_factory),
+            metrics=PostgresQueueMetricsReader(session_factory),
+            actor_resolver=actor_resolver,
+        )
     )

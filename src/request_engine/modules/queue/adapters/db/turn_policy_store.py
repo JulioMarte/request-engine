@@ -1,5 +1,6 @@
 """Read and replace a queue's stored turn policy (absent row = owner defaults)."""
 
+from dataclasses import replace
 from datetime import time
 from typing import cast
 from uuid import UUID
@@ -19,7 +20,8 @@ from request_engine.modules.queue.domain.turn_policy import (
 _COLUMNS = (
     "ordering, remote_tickets, remote_open_at, on_site_reserved_percent, daily_cap, "
     "max_tickets_per_contact_per_day, missed_turn, approaching_ahead_present, "
-    "approaching_lead_minutes, max_auto_notices_per_ticket, visitor_every_n_patients, revision"
+    "approaching_lead_minutes, max_auto_notices_per_ticket, visitor_every_n_patients, "
+    "advance_days, day_before_notice_at, revision"
 )
 
 
@@ -36,6 +38,8 @@ def policy_from_row(row: RowMapping) -> QueueTurnPolicy:
         approaching_lead_minutes=int(row["approaching_lead_minutes"]),
         max_auto_notices_per_ticket=int(row["max_auto_notices_per_ticket"]),
         visitor_every_n_patients=int(row["visitor_every_n_patients"]),
+        advance_days=int(row["advance_days"]),
+        day_before_notice_at=cast(time | None, row["day_before_notice_at"]),
     )
 
 
@@ -57,7 +61,21 @@ async def load_turn_policy(
         .first()
     )
     if row is None:
-        return StoredTurnPolicy(policy=OWNER_DEFAULT_TURN_POLICY, revision=0)
+        # No stored row: the owner defaults, with the queue's own default anticipation
+        # (0 for queues that existed before ADR 0030, 7 for queues created since).
+        default_advance = (
+            await session.execute(
+                text(
+                    "SELECT default_advance_days FROM request_engine.service_queues "
+                    "WHERE organization_id = :organization_id AND id = :queue_id"
+                ),
+                {"organization_id": organization_id, "queue_id": queue_id},
+            )
+        ).scalar_one_or_none()
+        return StoredTurnPolicy(
+            policy=replace(OWNER_DEFAULT_TURN_POLICY, advance_days=int(default_advance or 0)),
+            revision=0,
+        )
     return StoredTurnPolicy(policy=policy_from_row(row), revision=int(row["revision"]))
 
 
@@ -85,6 +103,8 @@ async def write_turn_policy(
         "lead": policy.approaching_lead_minutes,
         "notices": policy.max_auto_notices_per_ticket,
         "visitor_every": policy.visitor_every_n_patients,
+        "advance_days": policy.advance_days,
+        "day_before_at": policy.day_before_notice_at,
     }
     if current_revision == 0:
         statement = """
@@ -92,11 +112,12 @@ async def write_turn_policy(
                 organization_id, service_queue_id, ordering, remote_tickets, remote_open_at,
                 on_site_reserved_percent, daily_cap, max_tickets_per_contact_per_day,
                 missed_turn, approaching_ahead_present, approaching_lead_minutes,
-                max_auto_notices_per_ticket, visitor_every_n_patients, updated_by_principal_id
+                max_auto_notices_per_ticket, visitor_every_n_patients, advance_days,
+                day_before_notice_at, updated_by_principal_id
             ) VALUES (
                 :organization_id, :queue_id, :ordering, :remote_tickets, :remote_open_at,
                 :reserved, :daily_cap, :per_contact, :missed_turn, :ahead_present, :lead,
-                :notices, :visitor_every, :principal_id
+                :notices, :visitor_every, :advance_days, :day_before_at, :principal_id
             ) RETURNING revision
         """
     else:
@@ -108,6 +129,7 @@ async def write_turn_policy(
                    missed_turn = :missed_turn, approaching_ahead_present = :ahead_present,
                    approaching_lead_minutes = :lead, max_auto_notices_per_ticket = :notices,
                    visitor_every_n_patients = :visitor_every,
+                   advance_days = :advance_days, day_before_notice_at = :day_before_at,
                    updated_by_principal_id = :principal_id, revision = revision + 1
              WHERE organization_id = :organization_id AND service_queue_id = :queue_id
             RETURNING revision

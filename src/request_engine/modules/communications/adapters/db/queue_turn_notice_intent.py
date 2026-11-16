@@ -8,8 +8,9 @@ cap are exact:
   ``queue-entry:{entry}:{purpose}:{n}:v1``; a replay finds the key and creates nothing);
   a request with a ``dedupe_token`` (``queue_hold_return``: the recall hold id) is told
   once per token instead (``queue-entry:{entry}:{purpose}:{token}:v1``);
-* at most ``max_auto_per_turn`` automatic notices per turn (``queue_day_cancelled`` is
-  told regardless);
+* at most ``max_auto_per_turn`` automatic notices per turn (``queue_day_cancelled`` and,
+  ADR 0030, ``queue_turn_day_before``, ``queue_session_delayed`` and
+  ``queue_turn_released`` are told regardless and do not count);
 * channels: an organization row for the purpose wins (``enabled = false`` creates
   nothing); otherwise WhatsApp only (a turn notice by email would arrive late and could
   undo Channels' rule of holding notices while a person has the chat), except a
@@ -48,6 +49,13 @@ from request_engine.platform.scheduling.store import schedule_action
 # Turn notices are urgent and personal: + [0, 30 s] keeps simultaneous ones apart.
 TURN_NOTICE_SPREAD = timedelta(seconds=30)
 DAY_CANCELLED = "queue_day_cancelled"
+# ADR 0030: told regardless of the per-turn cap and never eating it (a turn's day-before
+# question, an explicit delay or its release must not silence today's «es el próximo»).
+OUTSIDE_CAP = frozenset(
+    {DAY_CANCELLED, "queue_turn_day_before", "queue_session_delayed", "queue_turn_released"}
+)
+# Every verified contact point: losing a turn must reach the patient (as a cancelled day).
+ALL_CONTACTS = frozenset({DAY_CANCELLED, "queue_turn_released"})
 
 _SENT = text(
     """
@@ -86,7 +94,7 @@ class PostgresQueueTurnNoticeIntent:
             already = sent.get(request.purpose, 0)
             if request.dedupe_token is None and already >= request.max_per_purpose:
                 return False
-            automatic = sum(count for purpose, count in sent.items() if purpose != DAY_CANCELLED)
+            automatic = sum(count for purpose, count in sent.items() if purpose not in OUTSIDE_CAP)
             if request.counts_against_cap and automatic >= request.max_auto_per_turn:
                 return False
             row = await read_purpose_row(
@@ -94,7 +102,7 @@ class PostgresQueueTurnNoticeIntent:
             )
             if row is not None and row["enabled"] is not True:
                 return False
-            if row is not None or request.purpose == DAY_CANCELLED:
+            if row is not None or request.purpose in ALL_CONTACTS:
                 channel_policy = patient_transactional_channel_policy()
             else:
                 channel_policy: dict[str, object] = {"channels": ["whatsapp"]}

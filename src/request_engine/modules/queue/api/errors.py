@@ -2,6 +2,7 @@ from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
 from request_engine.modules.queue.api.live_error_mapping import live_queue_error
+from request_engine.modules.queue.api.turn_day_error_mapping import turn_day_error
 from request_engine.modules.queue.api.waitlist_error_mapping import waitlist_error
 from request_engine.modules.queue.application.errors import (
     ActiveQueueEntryNotFound,
@@ -43,6 +44,9 @@ def _queue_error(exc: QueueError) -> tuple[int, ErrorBody]:
     mapped_live = live_queue_error(exc)
     if mapped_live is not None:
         return mapped_live
+    mapped_day = turn_day_error(exc)
+    if mapped_day is not None:
+        return mapped_day
     if isinstance(exc, QueueConfigurationConflict):
         return status.HTTP_409_CONFLICT, ErrorBody(
             code="queue_configuration_conflict",
@@ -188,7 +192,11 @@ def _service_queue_configuration_error(exc: QueueError) -> tuple[int, ErrorBody]
 
 def _turn_error(exc: QueueError) -> tuple[int, ErrorBody] | None:
     if isinstance(exc, QueueTurnNotAdmissible):
-        details: dict[str, object] = {"queue_id": str(exc.queue_id), "reason": exc.reason}
+        details: dict[str, object] = {
+            **exc.details,
+            "queue_id": str(exc.queue_id),
+            "reason": exc.reason,
+        }
         if exc.opens_at is not None:
             details["opens_at_local"] = exc.opens_at
         return status.HTTP_409_CONFLICT, ErrorBody(

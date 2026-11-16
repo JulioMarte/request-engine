@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.queue.adapters.db.turn_day_start import TurnDayStart
 from request_engine.modules.queue.adapters.db.turn_estimate_log import recent_coverage
 from request_engine.modules.queue.contracts.turns import TurnEstimate, TurnsAhead
 from request_engine.modules.queue.domain.turn_estimate import (
@@ -143,7 +144,12 @@ async def estimate_for_entry(
     service_date: date,
     ahead: TurnsAhead,
     policy: QueueTurnPolicy,
+    start: TurnDayStart | None = None,
 ) -> TurnEstimate:
+    """``start`` (ADR 0030): the turn's session start and any reported delay replace the
+    location's opening; a reported start also replaces the learned usual lateness. A
+    later day without any known start gets no range (only «N ahead»)."""
+
     params = {
         "organization_id": organization_id,
         "queue_id": queue_id,
@@ -166,6 +172,14 @@ async def estimate_for_entry(
         if day["lateness_seconds"] is not None and int(day["lateness_days"]) >= MIN_LATENESS_DAYS
         else None
     )
+    if start is not None:
+        if start.start_at is not None:
+            opening_today = start.start_at.astimezone(now.tzinfo)
+        if start.reported_start_at is not None:
+            lateness = None
+    local_today = now.astimezone(ZoneInfo(cast(str, day["tz"]))).date()
+    if service_date > local_today and opening_today is None:
+        return TurnEstimate(state="unknown", observed_at=now)
     result = estimate_range(
         pace=pace,
         day=DayInputs(
