@@ -28,15 +28,19 @@ def foreign_request(
     objects: ForeignObjects,
 ) -> tuple[str, dict[str, str], dict[str, object] | None, int]:
     name = operation.name
-    if name in {
-        "queue.operator_select",
-        "queue.recall_hold",
-        "queue.skip",
-        "queue.release_recall_hold",
-        "queue.place",
-        "queue.set_priority",
-        "queue.return_to_waiting",
-    } or name in QUEUE_DAY_OPERATIONS:
+    if (
+        name
+        in {
+            "queue.operator_select",
+            "queue.recall_hold",
+            "queue.skip",
+            "queue.release_recall_hold",
+            "queue.place",
+            "queue.set_priority",
+            "queue.return_to_waiting",
+        }
+        or name in QUEUE_DAY_OPERATIONS
+    ):
         return _s5_request(operation, actor, foreign, objects)
     if name == "queue.list":
         return "/v1/queues", {}, None, 200
