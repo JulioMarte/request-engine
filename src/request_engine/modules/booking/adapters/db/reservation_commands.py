@@ -7,6 +7,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.booking.adapters.db.attendance_mode_guard import (
+    require_timed_attendance,
+)
 from request_engine.modules.booking.adapters.db.effective_booking_policy import (
     EFFECTIVE_BOOKING_POLICY_SELECT,
 )
@@ -275,6 +278,12 @@ async def load_bookable_offering(
         raise OfferingVersionNotFound(offering_version_id)
     if row["bookable"] is not True or row["duration_minutes"] is None:
         raise OfferingVersionNotBookable(offering_version_id)
+    await require_timed_attendance(
+        session,
+        organization_id=organization_id,
+        offering_version_id=offering_version_id,
+        booking_policy=row["booking_policy"],
+    )
     return row
 
 

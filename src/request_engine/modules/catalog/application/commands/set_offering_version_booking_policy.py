@@ -11,6 +11,11 @@ DeclineAction = Literal["keep", "cancel"]
 # Validation of the configured value (ten years), not a limit on any model call.
 MAX_FOLLOW_UP_AFTER_DAYS = 3660
 NoResponseAction = Literal["keep"]
+# How the service is attended (F1, ADR 0030): by appointment time, by arrival order (a
+# service queue, no times offered) or both. Absent from stored JSON = appointment.
+AttendanceMode = Literal["appointment", "arrival", "both"]
+ATTENDANCE_MODES: tuple[AttendanceMode, ...] = ("appointment", "arrival", "both")
+DEFAULT_ATTENDANCE_MODE: AttendanceMode = "appointment"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +52,7 @@ class BookingPolicyInput:
     slot_recovery: BookingSlotRecoveryPolicyInput = field(
         default_factory=BookingSlotRecoveryPolicyInput
     )
+    attendance_mode: AttendanceMode = DEFAULT_ATTENDANCE_MODE
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +94,8 @@ async def set_offering_version_booking_policy(
 def validate_booking_policy(policy: BookingPolicyInput) -> None:
     if policy.slot_step_minutes <= 0:
         raise CatalogInvalidInput("slot_step_minutes must be positive")
+    if policy.attendance_mode not in ATTENDANCE_MODES:
+        raise CatalogInvalidInput("attendance_mode must be appointment, arrival or both")
     attendance = policy.attendance
     if attendance.attendance_request_before_minutes is not None and (
         attendance.attendance_request_before_minutes <= 0
@@ -141,7 +149,8 @@ def validate_booking_policy(policy: BookingPolicyInput) -> None:
 
 
 def booking_policy_json(policy: BookingPolicyInput) -> dict[str, object]:
-    """Stored policy JSON; ``follow_up_after_days`` appears only when the recall is on."""
+    """Stored policy JSON; ``follow_up_after_days`` appears only when the recall is on and
+    ``attendance_mode`` only when it is not ``appointment``."""
 
     channel_policy: dict[str, object] = {}
     channels = policy.communications.channel_policy
@@ -178,4 +187,7 @@ def booking_policy_json(policy: BookingPolicyInput) -> dict[str, object]:
     if follow_up is not None:
         communications = cast(dict[str, object], result["communications"])
         communications["follow_up_after_days"] = follow_up
+    if policy.attendance_mode != DEFAULT_ATTENDANCE_MODE:
+        # Only when not the default, so policies stored before F1 keep their JSON.
+        result["attendance_mode"] = policy.attendance_mode
     return result

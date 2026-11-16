@@ -15,6 +15,27 @@ class OfferingVersionNotBookable(BookingError):
         self.offering_version_id = offering_version_id
 
 
+class OfferingIsArrivalOnly(BookingError):
+    """F1 (ADR 0030): the service is attended by arrival order; no time is offered or booked.
+
+    ``queues`` are the active service queues linked to the offering, as
+    ``(queue_id, display_name)``: where a turn is taken instead (``queue_join``).
+    """
+
+    def __init__(
+        self,
+        offering_id: UUID,
+        offering_version_id: UUID,
+        queues: tuple[tuple[UUID, str], ...],
+    ) -> None:
+        super().__init__(
+            f"Offering {offering_id} is attended by arrival order; take a turn in its queue"
+        )
+        self.offering_id = offering_id
+        self.offering_version_id = offering_version_id
+        self.queues = queues
+
+
 class OfferingVersionNotFound(BookingError):
     def __init__(self, offering_version_id: UUID) -> None:
         super().__init__(f"OfferingVersion {offering_version_id} was not found")

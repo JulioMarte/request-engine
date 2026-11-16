@@ -12,6 +12,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 
 from request_engine.modules.booking.adapters.db import candidate_source
+from request_engine.modules.booking.adapters.db.attendance_mode_guard import (
+    require_timed_attendance,
+)
 from request_engine.modules.booking.adapters.db.contextual_supply import (
     AssignmentObservation,
     ContextTermObservation,
@@ -122,6 +125,12 @@ class PostgresAppointmentAvailabilityReader:
                 raise OfferingVersionNotFound(query.offering_version_id)
             if offering["bookable"] is not True or offering["duration_minutes"] is None:
                 raise OfferingVersionNotBookable(query.offering_version_id)
+            await require_timed_attendance(
+                session,
+                organization_id=query.organization_id,
+                offering_version_id=query.offering_version_id,
+                booking_policy=offering["booking_policy"],
+            )
 
             base_duration = cast(int, offering["duration_minutes"])
             booking_policy = cast(dict[str, object], offering["booking_policy"])

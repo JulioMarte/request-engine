@@ -89,6 +89,23 @@ def _booking_error(exc: booking_errors.BookingError) -> tuple[int, ErrorBody]:
             resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
             details={"offering_version_id": str(exc.offering_version_id)},
         )
+    if isinstance(exc, booking_errors.OfferingIsArrivalOnly):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="offering_is_arrival_only",
+            message=(
+                "this service is attended by arrival order: no times are offered; "
+                "take a turn in one of its queues (queue_join)"
+            ),
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details={
+                "offering_id": str(exc.offering_id),
+                "offering_version_id": str(exc.offering_version_id),
+                "queues": [
+                    {"queue_id": str(queue_id), "display_name": name}
+                    for queue_id, name in exc.queues
+                ],
+            },
+        )
     if isinstance(exc, booking_errors.AppointmentUnavailable):
         return status.HTTP_409_CONFLICT, ErrorBody(
             code="appointment_unavailable",

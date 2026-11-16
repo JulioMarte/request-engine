@@ -152,6 +152,15 @@ class BookingPolicyBody(BaseModel):
     attendance: BookingAttendancePolicyBody = BookingAttendancePolicyBody()
     communications: BookingCommunicationsPolicyBody = BookingCommunicationsPolicyBody()
     slot_recovery: BookingSlotRecoveryPolicyBody = BookingSlotRecoveryPolicyBody()
+    attendance_mode: Literal["appointment", "arrival", "both"] = Field(
+        default="appointment",
+        description=(
+            "How the service is attended: appointment (times are offered and booked), "
+            "arrival (by arrival order in the service queue linked to the offering; "
+            "appointments_find_slots and every timed booking answer 409 "
+            "offering_is_arrival_only) or both."
+        ),
+    )
 
 
 class SetBookingPolicyBody(BaseModel):
@@ -181,6 +190,7 @@ def _policy_input(policy: BookingPolicyBody) -> policy_commands.BookingPolicyInp
         else None
     )
     return policy_commands.BookingPolicyInput(
+        attendance_mode=policy.attendance_mode,
         slot_step_minutes=policy.slot_step_minutes,
         attendance=policy_commands.BookingAttendancePolicyInput(
             confirmation_required=policy.attendance.confirmation_required,

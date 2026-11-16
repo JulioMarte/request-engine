@@ -73,6 +73,20 @@ authority owner:
   Reservations; see the Communications README, 0015);
 - `communications.follow_up_after_days` (nullable, 1..3660) in the booking policy:
   the per-service follow-up recall rule read by Communications at attendance time;
+- `attendance_mode` (top level of the booking policy, F1, ADR 0030): how the
+  service is attended — `appointment` (default; times are offered and booked),
+  `arrival` (by arrival order in the active service queue(s) whose `offering_id`
+  is the offering: `appointments_find_slots` and every timed booking path —
+  book, contextual reservations, commitments, recovery reschedule, slot offers —
+  answer `409 offering_is_arrival_only` with
+  `details {offering_id, offering_version_id, queues: [{queue_id, display_name}]}`
+  and create nothing) or `both`. Stored only when it is not `appointment`, so
+  policies written before F1 keep their JSON and fingerprints; an unknown value is
+  `422`. The public `catalog_search_offerings` / `catalog_get_offering_details`
+  return `attendance_mode` of the latest version's effective policy. Offering
+  creation (`POST /v1/catalog/offerings`) starts as `appointment`; the mode is
+  changed with the booking-policy command. Reservations already booked are not
+  touched by a later switch to `arrival`;
 - `read_catalog_supply` (via `contracts/onboarding.py`) backs the
   `locations`/`no_bookable_offering` facts of `GET /v1/onboarding/readiness`.
   It counts active Locations and, for each active Offering, only its latest

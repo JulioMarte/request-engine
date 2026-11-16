@@ -251,7 +251,9 @@ def policy_input_from_json(policy: dict[str, object]) -> policy_commands.Booking
     follow_up = communications.get("follow_up_after_days")
     no_show = attendance.get("no_show_after_minutes")
     attendance_request = attendance.get("attendance_request_before_minutes")
+    mode = policy.get("attendance_mode", policy_commands.DEFAULT_ATTENDANCE_MODE)
     return policy_commands.BookingPolicyInput(
+        attendance_mode=cast(policy_commands.AttendanceMode, mode),
         slot_step_minutes=cast(int, policy.get("slot_step_minutes", 30)),
         attendance=policy_commands.BookingAttendancePolicyInput(
             confirmation_required=bool(attendance.get("confirmation_required", False)),
