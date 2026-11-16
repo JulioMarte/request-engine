@@ -50,6 +50,10 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("queue.configure", "Configurar filas de espera"),
             ("queue.read_configuration", "Ver configuración de filas"),
             ("queue.manage_intake", "Abrir o cerrar la entrada a la fila"),
+            ("queue.configure_sessions", "Configurar las tandas de la fila"),
+            ("queue.report_delay", "Avisar que la tanda empieza tarde"),
+            ("queue.issue_turn", "Dar turno a un paciente"),
+            ("queue.read_metrics", "Ver las métricas de la fila"),
         ),
     ),
     (

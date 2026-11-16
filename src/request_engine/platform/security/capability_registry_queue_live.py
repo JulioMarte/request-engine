@@ -68,6 +68,31 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
+    # ADR 0030 (the complete arrival-order queue): every one has a risk class, so the
+    # assistant can do what the secretary does when the owner hands it on.
+    command_capability(
+        "queue.configure_sessions",
+        CapabilityExposure.OPERATOR,
+        "Create, change or deactivate a queue's sessions (tandas: weekdays, start, cap).",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "queue.report_delay",
+        CapabilityExposure.OPERATOR,
+        "Record that a queue's session of a day starts later (the professional is late).",
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    command_capability(
+        "queue.issue_turn",
+        CapabilityExposure.OPERATOR,
+        "Give a numbered turn to a patient Party for today or a later day (desk, phone).",
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    query_capability(
+        "queue.read_metrics",
+        CapabilityExposure.OPERATOR,
+        "Read per-session queue metrics (served, pace, absences, refused requests).",
+    ),
     command_capability(
         "queue.call_next",
         CapabilityExposure.OPERATOR,

@@ -51,7 +51,7 @@ pytestmark = [
     pytest.mark.adversarial,
 ]
 _SIGNING_KEY = b"preferences-e2e-signing-key-v1-0123456789"
-_POLICY = "tenant-controller-v19"
+_POLICY = "tenant-controller-v20"
 _STAFF = (*RECEPCION, "communications.preferences_read", "communications.preferences_manage")
 ANA, PEDRO, STRANGER = "+18095550301", "+18095550302", "+18095550399"
 

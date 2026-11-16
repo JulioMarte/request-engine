@@ -141,7 +141,7 @@ async def test_a_plan_generates_one_reminded_receivable_per_period(  # noqa: PLR
             conn,
             e2e_session_factory,
             authority_id=authority_id,
-            policy="tenant-controller-v19",
+            policy="tenant-controller-v20",
         )
         org, owner = world.organization_id, world.owner_token
         ana = seeded_patient(conn, org, world.owner_id, "Ana Pérez", "+18095550401")

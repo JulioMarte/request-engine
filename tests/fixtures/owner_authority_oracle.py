@@ -15,7 +15,8 @@ Shared by two independent proofs:
   ``tenant-controller-v16`` manifest equals ``V16_ADDED`` on top of v15 and the
   ``tenant-controller-v17`` manifest equals ``V17_ADDED`` on top of v16 and the
   ``tenant-controller-v18`` manifest equals ``V18_ADDED`` on top of v17 and the
-  ``tenant-controller-v19`` manifest equals ``V19_ADDED`` on top of v18.
+  ``tenant-controller-v19`` manifest equals ``V19_ADDED`` on top of v18 and the
+  ``tenant-controller-v20`` manifest equals ``V20_ADDED`` on top of v19.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -23,7 +24,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v19"
+CURRENT_OWNER_POLICY = "tenant-controller-v20"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -241,6 +242,18 @@ V19_ADDED = frozenset(
     }
 )
 
+# v20 (migration 0054, ADR 0030): owner decision 2026-11-14 (the complete arrival-order
+# queue): sessions (tandas), notice that a session starts late, the desk giving a patient
+# a turn by phone (today or a later day) and the queue metrics.
+V20_ADDED = frozenset(
+    {
+        "queue.configure_sessions",
+        "queue.report_delay",
+        "queue.issue_turn",
+        "queue.read_metrics",
+    }
+)
+
 CURRENT_OWNER_AUTHORITY = (
     V10_GRANTS
     | V11_ADDED
@@ -252,6 +265,7 @@ CURRENT_OWNER_AUTHORITY = (
     | V17_ADDED
     | V18_ADDED
     | V19_ADDED
+    | V20_ADDED
     | ROOT_CONTROL_GRANTS
 )
 

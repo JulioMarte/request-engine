@@ -2,11 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v19` for new organizations
-> (Alembic migration `0042_tenant_controller_v19`: v18 plus the four
-> `communications.preferences_*` grants, see "v19 notification preferences (migration
-> 0042)" below). Existing roots reach v19 only through dual-consent adoption (apply
-> accepts v1-v18→v19). v18 (migration `0037_tenant_controller_v18`) is v17 plus the five
+> Current application code selects `tenant-controller-v20` for new organizations
+> (Alembic migration `0054_tenant_controller_v20`: v19 plus the four complete-queue
+> grants, see "v20 complete arrival-order queue (migration 0054)" below). Existing roots
+> reach v20 only through dual-consent adoption (apply accepts v1-v19→v20). v19 (migration
+> `0042_tenant_controller_v19`) is v18 plus the four `communications.preferences_*`
+> grants. v18 (migration `0037_tenant_controller_v18`) is v17 plus the five
 > `receivables.*` grants. v17 (migration
 > `0034_tenant_controller_v17`) is v16 plus `queue.return_to_waiting`. v16 (migration
 > `0032_tenant_controller_v16`) is v15 plus 2 delegable Queue capabilities. v15 (migration
@@ -70,7 +71,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v19` only while creating a new native
+The application selects `tenant-controller-v20` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -606,4 +607,30 @@ backfill). **The migration adopts no business.** Proof:
 `tests/db/test_initial_controller_policy.py` (exact v19 delta),
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v18→v19),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v18 sources) and
+`tests/architecture/test_owner_authority_coverage.py`.
+
+## v20 complete arrival-order queue (migration 0054)
+
+Owner decision of 2026-11-14 (ADR 0030;
+`request-engine-app/docs/planes/fila-avisos-y-seguimiento.md` §9): the queue is part of
+the business configuration, so the owner must hold the new Queue capabilities to use
+them and to hand them on to staff or the assistant.
+
+`tenant-controller-v20` is immutable v19 plus exactly these 4 delegable operational
+grants:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `queue.configure_sessions` | configure the queue's sessions (tandas) and their days (`reversible_write`) |
+| `queue.report_delay` | tell waiting patients that a session starts late (`low_impact_write`) |
+| `queue.issue_turn` | the desk gives a patient a turn by phone, for today or a later day (`low_impact_write`) |
+| `queue.read_metrics` | read served per session, pace, refused requests and absences (query) |
+
+v20 has 139 policy grants; a fresh native root holds 147 active grants. Migration
+`0054_tenant_controller_v20` follows the 0042 pattern (adoption targets v6-v20, consent
+targets v20 from v1-v19 sources, apply admits v1-v19→v20, v20 self-adoption rejected, no
+backfill). **The migration adopts no business.** Proof:
+`tests/db/test_initial_controller_policy.py` (exact v20 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v19→v20),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v19 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.
