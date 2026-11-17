@@ -683,3 +683,131 @@ async def test_staff_list_groups_by_session_and_reads_a_later_day(
         assert other.status_code == 200, other.text
         assert other.json() == []
     assert foreign.organization_id != org
+
+
+@pytest.mark.asyncio
+async def test_afternoon_turn_is_told_after_the_morning_line_and_never_before_it_starts(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """One line per day, served in order: «la tarde» goes as the morning line moves.
+
+    Protected risk (owner, 2026-11-16): with 16 people in the morning, an afternoon #1
+    told «a las 2:00» (or, worse, «a las 11:20», before the afternoon even starts) arrives
+    and waits for hours. Plausible defects that must turn this red: the afternoon range
+    counted from its own start with the whole morning ahead (2:00 + 16 visits); counted
+    from the morning start without the floor (an afternoon turn before 2:00 on a light
+    morning); the staff board and the patient's ticket disagreeing.
+
+    Oracle: the queue's configured duration (cold start: no calls yet), the session starts
+    and the turn counts; only monotonic and floor relations are asserted, not the
+    estimator's own arithmetic.
+    """
+
+    sandbox, actors = world(e2e_admin_conn, "queue-afternoon-floor")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    duration = e2e_admin_conn.execute(
+        "SELECT v.duration_minutes FROM request_engine.service_queues q "
+        "JOIN request_engine.offering_versions v "
+        "ON v.organization_id = q.organization_id AND v.offering_id = q.offering_id "
+        "WHERE q.organization_id = %s AND q.id = %s ORDER BY v.version DESC LIMIT 1",
+        (org, queue),
+    ).fetchone()
+    assert duration is not None and duration[0]
+    minutes = int(duration[0])
+    zone = queue_zone(e2e_admin_conn, org, queue)
+    day = queue_today(e2e_admin_conn, org, queue) + timedelta(days=2)
+    afternoon_start = datetime.combine(day, datetime.min.time(), zone).replace(hour=14)
+    # Enough morning turns that, at the configured pace (and the 15 % remote no-show
+    # prior), the morning line runs past 2:00 - the owner's «16 delante» case or more.
+    heavy = max(16, int(6 * 60 / (minutes * 1.15 * 0.85)) + 3)
+    every_day = [1, 2, 3, 4, 5, 6, 7]
+    async with client_for(e2e_session_factory, actors) as client:
+        morning = await create_session(
+            client, queue, display_name="Mañana", iso_weekdays=every_day, starts_at="08:00"
+        )
+        afternoon = await create_session(
+            client, queue, display_name="Tarde", iso_weekdays=every_day, starts_at="14:00"
+        )
+
+        async def issue(name: str, number: str, session_id: str) -> str:
+            party = turn_party(e2e_admin_conn, org, name, number)
+            issued = await client.post(
+                f"/v1/queues/{queue}/turns",
+                json={
+                    "subject_party_id": str(party),
+                    "presence": "remote",
+                    "service_date": day.isoformat(),
+                    "queue_session_id": session_id,
+                },
+                headers=desk(),
+            )
+            assert issued.status_code == 201, issued.text
+            return cast(str, issued.json()["id"])
+
+        async def board() -> dict[str, dict[str, Any]]:
+            listed = await client.get(
+                f"/v1/queues/{queue}/staff",
+                params={"service_date": day.isoformat()},
+                headers=desk(False),
+            )
+            assert listed.status_code == 200, listed.text
+            return {cast(str, item["queue_entry_id"]): item for item in listed.json()}
+
+        def at(item: dict[str, Any]) -> datetime:
+            value = item["estimated_call_at"]
+            assert value is not None, item
+            return datetime.fromisoformat(cast(str, value))
+
+        # A light morning: two turns. The afternoon #1 is never before 2:00.
+        light = [
+            await issue(f"M{i}", f"+1809555{7000 + i:04d}", morning["queue_session_id"])
+            for i in range(2)
+        ]
+        # The patient takes this one by WhatsApp, so the ticket is read as they read it.
+        joined = await join_on(
+            client,
+            queue,
+            turn_party(e2e_admin_conn, org, "Tarde Uno", "+18095557900"),
+            "+18095557900",
+            day,
+            afternoon["queue_session_id"],
+        )
+        assert joined.status_code == 201, joined.text
+        first_afternoon = cast(str, joined.json()["id"])
+        second_afternoon = await issue("Tarde Dos", "+18095557901", afternoon["queue_session_id"])
+        rows = await board()
+        assert at(rows[light[0]]) < at(rows[light[1]]) < afternoon_start
+        assert at(rows[first_afternoon]) >= afternoon_start
+        assert at(rows[second_afternoon]) > at(rows[first_afternoon])
+        # Not «2:00 + the whole morning»: the morning was over long before.
+        assert at(rows[first_afternoon]) < afternoon_start + timedelta(minutes=minutes)
+
+        ticket = await client.get(
+            f"/v1/queue-entries/{first_afternoon}/ticket", headers=turn_headers("+18095557900")
+        )
+        assert ticket.status_code == 200, ticket.text
+        told = ticket.json()
+        assert told["ahead"]["total"] == 2  # the whole line ahead, morning included
+        assert datetime.fromisoformat(told["estimate"]["likely_at"]) == at(rows[first_afternoon])
+
+        # A heavy morning: the afternoon goes as the line moves, after the last morning turn.
+        for i in range(2, heavy):
+            await issue(f"M{i}", f"+1809555{7000 + i:04d}", morning["queue_session_id"])
+        rows = await board()
+        morning_times = sorted(
+            at(item)
+            for item in rows.values()
+            if item["queue_session_id"] == morning["queue_session_id"]
+        )
+        assert len(morning_times) == heavy
+        assert morning_times[-1] > afternoon_start  # the morning really runs past 2:00
+        assert at(rows[first_afternoon]) > morning_times[-1]
+        assert at(rows[second_afternoon]) > at(rows[first_afternoon])
+        told = (
+            await client.get(
+                f"/v1/queue-entries/{first_afternoon}/ticket",
+                headers=turn_headers("+18095557900"),
+            )
+        ).json()
+        assert told["ahead"]["total"] == heavy
+        assert datetime.fromisoformat(told["estimate"]["likely_at"]) == at(rows[first_afternoon])

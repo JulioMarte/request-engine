@@ -196,6 +196,42 @@ def estimate_range(
     )
 
 
+def later_session_floor(
+    day_range: Range,
+    *,
+    pace: Pace,
+    now: datetime,
+    session_start: datetime,
+    on_site_ahead: int,
+    remote_ahead: int,
+    p_remote_no_show: float,
+    ahead_present_target: int,
+) -> Range:
+    """A turn of a later session (ADR 0030: «la tarde») is never told a time before its
+    session starts, and the people of its own session ahead go after that start: the
+    range is the later of the whole line's range (the morning ahead included, «conforme se
+    mueva la fila») and the one counted from the session's start with only the session's
+    own turns ahead. The doctor's state («already calling») stays the whole line's."""
+
+    from_session = estimate_range(
+        pace=pace,
+        day=DayInputs(
+            now=now,
+            opening_today=session_start,
+            first_call_today=None,
+            last_call_today=None,
+            usual_lateness=None,
+        ),
+        on_site_ahead=on_site_ahead,
+        remote_ahead=remote_ahead,
+        p_remote_no_show=p_remote_no_show,
+        ahead_present_target=ahead_present_target,
+    )
+    if from_session.likely_at <= day_range.likely_at:
+        return day_range
+    return replace(from_session, state=day_range.state)
+
+
 def usual_start_label(opening: time | None, lateness: timedelta | None) -> str | None:
     if opening is None or lateness is None:
         return None

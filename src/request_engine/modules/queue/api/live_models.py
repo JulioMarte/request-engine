@@ -132,6 +132,14 @@ class StaffQueueEntryView(BaseModel):
     session_display_name: str | None = Field(
         default=None, description="Name of the session («Mañana», «Tarde»)."
     )
+    estimated_call_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Likely call time of a waiting turn, from the same estimator the patient hears "
+            "(the whole line ahead at the learned pace; a later session never before it "
+            "starts). Null when the turn is not waiting or no pace is known yet."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: StaffQueueEntry) -> "StaffQueueEntryView":

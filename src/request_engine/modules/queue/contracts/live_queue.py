@@ -59,6 +59,8 @@ class StaffQueueEntry:
     # ADR 0030: the session (tanda) of the turn; numbers restart per session.
     queue_session_id: UUID | None = None
     session_display_name: str | None = None
+    # Likely call time of a waiting turn (the patient's estimator); null without a pace.
+    estimated_call_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

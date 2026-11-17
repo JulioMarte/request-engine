@@ -291,6 +291,7 @@ async def _remote_notices(
         ahead=ahead,
         policy=policy,
         start=start,
+        entry_id=entry_id,
     )
     build = make
     times: dict[str, object] = {

@@ -61,6 +61,12 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
    from the policy's `day_before_notice_at` (local, default 16:00, null = off): number,
    session, planned/reported start and the range. A «no» is the patient leaving the turn
    (`queue_leave` with the notice's `expected_revision`); no answer keeps it.
+   *Addendum 2026-11-16 (one line a day):* a turn of a later session is never told a time
+   before its session starts, and the earlier session's waiting turns ahead of it go first —
+   the range is the later of the whole line's range (counted from the day's first session
+   start) and the one counted from its own session's start with only its session's turns
+   ahead (`later_session_floor`). The staff read (`queue_staff_read`) carries each waiting
+   turn's `estimated_call_at` from the same estimator, so the board and the patient agree.
 6. **Delays (F6).** `queue_session_delay_report` (`queue.report_delay`) appends an immutable
    `queue_session_delays` fact (latest wins; a session's fact wins over a whole-day fact,
    which moves only a start before it). The estimator, the ticket, the availability read

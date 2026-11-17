@@ -9,6 +9,7 @@ from request_engine.modules.queue.adapters.db.live_queue_history_reader import (
     read_staff_queue_history,
 )
 from request_engine.modules.queue.adapters.db.live_queue_mapping import staff_entry_from_row
+from request_engine.modules.queue.adapters.db.turn_estimate_source import line_call_estimates
 from request_engine.modules.queue.adapters.db.turn_order import load_turn_order, queue_service_day
 from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.application.turn_day_errors import QueueDayRangeInvalid
@@ -155,9 +156,23 @@ class PostgresLiveQueueReader:
                 service_date=day,
                 policy=policy,
             )
+            # The likely call time of each waiting turn: the same estimator the patient
+            # hears, so a later session («la tarde») never shows before it starts.
+            estimates = await line_call_estimates(
+                session,
+                organization_id=organization_id,
+                queue_id=queue_id,
+                service_date=day,
+                order=order,
+                policy=policy,
+            )
         positions = {turn.entry_id: turn.position for turn in order}
         return tuple(
-            replace(entry, order_position=positions.get(entry.queue_entry_id))
+            replace(
+                entry,
+                order_position=positions.get(entry.queue_entry_id),
+                estimated_call_at=estimates.get(entry.queue_entry_id),
+            )
             for entry in (staff_entry_from_row(row) for row in rows)
         )
 

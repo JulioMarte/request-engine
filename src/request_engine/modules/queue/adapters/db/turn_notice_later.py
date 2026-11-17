@@ -236,6 +236,7 @@ async def _day_before_notices(
             ahead=ahead,
             policy=policy,
             start=start,
+            entry_id=entry_id,
         )
         context = {
             **_row_context(base, dict(row), start),

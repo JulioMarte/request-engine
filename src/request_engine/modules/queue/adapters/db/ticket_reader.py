@@ -141,6 +141,7 @@ async def build_ticket(
             ahead=ahead,
             policy=policy,
             start=start,
+            entry_id=cast(UUID, row["id"]),
         )
         if ahead is not None and status == "waiting"
         else TurnEstimate(state="unknown")

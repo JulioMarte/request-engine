@@ -56,7 +56,7 @@ _LATEST_PRIORITY = """
 
 _BASE = f"""
 WITH waiting AS (
-    SELECT e.id, e.arrived_at, e.admitted_at, e.passed_while_remote_at,
+    SELECT e.id, e.arrived_at, e.admitted_at, e.passed_while_remote_at, e.queue_session_id,
            EXISTS (
                SELECT 1 FROM request_engine.queue_entry_recall_holds h
                 WHERE h.organization_id = e.organization_id
@@ -86,7 +86,7 @@ WITH waiting AS (
        AND e.service_date = :service_date
        AND e.status = 'waiting'
 )
-SELECT id, arrived_at, passed_while_remote_at, held, skipped,
+SELECT id, arrived_at, passed_while_remote_at, queue_session_id, held, skipped,
        priority_at IS NOT NULL AS appointment_due, priority, priority_set_at
   FROM waiting
  ORDER BY (priority_at IS NULL), priority_at, session_starts_at NULLS FIRST, order_at,
@@ -138,6 +138,7 @@ class OrderedTurn:
     held: bool
     skipped: bool
     passed_while_remote: bool
+    queue_session_id: UUID | None = None
 
 
 def _order_params(
@@ -220,9 +221,20 @@ async def load_turn_order(
             held=bool(by_id[entry_id]["held"]),
             skipped=bool(by_id[entry_id]["skipped"]),
             passed_while_remote=by_id[entry_id]["passed_while_remote_at"] is not None,
+            queue_session_id=cast(UUID | None, by_id[entry_id]["queue_session_id"]),
         )
         for position, entry_id in enumerate(order, start=1)
     )
+
+
+def session_ahead_of(order: tuple[OrderedTurn, ...], entry_id: UUID) -> EntriesAhead:
+    """Like ``ahead_of`` but only the entries of the same session (tanda) as ``entry_id``."""
+
+    mine = next((turn for turn in order if turn.entry_id == entry_id), None)
+    if mine is None:
+        return EntriesAhead(total=0, on_site=0, remote=0)
+    same = tuple(turn for turn in order if turn.queue_session_id == mine.queue_session_id)
+    return ahead_of(same, entry_id)
 
 
 def ahead_of(order: tuple[OrderedTurn, ...], entry_id: UUID) -> EntriesAhead:
