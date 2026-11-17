@@ -67,6 +67,12 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
    start) and the one counted from its own session's start with only its session's turns
    ahead (`later_session_floor`). The staff read (`queue_staff_read`) carries each waiting
    turn's `estimated_call_at` from the same estimator, so the board and the patient agree.
+   *Addendum 2026-11-17 (owner: «un rango en base al promedio»):* a queue with neither a
+   configured duration nor 8 calls of its own no longer says only «N ahead»: its pace starts
+   from `GENERAL_AVERAGE_MINUTES` (basis `general_average`, a cold start widened ±40 %) and
+   blends its own calls from the first one, with no setup question. The ticket read and the
+   notices carry `approaching_ahead` (policy `approaching_ahead_present`, 2 by default) so the
+   conversation promises the remote patient the «ya casi» notice by that count.
 6. **Delays (F6).** `queue_session_delay_report` (`queue.report_delay`) appends an immutable
    `queue_session_delays` fact (latest wins; a session's fact wins over a whole-day fact,
    which moves only a start before it). The estimator, the ticket, the availability read

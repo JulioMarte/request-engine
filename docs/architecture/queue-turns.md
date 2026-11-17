@@ -114,8 +114,9 @@ present in a queue (backstop).
 Observation: interval between consecutive calls of the queue on the same day, when the
 later patient was already present at the earlier call and the earlier one was not a
 no-show (60 s – 90 min: a longer gap with people waiting is a pause, not the pace; last
-200 in 60 days). Without a configured service duration nothing is estimated until 8
-calls are observed (state `unknown`: only «N ahead»). Center = mean clipped at Q3+3·IQR (a wait is a
+200 in 60 days). Without a configured service duration the prior is a general average
+(`GENERAL_AVERAGE_MINUTES`, basis `general_average`, cold start ±40 %) until 8 calls are
+observed (owner decision 2026-11-17; before it, only «N ahead»). Center = mean clipped at Q3+3·IQR (a wait is a
 sum: the median under-estimates it), sigma = max(IQR/1.35, clipped deviation). Shrinkage
 to the configured service duration ×1.15 with weight 8; with fewer than 8 observations
 the basis is `configured_duration` and the range widens to ±40 %.

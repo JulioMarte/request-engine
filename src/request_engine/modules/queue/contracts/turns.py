@@ -65,6 +65,10 @@ class QueueTicket:
     session_display_name: str | None = None
     planned_start_at: datetime | None = None
     reported_start_at: datetime | None = None
+    # «Ya casi le toca» goes to a remote turn when this many people remain ahead (the
+    # queue's policy, 2 by default): what the conversation promises («le escribo cuando
+    # falten 2»).
+    approaching_ahead: int = 2
 
     @property
     def on_hold(self) -> bool:

@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from request_engine.modules.queue.domain.turn_estimate import (
+    GENERAL_AVERAGE_MINUTES,
     DayInputs,
     PaceInputs,
     estimate_range,
@@ -52,15 +53,40 @@ def test_cold_start_uses_the_configured_duration_and_says_so() -> None:
     assert pace.mu == timedelta(minutes=23)  # 20 min * 1.15
 
 
-def test_nothing_known_gives_no_pace_at_all() -> None:
-    assert learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=None)) is None
-    # Live check 2026-11-11: two calls hours apart, no configured duration, gave a 3-hour
-    # «range». Without a prior, fewer than 8 calls say nothing but «N ahead».
-    assert learn_pace(PaceInputs(deltas_seconds=(180.0, 9000.0), configured_minutes=None)) is None
+def test_nothing_known_starts_from_the_general_average_and_learns_from_the_first_call() -> None:
+    # Owner decision 2026-11-17: a new queue (no configured duration, no history) gives a
+    # wide range from a general average instead of only «N ahead» until 8 calls.
+    empty = learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=None))
+    assert empty is not None
+    assert empty.basis == "general_average"
+    assert empty.mu == timedelta(minutes=GENERAL_AVERAGE_MINUTES)
+    # The queue's own calls pull it from the first one: 4 calls of 6 minutes → one third.
+    fast = learn_pace(PaceInputs(deltas_seconds=(360.0,) * 4, configured_minutes=None))
+    assert fast is not None and fast.basis == "general_average"
+    assert fast.mu == timedelta(seconds=(4 * 360 + 8 * GENERAL_AVERAGE_MINUTES * 60) / 12)
     seven = learn_pace(PaceInputs(deltas_seconds=(600.0,) * 7, configured_minutes=None))
-    assert seven is None
+    assert seven is not None and seven.basis == "general_average"
     eight = learn_pace(PaceInputs(deltas_seconds=(600.0,) * 8, configured_minutes=None))
     assert eight is not None and eight.basis == "learned"
+
+
+def test_general_average_range_is_cold_and_at_least_forty_percent_wide() -> None:
+    pace = learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=None))
+    assert pace is not None
+    first = NOW.replace(hour=12, minute=0)
+    result = estimate_range(
+        pace=pace,
+        day=_day(first, first),
+        on_site_ahead=10,
+        remote_ahead=0,
+        p_remote_no_show=0.0,
+        ahead_present_target=2,
+    )
+    # The last call was an hour ago: the visit in course is already over, the cursor is now.
+    wait = timedelta(minutes=GENERAL_AVERAGE_MINUTES) * 10
+    assert result.state == "cold_start"
+    assert result.earliest_at <= NOW + wait * 0.6 + timedelta(minutes=5)
+    assert result.latest_at >= NOW + wait * 1.4 - timedelta(minutes=5)
 
 
 @pytest.mark.parametrize(

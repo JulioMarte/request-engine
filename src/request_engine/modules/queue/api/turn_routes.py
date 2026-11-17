@@ -66,7 +66,10 @@ class TurnEstimateView(BaseModel):
     latest_at: datetime | None
     recommended_arrival_at: datetime | None
     basis: str | None = Field(
-        description="learned (call pace of this queue) or configured_duration (cold start)"
+        description=(
+            "learned (call pace of this queue), configured_duration (cold start) or "
+            "general_average (cold start of a queue with neither a duration nor history)"
+        )
     )
     sample_count: int
     pace_minutes: float | None
@@ -118,6 +121,13 @@ class QueueTicketView(BaseModel):
             "doctora empieza a las 10:00». The range already uses it."
         ),
     )
+    approaching_ahead: int = Field(
+        default=2,
+        description=(
+            "A remote turn is told «ya casi le toca» when this many people remain ahead "
+            "(queue policy approaching_ahead_present)."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: QueueTicket) -> "QueueTicketView":
@@ -164,6 +174,7 @@ class QueueTicketView(BaseModel):
             session_display_name=item.session_display_name,
             planned_start_at=item.planned_start_at,
             reported_start_at=item.reported_start_at,
+            approaching_ahead=item.approaching_ahead,
         )
 
 

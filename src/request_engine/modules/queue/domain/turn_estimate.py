@@ -10,6 +10,8 @@ what the waiting room experiences.
 * Pace: ``mu = (n * center + N0 * prior) / (n + N0)`` (center = mean clipped at
   Q3 + 3*IQR) with ``N0 = 8`` and ``prior = configured service duration * 1.15``.
   With ``n < N0`` the basis is ``configured_duration`` and the range widens to ±40 %.
+  Without a configured duration the prior is ``GENERAL_AVERAGE_MINUTES`` (basis
+  ``general_average``, same ±40 %) until the queue has 8 calls of its own (2026-11-17).
 * Spread: ``sigma`` = max(IQR / 1.35, clipped deviation), shrunk the same way towards
   ``0.4 * mu``.
 * Effective people ahead: ``k = on_site + remote * (1 - p_remote_no_show)``.
@@ -36,6 +38,11 @@ PRIOR_FACTOR = 1.15
 COLD_WIDEN = 0.40
 MIN_WIDTH = timedelta(minutes=20)
 ARRIVAL_MARGIN = timedelta(minutes=10)
+# Minutes between two calls (visit plus changeover) of a general medical consultation by
+# arrival order, used only while a queue has neither a configured duration nor 8 calls of its
+# own; widened ±40 % like any cold start. To be replaced by the platform's own median once
+# enough queues have history.
+GENERAL_AVERAGE_MINUTES = 15.0
 REMOTE_NO_SHOW_PRIOR = 0.15
 REMOTE_NO_SHOW_PRIOR_WEIGHT = 20
 
@@ -76,10 +83,15 @@ def learn_pace(inputs: PaceInputs) -> Pace | None:
     samples = sorted(inputs.deltas_seconds)
     n = len(samples)
     prior = inputs.configured_minutes * 60 * PRIOR_FACTOR if inputs.configured_minutes else None
+    cold_basis = "configured_duration"
     if prior is None and n < PRIOR_WEIGHT:
-        # Nothing configured and too few calls: say only how many are ahead (live check
-        # 2026-11-11: two calls hours apart gave a 3-hour «range»).
-        return None
+        # Nothing configured and too few calls (a new queue: by arrival order the owner is
+        # never asked how long a visit lasts). Owner decision 2026-11-17: a wide range from a
+        # general average, blended with this queue's own calls from the first one on, instead
+        # of only «N ahead» until 8 calls. The remote patient is also told «le escribo cuando
+        # falten 2», which is what makes them come on time.
+        prior = GENERAL_AVERAGE_MINUTES * 60
+        cold_basis = "general_average"
     center, spread = _robust_center_and_spread(samples)
     if prior is None:
         mu = center
@@ -88,7 +100,7 @@ def learn_pace(inputs: PaceInputs) -> Pace | None:
         mu = (n * center + PRIOR_WEIGHT * prior) / (n + PRIOR_WEIGHT)
         observed_sigma = spread if n >= 4 else 0.0
         sigma = (n * observed_sigma + PRIOR_WEIGHT * 0.4 * mu) / (n + PRIOR_WEIGHT)
-    basis = "learned" if n >= PRIOR_WEIGHT else "configured_duration"
+    basis = "learned" if n >= PRIOR_WEIGHT else cold_basis
     return Pace(
         mu=timedelta(seconds=mu),
         sigma=timedelta(seconds=max(sigma, 0.15 * mu)),

@@ -153,6 +153,8 @@ async def due_turn_notices(
         "timezone": facts.timezone,
         "service_date": today.isoformat(),
         "now_serving_number": serving,
+        # «le escribimos cuando falten 2»: the count «ya casi» is sent at (policy).
+        "approaching_ahead": policy.approaching_ahead_present,
     }
     # ADR 0030: reported delays (today and later days) and the day-before question.
     later = await later_day_notices(

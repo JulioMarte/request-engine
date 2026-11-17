@@ -186,6 +186,7 @@ async def build_ticket(
         session_display_name=start.session.display_name if start.session is not None else None,
         planned_start_at=start.planned_start_at,
         reported_start_at=start.reported_start_at if start.delayed else None,
+        approaching_ahead=policy.approaching_ahead_present,
     )
 
 
