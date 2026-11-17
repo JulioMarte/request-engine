@@ -48,7 +48,7 @@ owner defaults apply.
 | `max_tickets_per_contact_per_day` | 2 | across the business's queues |
 | `missed_turn` | `keep_place` | a remote turn passed while away is first again on arrival |
 | `approaching_ahead_present` | 2 | «ya casi» when 2 remain ahead (professional started) |
-| `approaching_lead_minutes` | 60 | or the client's own `arrival_lead_minutes` («venga una hora antes», owner 2026-11-17; was 45) |
+| `approaching_lead_minutes` | 60 | or within the client's own `arrival_lead_minutes` when longer («venga una hora antes», owner 2026-11-17; was 45 and the client's own replaced it) |
 | `max_auto_notices_per_ticket` | 4 | a cancelled day is told regardless |
 | `visitor_every_n_patients` | 3 | a visitor turn (visitador médico) after every n patients; 0 = after all (F7g) |
 | `minutes_per_patient` | null | the owner's rough minutes per patient (guided setup, 2026-11-17): the estimator's prior when set; omitted on PUT = kept |

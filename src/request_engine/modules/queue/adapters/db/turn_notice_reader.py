@@ -10,8 +10,8 @@ logged only after Communications actually creates it (``record_told``).
   turn never returned keeps the original per-purpose key).
 * ``queue_turn_next``: nobody ahead and the professional already started.
 * ``queue_turn_approaching`` (remote turns): at most ``approaching_ahead_present`` people
-  ahead once the professional started, or the likely call within the client's own
-  arrival lead (else the policy's, 45 min).
+  ahead once the professional started, or the likely call within the policy's lead (60 min)
+  or the client's own arrival lead, whichever is longer (2026-11-17).
 * ``queue_turn_next`` and ``queue_turn_approaching`` wait until a call moved the line or 5
   minutes passed since the turn was taken (the conversation just told the same facts).
 * ``queue_turn_window_changed`` (remote, before «ya casi»): the likely call moved at least
@@ -304,7 +304,9 @@ async def _remote_notices(
         "recommended_arrival_at": _iso(estimate.recommended_arrival_at),
         "estimate_basis": estimate.basis,
     }
-    lead = timedelta(minutes=lead_minutes or policy.approaching_lead_minutes)
+    # The owner's lead (one hour by default, 2026-11-17) is the least; a patient who said they
+    # take longer to arrive is told earlier.
+    lead = timedelta(minutes=max(lead_minutes or 0, policy.approaching_lead_minutes))
     started = facts.first_call_today is not None
     likely = estimate.likely_at
     if not _line_moved_since_answer(facts, admitted_at):
