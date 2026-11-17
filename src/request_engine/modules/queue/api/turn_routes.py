@@ -128,6 +128,13 @@ class QueueTicketView(BaseModel):
             "(queue policy approaching_ahead_present)."
         ),
     )
+    approaching_lead_minutes: int = Field(
+        default=60,
+        description=(
+            "... or when the likely call is this many minutes away, whichever comes first "
+            "(queue policy approaching_lead_minutes)."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: QueueTicket) -> "QueueTicketView":
@@ -175,6 +182,7 @@ class QueueTicketView(BaseModel):
             planned_start_at=item.planned_start_at,
             reported_start_at=item.reported_start_at,
             approaching_ahead=item.approaching_ahead,
+            approaching_lead_minutes=item.approaching_lead_minutes,
         )
 
 
@@ -222,6 +230,32 @@ class TurnPolicyBody(BaseModel):
             "next day; null = no day-before notice. Omitted on PUT = keep the current value."
         ),
     )
+    minutes_per_patient: int | None = Field(
+        default=None,
+        ge=3,
+        le=240,
+        description=(
+            "The owner's rough minutes per patient («de 15 a 30 minutos» → 22): the "
+            "estimator's starting point until this queue's own calls replace it; null = not "
+            "said (the service's duration, else the general average). Omitted on PUT = keep."
+        ),
+    )
+    receives_visitors: bool = Field(
+        default=True,
+        description=(
+            "The professional receives visitadores médicos (informational; the desk still "
+            "marks visitor turns). Omitted on PUT = keep the current value."
+        ),
+    )
+    visitor_minutes: int | None = Field(
+        default=None,
+        ge=1,
+        le=120,
+        description=(
+            "About how long one visitor takes (informational); null = not said. Omitted on "
+            "PUT = keep the current value."
+        ),
+    )
 
     def to_policy(self) -> QueueTurnPolicy:
         return QueueTurnPolicy(
@@ -238,14 +272,24 @@ class TurnPolicyBody(BaseModel):
             visitor_every_n_patients=self.visitor_every_n_patients,
             advance_days=self.advance_days or 0,
             day_before_notice_at=self.day_before_notice_at,
+            minutes_per_patient=self.minutes_per_patient,
+            receives_visitors=self.receives_visitors,
+            visitor_minutes=self.visitor_minutes,
         )
 
     def inherited_fields(self) -> frozenset[str]:
-        """ADR 0030 fields the caller did not send keep their stored value."""
+        """Fields added after the first policy (ADR 0030, 2026-11-17) that the caller did
+        not send keep their stored value: an older client never erases them."""
 
         return frozenset(
             name
-            for name in ("advance_days", "day_before_notice_at")
+            for name in (
+                "advance_days",
+                "day_before_notice_at",
+                "minutes_per_patient",
+                "receives_visitors",
+                "visitor_minutes",
+            )
             if name not in self.model_fields_set
         )
 
@@ -279,6 +323,9 @@ class TurnPolicyView(TurnPolicyBody):
             visitor_every_n_patients=policy.visitor_every_n_patients,
             advance_days=policy.advance_days,
             day_before_notice_at=policy.day_before_notice_at,
+            minutes_per_patient=policy.minutes_per_patient,
+            receives_visitors=policy.receives_visitors,
+            visitor_minutes=policy.visitor_minutes,
         )
 
 

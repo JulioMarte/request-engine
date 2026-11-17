@@ -75,6 +75,10 @@ class SessionDayMetrics:
     pace_samples: int
     refused: int
     refused_by_reason: dict[str, int]
+    # Visitadores médicos called (latest priority «visitor») and the minutes from each one's
+    # call to the next call (only gaps of 1 to 90 minutes; the day's last call is unmeasured).
+    visitors_called: int = 0
+    visitor_minutes: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

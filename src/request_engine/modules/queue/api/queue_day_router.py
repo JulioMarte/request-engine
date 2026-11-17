@@ -280,6 +280,16 @@ class SessionDayMetricsView(BaseModel):
     pace_samples: int
     refused: int = Field(description="Remote requests for this day refused by a cap or rule.")
     refused_by_reason: dict[str, int]
+    visitors_called: int = Field(
+        default=0, description="Visitadores médicos called (latest priority visitor)."
+    )
+    visitor_minutes: float | None = Field(
+        default=None,
+        description=(
+            "Minutes from each visitor's call to the next call (gaps of 1-90 min); null = "
+            "none measured."
+        ),
+    )
 
     @classmethod
     def from_query(cls, item: SessionDayMetrics) -> "SessionDayMetricsView":
@@ -301,6 +311,8 @@ class SessionDayMetricsView(BaseModel):
             pace_samples=item.pace_samples,
             refused=item.refused,
             refused_by_reason=item.refused_by_reason,
+            visitors_called=item.visitors_called,
+            visitor_minutes=item.visitor_minutes,
         )
 
 

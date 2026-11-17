@@ -187,6 +187,7 @@ async def build_ticket(
         planned_start_at=start.planned_start_at,
         reported_start_at=start.reported_start_at if start.delayed else None,
         approaching_ahead=policy.approaching_ahead_present,
+        approaching_lead_minutes=policy.approaching_lead_minutes,
     )
 
 

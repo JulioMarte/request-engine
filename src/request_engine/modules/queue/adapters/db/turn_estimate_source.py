@@ -4,8 +4,9 @@
   200, newest first), only when the later patient was present before the earlier call
   and the earlier call was not a no-show; 60 s <= interval <= 90 min (a longer gap with
   people waiting is a pause - lunch, an absence - not the pace);
-* prior: the configured duration of the queue's service (latest version), else the
-  median configured duration of today's waiting services;
+* prior: the owner's rough minutes per patient (policy ``minutes_per_patient``,
+  2026-11-17), else the configured duration of the queue's service (latest version), else
+  the median configured duration of today's waiting services;
 * professional's usual lateness: median over the last 60 days, same weekday, of first
   call - opening of the location that day (at least 3 days);
 * remote no-show rate: remote turns of the last 60 days closed as no-show;
@@ -164,7 +165,11 @@ class _EstimatorFacts:
 
 
 async def _estimator_facts(
-    session: AsyncSession, organization_id: UUID, queue_id: UUID, service_date: date
+    session: AsyncSession,
+    organization_id: UUID,
+    queue_id: UUID,
+    service_date: date,
+    owner_minutes: int | None,
 ) -> tuple[datetime, _EstimatorFacts | None]:
     """The clock and, when a pace is known, everything one range needs (one read per call)."""
 
@@ -175,7 +180,13 @@ async def _estimator_facts(
         "since": service_date - timedelta(days=60),
     }
     deltas = tuple(float(row[0]) for row in (await session.execute(_PACE, params)).all())
-    prior = cast(float | None, (await session.execute(_PRIOR, params)).scalar_one())
+    # The owner's «más o menos cuánto tarda con cada paciente» (policy) is the starting point
+    # when said; else the service's configured duration; else the general average.
+    prior = (
+        float(owner_minutes)
+        if owner_minutes is not None
+        else cast(float | None, (await session.execute(_PRIOR, params)).scalar_one())
+    )
     pace = learn_pace(PaceInputs(deltas_seconds=deltas, configured_minutes=prior))
     day = (await session.execute(_DAY, params)).mappings().one()
     now = cast(datetime, day["now"])
@@ -287,7 +298,9 @@ async def estimate_for_entry(
     before the turn's own session start plus its own session's turns ahead
     (``later_session_floor``): «la tarde» is served as the line moves, never before 2."""
 
-    now, facts = await _estimator_facts(session, organization_id, queue_id, service_date)
+    now, facts = await _estimator_facts(
+        session, organization_id, queue_id, service_date, policy.minutes_per_patient
+    )
     if facts is None:
         return TurnEstimate(state="unknown", observed_at=now)
     later = await _later_session_start(
@@ -318,7 +331,9 @@ async def line_call_estimates(
 
     if not order:
         return {}
-    _, facts = await _estimator_facts(session, organization_id, queue_id, service_date)
+    _, facts = await _estimator_facts(
+        session, organization_id, queue_id, service_date, policy.minutes_per_patient
+    )
     if facts is None:
         return {}
     starts = TurnDayStarts(session, organization_id, queue_id, facts.timezone)

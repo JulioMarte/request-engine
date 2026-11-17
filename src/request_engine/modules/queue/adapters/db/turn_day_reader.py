@@ -283,6 +283,29 @@ _PACE_METRICS = text(
     """
 )
 
+_VISITOR_METRICS = text(
+    """
+    WITH calls AS (
+        SELECT e.service_date, e.queue_session_id, e.called_at,
+               lead(e.called_at) OVER (PARTITION BY e.service_date, e.queue_session_id
+                                       ORDER BY e.called_at, e.id) AS next_call,
+               (SELECT p.priority FROM request_engine.queue_entry_priorities p
+                 WHERE p.organization_id = e.organization_id AND p.queue_entry_id = e.id
+                 ORDER BY p.created_at DESC, p.id DESC LIMIT 1) AS priority
+          FROM request_engine.queue_entries e
+         WHERE e.organization_id = :organization_id AND e.service_queue_id = :queue_id
+           AND e.service_date BETWEEN :from_date AND :to_date AND e.called_at IS NOT NULL
+    )
+    SELECT service_date, queue_session_id, count(*),
+           (sum(extract(epoch FROM next_call - called_at) / 60.0) FILTER (
+               WHERE next_call - called_at BETWEEN interval '60 seconds' AND interval '90 minutes'
+           ))::float8
+      FROM calls
+     WHERE priority = 'visitor'
+     GROUP BY service_date, queue_session_id
+    """
+)
+
 _REFUSALS = text(
     """
     SELECT f.requested_date, f.queue_session_id, qs.display_name, f.reason, count(*)
@@ -355,6 +378,10 @@ async def _metrics(
         target = slot(cast(date, row[0]), cast(UUID | None, row[1]), None)
         target["pace"] = round(float(row[2]), 1) if row[2] is not None else None
         target["samples"] = int(row[3])
+    for row in (await session.execute(_VISITOR_METRICS, params)).all():
+        target = slot(cast(date, row[0]), cast(UUID | None, row[1]), None)
+        target["visitors"] = int(row[2])
+        target["visitor_minutes"] = round(float(row[3]), 1) if row[3] is not None else None
     for row in (await session.execute(_REFUSALS, params)).all():
         target = slot(cast(date, row[0]), cast(UUID | None, row[1]), cast(str | None, row[2]))
         refused = cast(dict[str, int], target["refused"])
@@ -405,4 +432,6 @@ def _day_metrics(key: tuple[date, UUID | None], value: dict[str, object]) -> Ses
         pace_samples=int(cast(int, value["samples"])),
         refused=sum(refused.values()),
         refused_by_reason=dict(sorted(refused.items())),
+        visitors_called=int(cast(int, value.get("visitors", 0))),
+        visitor_minutes=cast(float | None, value.get("visitor_minutes")),
     )

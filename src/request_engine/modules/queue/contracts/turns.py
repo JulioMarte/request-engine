@@ -69,6 +69,9 @@ class QueueTicket:
     # queue's policy, 2 by default): what the conversation promises («le escribo cuando
     # falten 2»).
     approaching_ahead: int = 2
+    # ... or when the likely call is this many minutes away, whichever comes first (policy
+    # approaching_lead_minutes, 60 by default: «le escribo más o menos una hora antes»).
+    approaching_lead_minutes: int = 60
 
     @property
     def on_hold(self) -> bool:

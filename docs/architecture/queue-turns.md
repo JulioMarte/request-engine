@@ -48,9 +48,12 @@ owner defaults apply.
 | `max_tickets_per_contact_per_day` | 2 | across the business's queues |
 | `missed_turn` | `keep_place` | a remote turn passed while away is first again on arrival |
 | `approaching_ahead_present` | 2 | «ya casi» when 2 remain ahead (professional started) |
-| `approaching_lead_minutes` | 45 | or the client's own `arrival_lead_minutes` |
+| `approaching_lead_minutes` | 60 | or the client's own `arrival_lead_minutes` («venga una hora antes», owner 2026-11-17; was 45) |
 | `max_auto_notices_per_ticket` | 4 | a cancelled day is told regardless |
 | `visitor_every_n_patients` | 3 | a visitor turn (visitador médico) after every n patients; 0 = after all (F7g) |
+| `minutes_per_patient` | null | the owner's rough minutes per patient (guided setup, 2026-11-17): the estimator's prior when set; omitted on PUT = kept |
+| `receives_visitors` | true | informational (the owner's assistant answers «soy visitador» with it); omitted on PUT = kept |
+| `visitor_minutes` | null | about how long one visitor takes, informational; omitted on PUT = kept |
 
 `queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
 `/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /
@@ -116,7 +119,9 @@ later patient was already present at the earlier call and the earlier one was no
 no-show (60 s – 90 min: a longer gap with people waiting is a pause, not the pace; last
 200 in 60 days). Without a configured service duration the prior is a general average
 (`GENERAL_AVERAGE_MINUTES`, basis `general_average`, cold start ±40 %) until 8 calls are
-observed (owner decision 2026-11-17; before it, only «N ahead»). Center = mean clipped at Q3+3·IQR (a wait is a
+observed (owner decision 2026-11-17; before it, only «N ahead»). When the owner said a rough
+minutes per patient (policy `minutes_per_patient`), that figure ×1.15 is the prior instead
+(basis `configured_duration`), ahead of the service's configured duration. Center = mean clipped at Q3+3·IQR (a wait is a
 sum: the median under-estimates it), sigma = max(IQR/1.35, clipped deviation). Shrinkage
 to the configured service duration ×1.15 with weight 8; with fewer than 8 observations
 the basis is `configured_duration` and the range widens to ±40 %.

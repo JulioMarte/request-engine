@@ -73,6 +73,13 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
    blends its own calls from the first one, with no setup question. The ticket read and the
    notices carry `approaching_ahead` (policy `approaching_ahead_present`, 2 by default) so the
    conversation promises the remote patient the «ya casi» notice by that count.
+   *Addendum 2026-11-17 (later the same day, owner: «preguntar en promedio más o menos de 15
+   a 30 minutos», visitadores, «una hora antes»):* the policy keeps the owner's optional rough
+   `minutes_per_patient` (the estimator's prior when said), `receives_visitors` and
+   `visitor_minutes` (migration 0055; omitted on PUT = kept, so an older client never erases
+   them); `approaching_lead_minutes` defaults to 60 and travels with the ticket and the
+   notices; the owner metrics count `visitors_called` and `visitor_minutes` (each visitor's
+   call to the next call, 1-90 min).
 6. **Delays (F6).** `queue_session_delay_report` (`queue.report_delay`) appends an immutable
    `queue_session_delays` fact (latest wins; a session's fact wins over a whole-day fact,
    which moves only a start before it). The estimator, the ticket, the availability read

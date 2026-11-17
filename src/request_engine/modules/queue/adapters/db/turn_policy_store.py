@@ -21,7 +21,8 @@ _COLUMNS = (
     "ordering, remote_tickets, remote_open_at, on_site_reserved_percent, daily_cap, "
     "max_tickets_per_contact_per_day, missed_turn, approaching_ahead_present, "
     "approaching_lead_minutes, max_auto_notices_per_ticket, visitor_every_n_patients, "
-    "advance_days, day_before_notice_at, revision"
+    "advance_days, day_before_notice_at, minutes_per_patient, receives_visitors, "
+    "visitor_minutes, revision"
 )
 
 
@@ -40,6 +41,9 @@ def policy_from_row(row: RowMapping) -> QueueTurnPolicy:
         visitor_every_n_patients=int(row["visitor_every_n_patients"]),
         advance_days=int(row["advance_days"]),
         day_before_notice_at=cast(time | None, row["day_before_notice_at"]),
+        minutes_per_patient=cast(int | None, row["minutes_per_patient"]),
+        receives_visitors=cast(bool, row["receives_visitors"]),
+        visitor_minutes=cast(int | None, row["visitor_minutes"]),
     )
 
 
@@ -105,6 +109,9 @@ async def write_turn_policy(
         "visitor_every": policy.visitor_every_n_patients,
         "advance_days": policy.advance_days,
         "day_before_at": policy.day_before_notice_at,
+        "minutes_per_patient": policy.minutes_per_patient,
+        "receives_visitors": policy.receives_visitors,
+        "visitor_minutes": policy.visitor_minutes,
     }
     if current_revision == 0:
         statement = """
@@ -113,11 +120,13 @@ async def write_turn_policy(
                 on_site_reserved_percent, daily_cap, max_tickets_per_contact_per_day,
                 missed_turn, approaching_ahead_present, approaching_lead_minutes,
                 max_auto_notices_per_ticket, visitor_every_n_patients, advance_days,
-                day_before_notice_at, updated_by_principal_id
+                day_before_notice_at, minutes_per_patient, receives_visitors, visitor_minutes,
+                updated_by_principal_id
             ) VALUES (
                 :organization_id, :queue_id, :ordering, :remote_tickets, :remote_open_at,
                 :reserved, :daily_cap, :per_contact, :missed_turn, :ahead_present, :lead,
-                :notices, :visitor_every, :advance_days, :day_before_at, :principal_id
+                :notices, :visitor_every, :advance_days, :day_before_at,
+                :minutes_per_patient, :receives_visitors, :visitor_minutes, :principal_id
             ) RETURNING revision
         """
     else:
@@ -130,6 +139,8 @@ async def write_turn_policy(
                    approaching_lead_minutes = :lead, max_auto_notices_per_ticket = :notices,
                    visitor_every_n_patients = :visitor_every,
                    advance_days = :advance_days, day_before_notice_at = :day_before_at,
+                   minutes_per_patient = :minutes_per_patient,
+                   receives_visitors = :receives_visitors, visitor_minutes = :visitor_minutes,
                    updated_by_principal_id = :principal_id, revision = revision + 1
              WHERE organization_id = :organization_id AND service_queue_id = :queue_id
             RETURNING revision

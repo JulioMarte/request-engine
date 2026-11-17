@@ -46,6 +46,9 @@ def _policy_json(policy: QueueTurnPolicy) -> dict[str, object]:
         "day_before_notice_at": (
             policy.day_before_notice_at.isoformat() if policy.day_before_notice_at else None
         ),
+        "minutes_per_patient": policy.minutes_per_patient,
+        "receives_visitors": policy.receives_visitors,
+        "visitor_minutes": policy.visitor_minutes,
     }
 
 
@@ -134,4 +137,10 @@ def _with_inherited(
     if "day_before_notice_at" in inherit and "day_before_notice_at" in stored:
         raw = stored["day_before_notice_at"]
         values["day_before_notice_at"] = time.fromisoformat(cast(str, raw)) if raw else None
+    for name in ("minutes_per_patient", "visitor_minutes"):
+        if name in inherit and name in stored:
+            raw_minutes = stored[name]
+            values[name] = int(cast(int, raw_minutes)) if raw_minutes is not None else None
+    if "receives_visitors" in inherit and "receives_visitors" in stored:
+        values["receives_visitors"] = bool(stored["receives_visitors"])
     return replace(policy, **values)  # type: ignore[arg-type]
