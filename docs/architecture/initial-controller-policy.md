@@ -462,7 +462,7 @@ grants:
 
 | Capability | Why the owner holds it |
 | --- | --- |
-| `appointments.change_subject` | staff move an appointment to the right patient (HUMAN only; agent risk ceiling irrelevant: the operation refuses AGENT principals) |
+| `appointments.change_subject` | staff move an appointment to the right patient, or correct whether it is for a patient or a visitador médico (`appointments_change_visit_kind`, 2026-11-20, no policy upgrade) (HUMAN only; agent risk ceiling irrelevant: the operation refuses AGENT principals) |
 | `appointments.closure_offers_start` | the panel (or the owner's bot for the business Party) offers held times after a closure (risk `external_commitment`) |
 | `appointments.closure_offers_read` | progress and the call list |
 | `appointments.closure_offers_manage` | stop sending, record a call (HUMAN only) |

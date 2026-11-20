@@ -10,6 +10,9 @@ ServiceSession in the same transaction (see ``request_read.reservation_day_v1``)
 Booking reads that queue fact directly in its own transaction because the
 dependency direction is queue -> booking (booking cannot import queue
 contracts) and the guard must be atomic with the lifecycle mutation.
+
+The in-visit guard (checked in, or a live QueueEntry) protects the corrections that only
+make sense before the person arrives: changing whose appointment it is or its visit kind.
 """
 
 from uuid import UUID
@@ -17,7 +20,10 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from request_engine.modules.booking.application.errors import ReservationAlreadyServed
+from request_engine.modules.booking.application.errors import (
+    ReservationAlreadyServed,
+    ReservationNotChangeable,
+)
 
 
 async def ensure_reservation_not_served(
@@ -50,3 +56,39 @@ async def ensure_reservation_not_served(
     ).all()
     if any(row[0] == "completed" for row in rows):
         raise ReservationAlreadyServed(reservation_id)
+
+
+async def ensure_reservation_not_in_visit(
+    session: AsyncSession, organization_id: UUID, reservation_id: UUID, *, change: str
+) -> None:
+    """Refuse a checked-in Reservation or one with a live QueueEntry: a person at the desk.
+
+    Call after locking the Reservation FOR UPDATE. Queue admission reads the Reservation
+    FOR SHARE before inserting its QueueEntry, so an admission either commits first (and
+    this read, a new statement, sees its entry) or waits for the caller's commit.
+    """
+
+    row = (
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT
+                      EXISTS (SELECT 1 FROM request_engine.reservation_attendance
+                              WHERE organization_id = :org AND reservation_id = :rid
+                                AND status <> 'pending') AS attended,
+                      EXISTS (SELECT 1 FROM request_engine.queue_entries
+                              WHERE organization_id = :org AND reservation_id = :rid
+                                AND status IN ('waiting', 'called', 'serving')) AS queued
+                    """
+                ),
+                {"org": organization_id, "rid": reservation_id},
+            )
+        )
+        .mappings()
+        .one()
+    )
+    if row["attended"]:
+        raise ReservationNotChangeable(reservation_id, "checked_in", change=change)
+    if row["queued"]:
+        raise ReservationNotChangeable(reservation_id, "in_queue", change=change)

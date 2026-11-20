@@ -441,11 +441,13 @@ for _destination, _reason, _ids in (
         "business-app-agenda-runtime-api",
         (
             "Daily appointment corrections and closed-day offers (business app Agenda, Hoy "
-            "and closure progress panel): move an appointment to the right patient, offer "
-            "held times after a closure and work its call list; not business setup"
+            "and closure progress panel): move an appointment to the right patient, correct "
+            "whether it is for a patient or a visitador médico, offer held times after a "
+            "closure and work its call list; not business setup"
         ),
         (
             "appointments_change_subject",
+            "appointments_change_visit_kind",
             "appointments_closure_offers_start",
             "appointments_closure_offers_list",
             "appointments_closure_offers_read",

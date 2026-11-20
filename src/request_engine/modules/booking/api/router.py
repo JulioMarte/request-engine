@@ -27,6 +27,9 @@ from request_engine.modules.booking.api.slot_filter_params import (
 )
 from request_engine.modules.booking.api.slot_filter_params import slot_start_filter
 from request_engine.modules.booking.api.subject_change_routes import add_subject_change_routes
+from request_engine.modules.booking.api.visit_kind_change_routes import (
+    add_visit_kind_change_routes,
+)
 from request_engine.modules.booking.application import errors as booking_errors
 from request_engine.modules.booking.application.authority import SUBJECT_OVERRIDE_PERMISSION
 from request_engine.modules.booking.application.closure_offers import (
@@ -46,6 +49,9 @@ from request_engine.modules.booking.application.commands.cancel_reservation impo
 )
 from request_engine.modules.booking.application.commands.change_reservation_subject import (
     ChangeReservationSubjectHandler,
+)
+from request_engine.modules.booking.application.commands.change_reservation_visit_kind import (
+    ChangeReservationVisitKindHandler,
 )
 from request_engine.modules.booking.application.commands.record_arrival_estimate import (
     RecordArrivalEstimateHandler,
@@ -101,6 +107,7 @@ def create_router(
     actor_resolver: ActorResolver,
     holder_reader: HolderReservationReader | None = None,
     subject_change_handler: ChangeReservationSubjectHandler | None = None,
+    visit_kind_change_handler: ChangeReservationVisitKindHandler | None = None,
     closure_offer_commands: ClosureOfferCommands | None = None,
     closure_offer_reader: ClosureOfferReader | None = None,
 ) -> APIRouter:
@@ -406,6 +413,10 @@ def create_router(
     if subject_change_handler is not None:
         add_subject_change_routes(
             router, handler=subject_change_handler, authenticated_actor=authenticated_actor
+        )
+    if visit_kind_change_handler is not None:
+        add_visit_kind_change_routes(
+            router, handler=visit_kind_change_handler, authenticated_actor=authenticated_actor
         )
     add_arrival_estimate_routes(router, arrival_estimate_handler, actor_resolver)
     add_appointment_note_routes(router, note_handler, note_reader, actor_resolver)

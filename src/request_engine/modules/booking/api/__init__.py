@@ -52,6 +52,9 @@ from request_engine.modules.booking.adapters.db.subject_change_commands import (
 from request_engine.modules.booking.adapters.db.supply_configuration_reader import (
     PostgresSupplyConfigurationReader,
 )
+from request_engine.modules.booking.adapters.db.visit_kind_change_commands import (
+    PostgresReservationVisitKindCommands,
+)
 from request_engine.modules.booking.adapters.discovery_error_boundary import (
     DiscoverySafeBookAppointmentHandler,
 )
@@ -144,6 +147,7 @@ def install_http(
             actor_resolver=actor_resolver,
             holder_reader=PostgresHolderReservationReader(session_factory),
             subject_change_handler=PostgresReservationSubjectCommands(session_factory),
+            visit_kind_change_handler=PostgresReservationVisitKindCommands(session_factory),
             closure_offer_commands=PostgresClosureOfferCommands(session_factory),
             closure_offer_reader=PostgresClosureOfferReader(session_factory),
         )

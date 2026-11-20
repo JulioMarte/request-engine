@@ -148,6 +148,8 @@ _OPERATION_ID_OVERRIDES = {
     "third_party_consent.list_unanswered": "third_party_consent_list_unanswered",
     "third_party_consent.staff_review": "third_party_consent_staff_review",
     "appointments.change_subject": "appointments_change_subject",
+    # Same capability, second operation (2026-11-20): correct the visit kind.
+    "appointments.change_visit_kind": "appointments_change_visit_kind",
     "appointments.closure_offers_start": "appointments_closure_offers_start",
     "appointments.closure_offers_list": "appointments_closure_offers_list",
     "appointments.closure_offers_read": "appointments_closure_offers_read",

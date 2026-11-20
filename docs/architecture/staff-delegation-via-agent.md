@@ -32,7 +32,8 @@ risk      ≤ agent policy risk_ceiling, never authority_change
   Representations).
 * HUMAN-staff-only operations admit a delegated agent as that staff member:
   `appointments_change_subject` (decision: allowed only when the person holds
-  `appointments.change_subject`; the audit names both), `appointments_closure_offers_stop`,
+  `appointments.change_subject`; the audit names both), `appointments_change_visit_kind`
+  (same capability and rule), `appointments_closure_offers_stop`,
   `appointments_closure_offer_resolve`, and `appointments_closure_offers_start` runs in
   operator mode (no `authority_party_id` needed). The bare agent still gets
   `403 human_staff_required`.
@@ -131,7 +132,8 @@ business Party from `authority_read_self`):
 
 Appointments as staff: `appointments_find_slots`, `appointments_book`,
 `appointments_reschedule`, `appointments_cancel` (business change: `patient_reason`
-allowed), `appointments_change_subject`, `appointments_read`, `appointments_day_board`,
+allowed), `appointments_change_subject`, `appointments_change_visit_kind`,
+`appointments_read`, `appointments_day_board`,
 `appointments_calendar`, `appointments_note_add`, `appointments_confirm_attendance`,
 `queue_check_in` (arrival, with `reservation_id`), `queue_mark_no_show`,
 `parties_register`, `parties_lookup`.

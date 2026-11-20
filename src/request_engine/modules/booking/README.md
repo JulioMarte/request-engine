@@ -186,8 +186,23 @@ an attested `X-RE-Inbound-Contact` a `medical_visitor` booking is refused with 4
 book answer, `appointments_read`, the day board and the calendar carry `visit_kind`. Queue
 reads it at admission: a checked-in (or «ya llegué») appointment of a visitor gets a `visitor`
 priority fact in the same transaction, unless the desk sent its own priority, so the doctor's
-`visitor_slot` orders it and the desk can move it. No command changes the kind afterwards
-(cancel and book again).
+`visitor_slot` orders it and the desk can move it.
+
+Correcting the kind of an existing appointment (booked as a patient by mistake, or the
+other way round): `appointments_change_visit_kind` (`POST
+/v1/appointments/{reservation_id}/visit-kind`, body `{visit_kind, expected_revision,
+reason?}`, Idempotency-Key). It reuses `appointments.change_subject` (same nature: staff
+correcting who the appointment is for) and the same rule: HUMAN staff, or the agent under a
+staff delegation; the agent on its own authority gets 403 `human_staff_required`. Under the
+Reservation lock it changes only `visit_kind` and bumps the revision (time, claims, patient,
+commitment and booked-by stay), writes an audit record with old and new kind and the staff's
+internal reason, and emits `reservation.visit_kind_changed.v1` (old and new kind, no
+personal text; no worker consumes it today). Only before arrival: queue admission decides
+the `visitor` priority once, so a checked-in appointment or one with a live queue entry
+answers 409 `reservation_not_changeable` and the desk moves the turn instead
+(`queue_entry_set_priority`). Other refusals: 409 `reservation_not_changeable`
+(`details.reason`: `same_kind`, `not_confirmed`, `started`, `already_served`, `checked_in`,
+`in_queue`), 409 `revision_conflict`, 404 `reservation_not_found`.
 
 ## Appointment notes (staff documentation)
 

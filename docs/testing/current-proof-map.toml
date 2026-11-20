@@ -1188,6 +1188,11 @@ path = "tests/e2e/test_reservation_subject_change_http.py"
 evidence = ["invariant", "adversarial", "contract"]
 
 [[proofs]]
+guarantee = "INV-RESERVATION-VISIT-KIND-CHANGE-001"
+path = "tests/e2e/test_appointment_visit_kind_change_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
 guarantee = "INV-CLOSURE-OFFER-001"
 path = "tests/e2e/test_closure_offers_http.py"
 evidence = ["invariant", "adversarial", "contract"]

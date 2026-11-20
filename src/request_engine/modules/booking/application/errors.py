@@ -214,14 +214,14 @@ class SubjectPartyNotFound(BookingError):
 
 
 class ReservationNotChangeable(BookingError):
-    """The appointment cannot change subject in its current state.
+    """The appointment cannot change subject (or visit kind) in its current state.
 
     ``reason``: ``not_confirmed``, ``already_served``, ``checked_in``, ``in_queue``,
-    ``started`` or ``same_subject``.
+    ``started``, ``same_subject`` or ``same_kind``.
     """
 
-    def __init__(self, reservation_id: UUID, reason: str) -> None:
-        super().__init__(f"Reservation {reservation_id} cannot change subject: {reason}")
+    def __init__(self, reservation_id: UUID, reason: str, *, change: str = "subject") -> None:
+        super().__init__(f"Reservation {reservation_id} cannot change {change}: {reason}")
         self.reservation_id = reservation_id
         self.reason = reason
 

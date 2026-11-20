@@ -23,8 +23,9 @@ BOOKING_DAY_BOARD_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "appointments.change_subject",
         CapabilityExposure.OPERATOR,
         (
-            "Move an appointment to the right patient («esta cita es de otra persona»), "
-            "keeping its time, Resources and service. HUMAN staff only."
+            "Move an appointment to the right patient («esta cita es de otra persona») or "
+            "correct whether it is for a patient or a visitador médico, keeping its time, "
+            "Resources and service. HUMAN staff only."
         ),
         revision=RevisionPolicy.REQUIRED,
         # Owner request 2026-11-11: reversible (staff can move it back); booked-by

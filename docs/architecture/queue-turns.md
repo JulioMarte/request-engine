@@ -58,7 +58,9 @@ owner defaults apply.
 
 An appointment booked with `visit_kind: medical_visitor` (booking, migration 0057) becomes a
 `visitor` turn when it is checked in (`queue.check_in`) or arrives (`queue.join` with its
-`reservation_id`), unless the desk sends its own priority.
+`reservation_id`), unless the desk sends its own priority. The kind is read once, at
+admission: `appointments_change_visit_kind` corrects it only before arrival (after it, the
+desk moves the turn with `queue_entry_set_priority`).
 
 `queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
 `/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /

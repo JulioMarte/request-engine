@@ -343,6 +343,21 @@ THIRD_PARTY_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
             body={"subject_party_id": PROBE_UUID, "expected_revision": 1},
         ),
     ),
+    # Visit kind correction (2026-11-20), under the same capability; semantics in
+    # tests/e2e/test_appointment_visit_kind_change_http.py.
+    PublicHttpOperation(
+        "appointments.change_visit_kind",
+        "POST",
+        "/v1/appointments/{reservation_id}/visit-kind",
+        "appointments.change_subject",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            f"/v1/appointments/{PROBE_UUID}/visit-kind",
+            body={"visit_kind": "medical_visitor", "expected_revision": 1},
+        ),
+    ),
     PublicHttpOperation(
         "appointments.closure_offers_start",
         "POST",

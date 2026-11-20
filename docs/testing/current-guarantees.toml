@@ -914,6 +914,13 @@ required_evidence = ["invariant", "adversarial", "contract"]
 risk = ["security"]
 
 [[guarantees]]
+id = "INV-RESERVATION-VISIT-KIND-CHANGE-001"
+statement = "appointments_change_visit_kind (capability appointments.change_subject; HUMAN staff, or the business AGENT under such a staff member's delegation; an AGENT on its own authority gets 403 human_staff_required) changes only reservations.visit_kind (patient <-> medical_visitor) of a confirmed, not started, not served, not checked-in, not queued appointment under the Reservation lock and expected revision, bumping the revision and keeping time, claims, subject, commercial commitment and booked-by; the same kind, a stale revision or an appointment already admitted to a queue is refused with nothing written; it records old and new kind in the audit and emits reservation.visit_kind_changed.v1 without personal text; queue admission after the change follows the stored kind (a medical_visitor appointment becomes a visitor turn, a patient one does not)."
+severity = "high"
+required_evidence = ["invariant", "adversarial", "contract"]
+risk = ["security"]
+
+[[guarantees]]
 id = "INV-CLOSURE-OFFER-001"
 statement = "A closure offer run exists at most once per closure (location_closed or resource_unavailable exception) and at most one item per (run, Reservation); only HUMAN staff or an agent acting for the business Party it represents (operational Representation) start it; items are queued nearest appointment first with deterministic 60-120 s gaps after the organization's queued sends; a send step holds up to 3 revalidated alternative times as ordinary CapacityHolds (blocking them for everybody else) and writes one deduplicated notice; accept moves the Reservation into a live held time with the patient's own authority (same rules as reschedule) and releases the other holds; decline, staff resolve and expiry release them; no answer by the answer window, a failed or unplannable notice, or a stopped run puts the patient on the staff call list; a reported WhatsApp warning stops the run and moves every not-yet-sent item to the call list; an enrolled appointment gets no generic day_closed notice."
 severity = "critical"

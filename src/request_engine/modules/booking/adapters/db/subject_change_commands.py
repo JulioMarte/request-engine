@@ -30,6 +30,7 @@ from request_engine.modules.booking.adapters.db.reservation_commands import (
     reservation_to_json,
 )
 from request_engine.modules.booking.adapters.db.served_visit_guard import (
+    ensure_reservation_not_in_visit,
     ensure_reservation_not_served,
 )
 from request_engine.modules.booking.application.commands.change_reservation_subject import (
@@ -116,7 +117,9 @@ class PostgresReservationSubjectCommands:
                 await ensure_reservation_not_served(session, org, command.reservation_id)
             except ReservationAlreadyServed:
                 raise ReservationNotChangeable(command.reservation_id, "already_served") from None
-            await _require_not_in_visit(session, org, command.reservation_id)
+            await ensure_reservation_not_in_visit(
+                session, org, command.reservation_id, change="subject"
+            )
 
             await session.execute(
                 text(
@@ -209,32 +212,3 @@ async def _require_new_subject(session: AsyncSession, org: UUID, party_id: UUID)
     ).scalar_one_or_none()
     if found is None:
         raise SubjectPartyNotFound(party_id)
-
-
-async def _require_not_in_visit(session: AsyncSession, org: UUID, reservation_id: UUID) -> None:
-    """A checked-in patient or a live queue entry is a person already at the desk."""
-
-    row = (
-        (
-            await session.execute(
-                text(
-                    """
-                    SELECT
-                      EXISTS (SELECT 1 FROM request_engine.reservation_attendance
-                              WHERE organization_id = :org AND reservation_id = :rid
-                                AND status <> 'pending') AS attended,
-                      EXISTS (SELECT 1 FROM request_engine.queue_entries
-                              WHERE organization_id = :org AND reservation_id = :rid
-                                AND status IN ('waiting', 'called', 'serving')) AS queued
-                    """
-                ),
-                {"org": org, "rid": reservation_id},
-            )
-        )
-        .mappings()
-        .one()
-    )
-    if row["attended"]:
-        raise ReservationNotChangeable(reservation_id, "checked_in")
-    if row["queued"]:
-        raise ReservationNotChangeable(reservation_id, "in_queue")
