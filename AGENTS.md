@@ -342,4 +342,4 @@ Historical transition/release documents may retain the tense/status of the check
 
 ## UI design rule
 
-Any change to a graphical interface in this repo (the admin console under `src/request_engine/entrypoints/http/admin_console/`) is designed with the `frontend-design` skill (`.claude/skills/frontend-design/SKILL.md`) and verified at phone and desktop sizes (owner order, 2026-11-11).
+Any change to a graphical interface in this repo (the admin console under `src/request_engine/entrypoints/http/admin_console/`) is designed with the `frontend-design` skill (`.claude/skills/frontend-design/SKILL.md`, Anthropic's official skill vendored unmodified; see its `PROVENANCE.md`) and verified at phone and desktop sizes (owner order, 2026-11-11). Since 2026-11-20 this means a pass in rounds: invoke the skill, build, capture phone (375×812) and desktop (1280×900) with console/network/overflow checks, critique the captures against the skill, fix, and repeat until a round finds nothing; the report says how many rounds and what changed (workspace `../AGENTS.md` §«Interfaz gráfica»).
