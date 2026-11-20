@@ -15,6 +15,7 @@ from request_engine.modules.queue.domain.turn_policy import (
     QueueTurnPolicy,
     StoredTurnPolicy,
     TurnOrdering,
+    VisitorSlot,
 )
 
 _COLUMNS = (
@@ -22,7 +23,7 @@ _COLUMNS = (
     "max_tickets_per_contact_per_day, missed_turn, approaching_ahead_present, "
     "approaching_lead_minutes, max_auto_notices_per_ticket, visitor_every_n_patients, "
     "advance_days, day_before_notice_at, minutes_per_patient, receives_visitors, "
-    "visitor_minutes, revision"
+    "visitor_minutes, visitor_slot, revision"
 )
 
 
@@ -44,6 +45,7 @@ def policy_from_row(row: RowMapping) -> QueueTurnPolicy:
         minutes_per_patient=cast(int | None, row["minutes_per_patient"]),
         receives_visitors=cast(bool, row["receives_visitors"]),
         visitor_minutes=cast(int | None, row["visitor_minutes"]),
+        visitor_slot=VisitorSlot(cast(str, row["visitor_slot"])),
     )
 
 
@@ -112,6 +114,7 @@ async def write_turn_policy(
         "minutes_per_patient": policy.minutes_per_patient,
         "receives_visitors": policy.receives_visitors,
         "visitor_minutes": policy.visitor_minutes,
+        "visitor_slot": policy.visitor_slot.value,
     }
     if current_revision == 0:
         statement = """
@@ -121,12 +124,13 @@ async def write_turn_policy(
                 missed_turn, approaching_ahead_present, approaching_lead_minutes,
                 max_auto_notices_per_ticket, visitor_every_n_patients, advance_days,
                 day_before_notice_at, minutes_per_patient, receives_visitors, visitor_minutes,
-                updated_by_principal_id
+                visitor_slot, updated_by_principal_id
             ) VALUES (
                 :organization_id, :queue_id, :ordering, :remote_tickets, :remote_open_at,
                 :reserved, :daily_cap, :per_contact, :missed_turn, :ahead_present, :lead,
                 :notices, :visitor_every, :advance_days, :day_before_at,
-                :minutes_per_patient, :receives_visitors, :visitor_minutes, :principal_id
+                :minutes_per_patient, :receives_visitors, :visitor_minutes, :visitor_slot,
+                :principal_id
             ) RETURNING revision
         """
     else:
@@ -141,6 +145,7 @@ async def write_turn_policy(
                    advance_days = :advance_days, day_before_notice_at = :day_before_at,
                    minutes_per_patient = :minutes_per_patient,
                    receives_visitors = :receives_visitors, visitor_minutes = :visitor_minutes,
+                   visitor_slot = :visitor_slot,
                    updated_by_principal_id = :principal_id, revision = revision + 1
              WHERE organization_id = :organization_id AND service_queue_id = :queue_id
             RETURNING revision

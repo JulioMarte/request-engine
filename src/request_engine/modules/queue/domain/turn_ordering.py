@@ -14,7 +14,9 @@ this module derives the order every reader and ``call_next`` share.
    keeps its place but does not count as «seen»), the following visitors every ``n``
    callable patients; ``n = 0`` puts every visitor after every patient. Urgent entries
    always precede visitors and, being called first, count as patients seen (so the
-   order shown now is the order the calls will follow).
+   order shown now is the order the calls will follow). The owner's ``visitor_slot``
+   (2026-11-17) may instead put every visitor at the ``start`` (right after the urgent
+   entries, before every patient) or at the ``end`` (after every patient), in base order.
 3. **Manual placements** apply last, in creation order, the latest per entry: the entry
    is removed and re-inserted just before its anchor when the anchor is still waiting
    today, at the end when there is no anchor; when the anchor left (called, gone,
@@ -28,6 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
+
+from request_engine.modules.queue.domain.turn_policy import VisitorSlot
 
 
 class TurnPriority(StrEnum):
@@ -64,16 +68,19 @@ def derive_turn_order(
     *,
     visitor_every_n_patients: int = 3,
     patients_since_last_visitor: int = 0,
+    visitor_slot: VisitorSlot = VisitorSlot.BETWEEN,
 ) -> tuple[UUID, ...]:
     """Entry ids of today's waiting entries in calling order."""
 
     if visitor_every_n_patients < 0:
         raise ValueError("visitor_every_n_patients must not be negative")
-    ordered = _tiered(base, visitor_every_n_patients, patients_since_last_visitor)
+    ordered = _tiered(base, visitor_every_n_patients, patients_since_last_visitor, visitor_slot)
     return _placed(ordered, base, placements)
 
 
-def _tiered(base: Sequence[WaitingTurn], every_n: int, since_last: int) -> list[WaitingTurn]:
+def _tiered(
+    base: Sequence[WaitingTurn], every_n: int, since_last: int, slot: VisitorSlot
+) -> list[WaitingTurn]:
     if all(turn.priority is TurnPriority.NONE for turn in base):
         return list(base)
     index = {turn.entry_id: position for position, turn in enumerate(base)}
@@ -95,6 +102,10 @@ def _tiered(base: Sequence[WaitingTurn], every_n: int, since_last: int) -> list[
     ]
     visitors = [turn for turn in rest if turn.priority is TurnPriority.VISITOR]
     patients = appointment + preferential + regular
+    if slot is VisitorSlot.START:
+        return urgent + visitors + patients
+    if slot is VisitorSlot.END:
+        return urgent + patients + visitors
     urgent_seen = sum(1 for turn in urgent if turn.present and not turn.held)
     return urgent + _interleave(patients, visitors, every_n, since_last + urgent_seen)
 

@@ -38,6 +38,7 @@ from request_engine.modules.queue.domain.turn_policy import (
     QueueTurnPolicy,
     StoredTurnPolicy,
     TurnOrdering,
+    VisitorSlot,
 )
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
@@ -256,6 +257,14 @@ class TurnPolicyBody(BaseModel):
             "PUT = keep the current value."
         ),
     )
+    visitor_slot: Literal["between", "start", "end"] = Field(
+        default="between",
+        description=(
+            "When visitor turns are called: between patients (one every "
+            "visitor_every_n_patients), all at the start before the patients, or all at the "
+            "end after them. Omitted on PUT = keep the current value."
+        ),
+    )
 
     def to_policy(self) -> QueueTurnPolicy:
         return QueueTurnPolicy(
@@ -275,6 +284,7 @@ class TurnPolicyBody(BaseModel):
             minutes_per_patient=self.minutes_per_patient,
             receives_visitors=self.receives_visitors,
             visitor_minutes=self.visitor_minutes,
+            visitor_slot=VisitorSlot(self.visitor_slot),
         )
 
     def inherited_fields(self) -> frozenset[str]:
@@ -289,6 +299,7 @@ class TurnPolicyBody(BaseModel):
                 "minutes_per_patient",
                 "receives_visitors",
                 "visitor_minutes",
+                "visitor_slot",
             )
             if name not in self.model_fields_set
         )
@@ -326,6 +337,7 @@ class TurnPolicyView(TurnPolicyBody):
             minutes_per_patient=policy.minutes_per_patient,
             receives_visitors=policy.receives_visitors,
             visitor_minutes=policy.visitor_minutes,
+            visitor_slot=policy.visitor_slot.value,
         )
 
 

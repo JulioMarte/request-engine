@@ -26,6 +26,7 @@ from request_engine.modules.queue.domain.turn_ordering import (
     WaitingTurn,
     derive_turn_order,
 )
+from request_engine.modules.queue.domain.turn_policy import VisitorSlot
 
 pytestmark = [pytest.mark.unit]
 
@@ -146,6 +147,36 @@ def test_zero_puts_every_visitor_after_every_patient() -> None:
     line = _visitor_line()
     order = derive_turn_order(line.turns, visitor_every_n_patients=0)
     assert line.names(order) == ["p1", "p2", "p3", "p4", "p5", "v1", "v2"]
+
+
+def test_owner_slot_start_puts_every_visitor_before_the_patients_after_urgent() -> None:
+    # Owner 2026-11-17: some doctors receive the visitadores first, some at the end.
+    line = _visitor_line()
+    line.add("urgente", priority=TurnPriority.URGENT, set_minute=4)
+    order = derive_turn_order(
+        line.turns,
+        visitor_every_n_patients=3,
+        patients_since_last_visitor=1,
+        visitor_slot=VisitorSlot.START,
+    )
+    assert line.names(order) == ["urgente", "v1", "v2", "p1", "p2", "p3", "p4", "p5"]
+
+
+def test_owner_slot_end_puts_every_visitor_after_the_patients_whatever_the_spacing() -> None:
+    line = _visitor_line()
+    order = derive_turn_order(
+        line.turns,
+        visitor_every_n_patients=3,
+        patients_since_last_visitor=9,
+        visitor_slot=VisitorSlot.END,
+    )
+    assert line.names(order) == ["p1", "p2", "p3", "p4", "p5", "v1", "v2"]
+
+
+def test_owner_slot_without_visitors_leaves_the_base_order_unchanged() -> None:
+    line = Line().add("p1").add("p2", present=False).add("p3")
+    for slot in VisitorSlot:
+        assert line.names(derive_turn_order(line.turns, visitor_slot=slot)) == ["p1", "p2", "p3"]
 
 
 def test_remote_and_held_patients_keep_their_place_but_are_not_counted_as_seen() -> None:

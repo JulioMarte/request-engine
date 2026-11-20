@@ -80,6 +80,12 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
    them); `approaching_lead_minutes` defaults to 60 and travels with the ticket and the
    notices; the owner metrics count `visitors_called` and `visitor_minutes` (each visitor's
    call to the next call, 1-90 min).
+   *Addendum 2026-11-17 (owner: the way visitors are treated must fit each doctor, and only
+   doctors have them):* `visitor_slot` (migration 0056) says when `visitor` turns are called:
+   `between` patients (one every `visitor_every_n_patients`, the default and the order until
+   now), all at the `start` right after the urgent entries, or all at the `end`. The order of
+   a day without visitor turns is unchanged. Who sees the setting is a presentation choice of
+   the app and the agent (doctors' practices only); the engine keeps one policy shape.
 6. **Delays (F6).** `queue_session_delay_report` (`queue.report_delay`) appends an immutable
    `queue_session_delays` fact (latest wins; a session's fact wins over a whole-day fact,
    which moves only a start before it). The estimator, the ticket, the availability read

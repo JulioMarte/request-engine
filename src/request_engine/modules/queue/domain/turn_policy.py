@@ -27,7 +27,10 @@ decisions of 2026-11-10 and 2026-11-11, configurable later per business through
   configured duration, else the general average);
 * whether the doctor receives visitadores médicos (``receives_visitors``) and about how
   long each one takes (``visitor_minutes``): read by the owner's assistant and the panel;
-  the order still interleaves every ``visitor`` turn the desk marks.
+  the order still interleaves every ``visitor`` turn the desk marks;
+* when visitors are received (``visitor_slot``, 2026-11-17): ``between`` patients (one every
+  ``visitor_every_n_patients``, the default), all at the ``start`` before the patients, or
+  all at the ``end`` after them.
 """
 
 from dataclasses import dataclass
@@ -41,6 +44,12 @@ MAX_ADVANCE_DAYS = 60
 class TurnOrdering(StrEnum):
     ARRIVAL = "arrival"
     APPOINTMENT_FIRST = "appointment_first"
+
+
+class VisitorSlot(StrEnum):
+    BETWEEN = "between"
+    START = "start"
+    END = "end"
 
 
 class MissedTurn(StrEnum):
@@ -66,6 +75,7 @@ class QueueTurnPolicy:
     minutes_per_patient: int | None = None
     receives_visitors: bool = True
     visitor_minutes: int | None = None
+    visitor_slot: VisitorSlot = VisitorSlot.BETWEEN
 
     def __post_init__(self) -> None:
         if not 0 <= self.on_site_reserved_percent <= 100:

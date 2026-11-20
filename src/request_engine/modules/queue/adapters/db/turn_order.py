@@ -44,6 +44,7 @@ from request_engine.modules.queue.domain.turn_policy import (
     MissedTurn,
     QueueTurnPolicy,
     TurnOrdering,
+    VisitorSlot,
 )
 
 _LATEST_PRIORITY = """
@@ -202,7 +203,9 @@ async def load_turn_order(
         for row in (await session.execute(text(_PLACEMENTS), params)).all()
     )
     since_last = 0
-    if any(turn.priority is TurnPriority.VISITOR for turn in base):
+    if policy.visitor_slot is VisitorSlot.BETWEEN and any(
+        turn.priority is TurnPriority.VISITOR for turn in base
+    ):
         since_last = int(
             (await session.execute(text(_PATIENTS_SINCE_LAST_VISITOR), params)).scalar_one()
         )
@@ -211,6 +214,7 @@ async def load_turn_order(
         placements,
         visitor_every_n_patients=policy.visitor_every_n_patients,
         patients_since_last_visitor=since_last,
+        visitor_slot=policy.visitor_slot,
     )
     by_id = {cast(UUID, row["id"]): row for row in rows}
     return tuple(

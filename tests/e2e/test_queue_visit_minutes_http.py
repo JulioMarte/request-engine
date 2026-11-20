@@ -52,7 +52,8 @@ async def test_owner_minutes_and_visitors_are_kept_and_drive_the_estimate(
             defaults["receives_visitors"],
             defaults["visitor_minutes"],
             defaults["approaching_lead_minutes"],
-        ) == (None, True, None, 60)
+            defaults["visitor_slot"],
+        ) == (None, True, None, 60, "between")
 
         said = await client.put(
             f"/v1/queues/{queue}/policy",
@@ -61,6 +62,7 @@ async def test_owner_minutes_and_visitors_are_kept_and_drive_the_estimate(
                 "minutes_per_patient": 20,
                 "receives_visitors": False,
                 "visitor_minutes": 5,
+                "visitor_slot": "end",
                 "expected_revision": 0,
             },
             headers=desk(),
@@ -71,7 +73,8 @@ async def test_owner_minutes_and_visitors_are_kept_and_drive_the_estimate(
         older = {
             k: v
             for k, v in _editable(said.json()).items()
-            if k not in {"minutes_per_patient", "receives_visitors", "visitor_minutes"}
+            if k
+            not in {"minutes_per_patient", "receives_visitors", "visitor_minutes", "visitor_slot"}
         }
         kept = await client.put(
             f"/v1/queues/{queue}/policy",
@@ -85,7 +88,8 @@ async def test_owner_minutes_and_visitors_are_kept_and_drive_the_estimate(
             stored["minutes_per_patient"],
             stored["receives_visitors"],
             stored["visitor_minutes"],
-        ) == (30, 20, False, 5)
+            stored["visitor_slot"],
+        ) == (30, 20, False, 5, "end")
 
         for party in walk_ins:
             await check_in(client, queue, party)
@@ -132,3 +136,29 @@ async def test_metrics_count_visitors_and_the_minutes_until_the_next_call(
     assert metrics.status_code == 200, metrics.text
     (day,) = metrics.json()["days"]
     assert (day["called"], day["visitors_called"], day["visitor_minutes"]) == (5, 1, 7.0)
+
+
+@pytest.mark.asyncio
+async def test_owner_slot_start_calls_the_waiting_visitor_before_the_patients(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    # Owner 2026-11-17: «recibe a los visitadores al empezar». Without the slot the visitor
+    # would wait for 3 patients (the default spacing); with it, the desk calls it first.
+    sandbox, actors = world(e2e_admin_conn, "queue-visitor-slot")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    names = ("p1", "p2", "visitador")
+    parties = {name: turn_party(e2e_admin_conn, org, name, None) for name in names}
+    async with client_for(e2e_session_factory, actors) as client:
+        policy = (await client.get(f"/v1/queues/{queue}/policy", headers=desk(False))).json()
+        put = await client.put(
+            f"/v1/queues/{queue}/policy",
+            json={**_editable(policy), "visitor_slot": "start", "expected_revision": 0},
+            headers=desk(),
+        )
+        assert put.status_code == 200, put.text
+        ids: dict[str, str] = {}
+        for name, party in parties.items():
+            kind = "visitor" if name == "visitador" else None
+            ids[name] = (await check_in(client, queue, party, kind))["id"]
+        called = [cast(dict[str, Any], await call_next_turn(client, queue))["id"] for _ in names]
+    assert called == [ids[n] for n in ("visitador", "p1", "p2")]

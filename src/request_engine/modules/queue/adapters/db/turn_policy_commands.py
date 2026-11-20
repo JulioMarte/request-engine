@@ -19,7 +19,11 @@ from request_engine.modules.queue.application.commands.configure_turn_policy imp
     UpdateTurnPolicyCommand,
 )
 from request_engine.modules.queue.application.errors import QueuePolicyRevisionConflict
-from request_engine.modules.queue.domain.turn_policy import QueueTurnPolicy, StoredTurnPolicy
+from request_engine.modules.queue.domain.turn_policy import (
+    QueueTurnPolicy,
+    StoredTurnPolicy,
+    VisitorSlot,
+)
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
@@ -49,6 +53,7 @@ def _policy_json(policy: QueueTurnPolicy) -> dict[str, object]:
         "minutes_per_patient": policy.minutes_per_patient,
         "receives_visitors": policy.receives_visitors,
         "visitor_minutes": policy.visitor_minutes,
+        "visitor_slot": policy.visitor_slot.value,
     }
 
 
@@ -143,4 +148,6 @@ def _with_inherited(
             values[name] = int(cast(int, raw_minutes)) if raw_minutes is not None else None
     if "receives_visitors" in inherit and "receives_visitors" in stored:
         values["receives_visitors"] = bool(stored["receives_visitors"])
+    if "visitor_slot" in inherit and "visitor_slot" in stored:
+        values["visitor_slot"] = VisitorSlot(cast(str, stored["visitor_slot"]))
     return replace(policy, **values)  # type: ignore[arg-type]

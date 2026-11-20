@@ -52,8 +52,9 @@ owner defaults apply.
 | `max_auto_notices_per_ticket` | 4 | a cancelled day is told regardless |
 | `visitor_every_n_patients` | 3 | a visitor turn (visitador médico) after every n patients; 0 = after all (F7g) |
 | `minutes_per_patient` | null | the owner's rough minutes per patient (guided setup, 2026-11-17): the estimator's prior when set; omitted on PUT = kept |
-| `receives_visitors` | true | informational (the owner's assistant answers «soy visitador» with it); omitted on PUT = kept |
+| `receives_visitors` | true | read by the assistant: «no» answers a visitor alone, without bothering the doctor; the order still follows the visitor turns the desk marks; omitted on PUT = kept |
 | `visitor_minutes` | null | about how long one visitor takes, informational; omitted on PUT = kept |
+| `visitor_slot` | `between` | when visitor turns are called: `between` patients (every `visitor_every_n_patients`), all at the `start` (after urgent entries) or all at the `end`; omitted on PUT = kept (2026-11-17, migration 0056) |
 
 `queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
 `/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /
