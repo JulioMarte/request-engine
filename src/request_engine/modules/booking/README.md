@@ -177,6 +177,18 @@ authority) and are not tool-projected:
   with `claim_active=false` once released by cancellation, decline or no-show. That claim set
   is the authoritative Reservation↔Resource link; a Resource assigned to the location is not.
 
+## Visit kind: an appointment for a visitador médico (0057, 2026-11-20)
+
+`reservations.visit_kind` is `patient` (default) or `medical_visitor`. `appointments_book`
+takes `visit_kind` (only when not `patient` does it enter the idempotency fingerprint); with
+an attested `X-RE-Inbound-Contact` a `medical_visitor` booking is refused with 422
+`visit_kind_not_allowed` before anything is read or written (only staff marks a visitor). The
+book answer, `appointments_read`, the day board and the calendar carry `visit_kind`. Queue
+reads it at admission: a checked-in (or «ya llegué») appointment of a visitor gets a `visitor`
+priority fact in the same transaction, unless the desk sent its own priority, so the doctor's
+`visitor_slot` orders it and the desk can move it. No command changes the kind afterwards
+(cancel and book again).
+
 ## Appointment notes (staff documentation)
 
 Booking owns append-only staff notes on a Reservation (`request_engine.reservation_notes`,

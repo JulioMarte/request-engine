@@ -56,6 +56,10 @@ owner defaults apply.
 | `visitor_minutes` | null | about how long one visitor takes, informational; omitted on PUT = kept |
 | `visitor_slot` | `between` | when visitor turns are called: `between` patients (every `visitor_every_n_patients`), all at the `start` (after urgent entries) or all at the `end`; omitted on PUT = kept (2026-11-17, migration 0056) |
 
+An appointment booked with `visit_kind: medical_visitor` (booking, migration 0057) becomes a
+`visitor` turn when it is checked in (`queue.check_in`) or arrives (`queue.join` with its
+`reservation_id`), unless the desk sends its own priority.
+
 `queue_service_policy_read` / `queue_service_policy_update` (GET/PUT
 `/v1/queues/{queue_id}/policy`, capabilities `queue.read_configuration` /
 `queue.configure_policy`, `expected_revision` 0 stores the first row).

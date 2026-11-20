@@ -54,7 +54,11 @@ from request_engine.modules.booking.application.errors import (
     AppointmentOptionStale,
     InvalidResourceSelection,
 )
-from request_engine.modules.booking.contracts.appointments import Reservation, ResourceChoice
+from request_engine.modules.booking.contracts.appointments import (
+    PATIENT_VISIT,
+    Reservation,
+    ResourceChoice,
+)
 from request_engine.modules.booking.domain.availability import (
     AvailabilityException,
     LiveCapacityClaim,
@@ -404,6 +408,7 @@ class PostgresContextualReservationCommands:
                     "planned_duration_minutes": resolved.planned_duration_minutes,
                     "configuration_fingerprint": authoritative_fingerprint,
                     "contextual": True,
+                    "visit_kind": command.visit_kind,
                 },
             )
             await append_outbox(
@@ -494,6 +499,8 @@ def _contextual_command_fingerprint(
             "expected_currency": expected.currency,
             "expected_location_revision": expected.location_revision,
             "expected_configuration_fingerprint": expected.configuration_fingerprint,
+            # Only when not the default: every existing patient fingerprint stays the same.
+            **({"visit_kind": command.visit_kind} if command.visit_kind != PATIENT_VISIT else {}),
         },
     )
 
@@ -804,7 +811,8 @@ async def _insert_contextual_reservation(
                         booking_policy_snapshot,
                         booked_by_contact_channel,
                         booked_by_contact_value,
-                        booked_by_party_id
+                        booked_by_party_id,
+                        visit_kind
                     ) VALUES (
                         :organization_id,
                         :offering_version_id,
@@ -815,7 +823,8 @@ async def _insert_contextual_reservation(
                         CAST(:booking_policy AS jsonb),
                         :booked_by_channel,
                         :booked_by_value,
-                        :booked_by_party_id
+                        :booked_by_party_id,
+                        :visit_kind
                     )
                     RETURNING id
                     """
@@ -832,6 +841,7 @@ async def _insert_contextual_reservation(
                     "booked_by_channel": booked_by.channel if booked_by else None,
                     "booked_by_value": booked_by.normalized_value if booked_by else None,
                     "booked_by_party_id": booked_by_party_id,
+                    "visit_kind": command.visit_kind,
                 },
             )
         ).scalar_one(),

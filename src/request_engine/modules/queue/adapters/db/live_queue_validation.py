@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import cast
 from uuid import UUID
 
@@ -58,6 +59,17 @@ async def require_active_workload(
         raise TenantReferenceNotUsable("expected_workload_classification_id", workload_id)
 
 
+# The appointment was booked for a visitador médico (booking ``reservations.visit_kind``,
+# 2026-11-20): admitted, its turn is a ``visitor`` turn ordered by the doctor's rule.
+MEDICAL_VISITOR_VISIT = "medical_visitor"
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationMatch:
+    offering_id: UUID
+    visit_kind: str
+
+
 async def require_reservation_match(
     session: AsyncSession,
     *,
@@ -66,12 +78,12 @@ async def require_reservation_match(
     subject_party_id: UUID,
     queue_location_id: UUID | None,
     queue_offering_id: UUID | None,
-) -> UUID:
+) -> ReservationMatch:
     row = (
         (
             await session.execute(
                 text(
-                    "SELECT r.subject_party_id,r.location_id,ov.offering_id "
+                    "SELECT r.subject_party_id,r.location_id,ov.offering_id,r.visit_kind "
                     "FROM request_engine.reservations r "
                     "JOIN request_engine.offering_versions ov "
                     "ON ov.organization_id=r.organization_id AND ov.id=r.offering_version_id "
@@ -91,7 +103,7 @@ async def require_reservation_match(
     offering_id = cast(UUID, row["offering_id"])
     if queue_offering_id is not None and offering_id != queue_offering_id:
         raise TenantReferenceNotUsable("reservation_id", reservation_id)
-    return offering_id
+    return ReservationMatch(offering_id=offering_id, visit_kind=cast(str, row["visit_kind"]))
 
 
 async def ensure_reservation_not_served(

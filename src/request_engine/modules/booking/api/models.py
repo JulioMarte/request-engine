@@ -1,6 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, cast
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -42,6 +42,14 @@ class BookAppointmentBody(BaseModel):
     option_id: str = Field(min_length=1, max_length=8192)
     subject_party_id: UUID
     origin_request_id: UUID | None = None
+    visit_kind: Literal["patient", "medical_visitor"] = Field(
+        default="patient",
+        description=(
+            "medical_visitor: the appointment is for a visitador médico (staff only; with "
+            "X-RE-Inbound-Contact → 422 visit_kind_not_allowed). Checked in, it becomes a "
+            "visitor turn ordered by the doctor's visitor rule."
+        ),
+    )
 
 
 class CancelReservationBody(BaseModel):
@@ -148,6 +156,10 @@ class ReservationView(BaseModel):
     revision: int
     attendance_status: str
     estimated_arrival_at: datetime | None = None
+    visit_kind: Literal["patient", "medical_visitor"] = Field(
+        default="patient",
+        description="Who the appointment is for: a patient or a visitador médico.",
+    )
 
     @classmethod
     def from_contract(cls, reservation: Reservation) -> "ReservationView":
@@ -162,6 +174,7 @@ class ReservationView(BaseModel):
             revision=reservation.revision,
             attendance_status=reservation.attendance_status.value,
             estimated_arrival_at=reservation.estimated_arrival_at,
+            visit_kind=cast(Literal["patient", "medical_visitor"], reservation.visit_kind),
         )
 
 

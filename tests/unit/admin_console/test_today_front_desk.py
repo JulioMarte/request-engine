@@ -296,7 +296,12 @@ async def test_finished_or_cancelled_bookings_offer_no_actions(tmp_path: Path) -
             f"/today/visit/{PARTY}/book",
             {"option_id": "signed.option.token"},
             "/v1/appointments",
-            {"option_id": "signed.option.token", "subject_party_id": PARTY},
+            # The generic form sends declared enum defaults (visit_kind, 0057).
+            {
+                "option_id": "signed.option.token",
+                "subject_party_id": PARTY,
+                "visit_kind": "patient",
+            },
             "booked",
         ),
         (

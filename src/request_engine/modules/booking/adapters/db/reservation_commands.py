@@ -637,7 +637,7 @@ async def read_reservation(
                     SELECT reservation_id, offering_version_id, subject_party_id,
                            location_id, lower(during) AS start_at,
                            upper(during) AS end_at, status, revision,
-                           attendance_status, estimated_arrival_at
+                           attendance_status, estimated_arrival_at, visit_kind
                     FROM request_read.reservation_status_v1
                     WHERE organization_id = :organization_id
                       AND reservation_id = :reservation_id
@@ -666,6 +666,7 @@ def reservation_to_json(reservation: Reservation) -> dict[str, object]:
         "status": reservation.status.value,
         "revision": reservation.revision,
         "attendance_status": reservation.attendance_status.value,
+        "visit_kind": reservation.visit_kind,
     }
 
 
@@ -688,4 +689,5 @@ def reservation_from_json(data: dict[str, object]) -> Reservation:
         status=ReservationStatus(cast(str, data["status"])),
         revision=cast(int, data["revision"]),
         attendance_status=AttendanceStatus(cast(str, data["attendance_status"])),
+        visit_kind=cast(str, data.get("visit_kind", "patient")),
     )

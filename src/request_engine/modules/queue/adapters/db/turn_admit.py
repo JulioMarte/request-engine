@@ -26,6 +26,7 @@ from request_engine.modules.queue.adapters.db.intake_control_store import (
 )
 from request_engine.modules.queue.adapters.db.live_queue_locking import lock_active_queue
 from request_engine.modules.queue.adapters.db.live_queue_validation import (
+    MEDICAL_VISITOR_VISIT,
     ensure_reservation_not_served,
     require_reservation_match,
 )
@@ -73,6 +74,8 @@ class AdmittedTurn:
     entry: QueueEntry
     plan: TurnDayPlan
     attendance_recorded: bool
+    # The appointment of this arrival was booked for a visitador médico (2026-11-20).
+    visitor_appointment: bool = False
 
 
 async def admit_turn(session: AsyncSession, admission: TurnAdmission) -> AdmittedTurn:
@@ -94,8 +97,9 @@ async def admit_turn(session: AsyncSession, admission: TurnAdmission) -> Admitte
         presence=admission.presence,
         policy=policy,
     )
+    visitor_appointment = False
     if admission.reservation_id is not None:
-        await _require_appointment(
+        visitor_appointment = await _require_appointment(
             session,
             admission,
             plan,
@@ -156,7 +160,12 @@ async def admit_turn(session: AsyncSession, admission: TurnAdmission) -> Admitte
         attendance = await record_reservation_arrival(
             session, organization_id, admission.reservation_id
         )
-    return AdmittedTurn(entry=queue_entry_from_row(row), plan=plan, attendance_recorded=attendance)
+    return AdmittedTurn(
+        entry=queue_entry_from_row(row),
+        plan=plan,
+        attendance_recorded=attendance,
+        visitor_appointment=visitor_appointment,
+    )
 
 
 async def _require_appointment(
@@ -165,9 +174,11 @@ async def _require_appointment(
     plan: TurnDayPlan,
     queue_location_id: UUID | None,
     queue_offering_id: UUID | None,
-) -> None:
+) -> bool:
+    """Validate the appointment of an arrival; True when it is a visitador médico's."""
+
     reservation_id = cast(UUID, admission.reservation_id)
-    await require_reservation_match(
+    match = await require_reservation_match(
         session,
         organization_id=admission.organization_id,
         reservation_id=reservation_id,
@@ -189,6 +200,7 @@ async def _require_appointment(
         local_day = cast(datetime, starts).astimezone(ZoneInfo(plan.timezone)).date()
         if local_day != plan.service_date:
             raise TenantReferenceNotUsable("reservation_id", reservation_id)
+    return match.visit_kind == MEDICAL_VISITOR_VISIT
 
 
 async def _ensure_no_active_turn(

@@ -197,6 +197,14 @@ class PatientReasonNotApplicable(BookingError):
         self.reservation_id = reservation_id
 
 
+class VisitKindNotAllowed(BookingError):
+    """Only staff marks an appointment as a visitador médico's; a patient channel cannot."""
+
+    def __init__(self, visit_kind: str) -> None:
+        super().__init__("only staff can book an appointment for a visitador médico")
+        self.visit_kind = visit_kind
+
+
 class SubjectPartyNotFound(BookingError):
     """The Party an appointment should move to does not exist here or is inactive."""
 

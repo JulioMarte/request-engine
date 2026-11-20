@@ -38,6 +38,8 @@ class AppointmentCalendarEntry:
     served_at: datetime | None
     resources: tuple[CalendarClaimedResource, ...]
     note_count: int = 0
+    # «patient» or «medical_visitor» (2026-11-20).
+    visit_kind: str = "patient"
 
 
 @dataclass(frozen=True, slots=True)

@@ -161,6 +161,16 @@ class PostgresServiceQueueCommands:
                     priority=command.priority,
                     reason=command.priority_reason,
                 )
+            elif admitted.visitor_appointment:
+                # An arrival with an appointment booked for a visitador médico (by staff).
+                await insert_priority_fact(
+                    session,
+                    organization_id=command.organization_id,
+                    entry_id=entry.id,
+                    principal_id=command.principal_id,
+                    priority="visitor",
+                    reason=None,
+                )
             await record_turn_admitted(
                 session,
                 organization_id=command.organization_id,

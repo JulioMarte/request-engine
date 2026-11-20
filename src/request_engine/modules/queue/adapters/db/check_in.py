@@ -20,6 +20,7 @@ from request_engine.modules.queue.adapters.db.live_queue_serialization import (
     entry_to_json,
 )
 from request_engine.modules.queue.adapters.db.live_queue_validation import (
+    MEDICAL_VISITOR_VISIT,
     ensure_reservation_not_served,
     require_active_subject,
     require_active_workload,
@@ -77,6 +78,7 @@ async def check_in(
         queue = await lock_active_queue(session, command.organization_id, command.queue_id)
         today = await queue_service_day(session, command.organization_id, command.queue_id)
         await close_past_service_days(session, command.organization_id, command.queue_id, today)
+        visitor_appointment = False
         remote_entry_id = await active_remote_turn_or_none(session, command, today)
         if remote_entry_id is not None:
             # The client took a turn by WhatsApp and is now at the desk: same turn, now
@@ -109,7 +111,7 @@ async def check_in(
                 # service queue, so the edge is acyclic: a concurrent cancel either
                 # commits first (the reservation is then no longer confirmed) or waits
                 # until this admission commits.
-                reservation_offering = await require_reservation_match(
+                match = await require_reservation_match(
                     session,
                     organization_id=command.organization_id,
                     reservation_id=command.reservation_id,
@@ -120,6 +122,8 @@ async def check_in(
                 await ensure_reservation_not_served(
                     session, command.organization_id, command.reservation_id
                 )
+                reservation_offering = match.offering_id
+                visitor_appointment = match.visit_kind == MEDICAL_VISITOR_VISIT
                 if offering_id is None:
                     offering_id = reservation_offering
                 elif offering_id != reservation_offering:
@@ -156,6 +160,17 @@ async def check_in(
                 priority=command.priority,
                 reason=command.priority_reason,
             )
+        elif visitor_appointment:
+            # The appointment was booked for a visitador médico: a visitor turn, ordered by
+            # the doctor's rule (visitor_slot) and movable by the desk like any other.
+            await insert_priority_fact(
+                session,
+                organization_id=command.organization_id,
+                entry_id=result.id,
+                principal_id=command.principal_id,
+                priority="visitor",
+                reason=None,
+            )
         details: dict[str, object] = {
             "queue_id": str(command.queue_id),
             "subject_party_id": str(command.subject_party_id),
@@ -165,6 +180,7 @@ async def check_in(
             "attendance_recorded": attendance,
             "ticket_number": result.ticket_number,
             "priority": command.priority,
+            "visitor_appointment": visitor_appointment,
         }
         await record_queue_fact(
             session,

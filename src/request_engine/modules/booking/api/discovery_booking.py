@@ -78,6 +78,7 @@ def _command(
         idempotency_key=idempotency_key,
         allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
         inbound_contact=inbound_contact,
+        visit_kind=body.visit_kind,
         expected_planned_duration_minutes=option.planned_duration_minutes,
         expected_amount=option.amount,
         expected_currency=option.currency,

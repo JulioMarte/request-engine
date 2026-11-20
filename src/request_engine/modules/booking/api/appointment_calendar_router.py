@@ -2,11 +2,11 @@ import base64
 import hashlib
 import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, ValidationError
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError
 
 from request_engine.modules.booking.application.queries.get_appointment_calendar import (
     MAX_CALENDAR_LIMIT,
@@ -49,6 +49,10 @@ class AppointmentCalendarEntryView(BaseModel):
     served_at: datetime | None
     resources: tuple[CalendarResourceView, ...]
     note_count: int = 0
+    visit_kind: Literal["patient", "medical_visitor"] = Field(
+        default="patient",
+        description="Who the appointment is for: a patient or a visitador médico.",
+    )
 
     @classmethod
     def from_contract(cls, item: AppointmentCalendarEntry) -> "AppointmentCalendarEntryView":

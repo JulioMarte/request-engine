@@ -47,7 +47,8 @@ class PostgresReservationDayBoardReader:
                                recall_hold_event_key, recall_hold_reason, active_skip_reason,
                                served_queue_entry_id, served_at, visit_arrived_at,
                                note_count, latest_note_excerpt,
-                               latest_note_author_kind, latest_note_created_at
+                               latest_note_author_kind, latest_note_created_at,
+                               visit_kind
                           FROM request_read.reservation_day_v1
                          WHERE organization_id = :organization_id
                            AND during && tstzrange(:window_start, :window_end, '[)')
@@ -114,4 +115,5 @@ def _entry_from_row(row: RowMapping) -> ReservationDayBoardEntry:
         visit_arrived_at=cast(datetime | None, row["visit_arrived_at"]),
         note_count=notes.note_count,
         latest_note=notes.latest,
+        visit_kind=cast(str, row["visit_kind"]),
     )

@@ -1,9 +1,9 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from request_engine.modules.booking.api.models import LatestAppointmentNoteView
 from request_engine.modules.booking.application.queries.get_day_board import (
@@ -52,6 +52,10 @@ class ReservationDayBoardEntryView(BaseModel):
     visit_arrived_at: datetime | None = None
     note_count: int = 0
     latest_note: LatestAppointmentNoteView | None = None
+    visit_kind: Literal["patient", "medical_visitor"] = Field(
+        default="patient",
+        description="Who the appointment is for: a patient or a visitador médico.",
+    )
 
     @classmethod
     def from_contract(cls, item: ReservationDayBoardEntry) -> "ReservationDayBoardEntryView":

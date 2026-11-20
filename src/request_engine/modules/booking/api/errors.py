@@ -225,6 +225,13 @@ def _booking_error(exc: booking_errors.BookingError) -> tuple[int, ErrorBody]:
             resolution=ErrorResolution.REQUEST_AUTHORITY,
             details={},
         )
+    if isinstance(exc, booking_errors.VisitKindNotAllowed):
+        return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
+            code="visit_kind_not_allowed",
+            message=str(exc),
+            resolution=ErrorResolution.FIX_REQUEST,
+            details={"visit_kind": exc.visit_kind},
+        )
     if isinstance(exc, booking_errors.PatientReasonNotApplicable):
         return status.HTTP_422_UNPROCESSABLE_CONTENT, ErrorBody(
             code="patient_reason_not_applicable",

@@ -45,3 +45,5 @@ class ReservationDayBoardEntry:
     # Append-only staff notes: how many, and the newest one as an indicator.
     note_count: int = 0
     latest_note: LatestAppointmentNote | None = None
+    # «patient» or «medical_visitor» (2026-11-20).
+    visit_kind: str = "patient"
