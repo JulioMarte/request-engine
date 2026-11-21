@@ -18,17 +18,42 @@ authoritative ``reservations``, ``audit_records``, ``outbox_messages`` and
 ``queue_entry_priorities`` rows read with the admin connection.
 """
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
+from request_engine.entrypoints.http.app import create_native_app
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 
+from .booking_world_support import (
+    create_location,
+    create_offering,
+    create_resource,
+    create_resource_capability,
+    find_slots,
+    set_booking_policy,
+    set_booking_terms,
+    set_location_hours,
+)
 from .f3_acceptance_assertions import acceptance_actor, seed_walk_in_subject
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
+from .staff_delegation_support import (
+    OWNER_DELEGATED,
+    PROFESIONAL,
+    RECEPCION,
+    StaffDelegationWorld,
+    build_staff_delegation_world,
+    delegation_id_for,
+    headers,
+    ikey,
+    native_authority,
+)
 from .tenant_sandbox import TenantSandbox, auth, client_with_actors, first_slot, seed_tenant_sandbox
 
 pytestmark = [
@@ -156,6 +181,8 @@ async def test_patient_corrected_to_visitor_gets_the_visitor_turn_and_is_locked_
         assert replay.status_code == 200 and replay.json() == fixed.json()
         corrected = _row(conn, rid)
 
+        # Its day comes (the queue admits an appointment only on its own day).
+        move_reservation_to_later_today(conn, rid)
         entry_id = await _check_in(client, clinic, clinic.party_id, rid)
         # Arrived: the queue already decided the turn; the desk moves the turn instead.
         arrived_revision = _row(conn, rid)[1]
@@ -216,7 +243,8 @@ async def test_visitor_corrected_to_patient_and_refusals_change_nothing(
         status = await client.get(f"/v1/appointments/{rid}", headers=auth(clinic))
         assert status.status_code == 200 and status.json()["visit_kind"] == "patient"
         corrected = _row(conn, rid)
-        # Corrected to a patient, the arrival is an ordinary appointment turn.
+        # Corrected to a patient, the arrival (on its day) is an ordinary appointment turn.
+        move_reservation_to_later_today(conn, rid)
         entry_id = await _check_in(client, clinic, clinic.party_id, rid)
 
         # A cancelled appointment is not corrected.
@@ -247,3 +275,176 @@ async def test_visitor_corrected_to_patient_and_refusals_change_nothing(
         "WHERE command_name = 'booking.change_reservation_visit_kind' AND aggregate_id = %s",
         (rid,),
     ).fetchone() == (1,)
+
+
+_SIGNING_KEY = b"visit-kind-delegation-e2e-signing-key-v1"
+
+
+@asynccontextmanager
+async def _native(
+    session_factory: SessionFactory, conn: PgConnection
+) -> AsyncGenerator[tuple[AsyncClient, StaffDelegationWorld]]:
+    authority_id = native_authority(conn)
+    app = create_native_app(
+        session_factory=session_factory,
+        native_identity_authority_id=authority_id,
+        appointment_option_signing_key=_SIGNING_KEY,
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        world = await build_staff_delegation_world(
+            client, conn, session_factory, authority_id=authority_id
+        )
+        yield client, world
+
+
+async def _bookable_location(
+    client: AsyncClient, world: StaffDelegationWorld, owner_delegation: UUID
+) -> tuple[UUID, UUID]:
+    """The owner (through the agent, under the owner's delegation) sets up one location."""
+
+    org, party, agent = world.organization_id, world.business_party_id, world.agent_token
+    client.headers["X-RE-Delegation-ID"] = str(owner_delegation)
+    try:
+        location_id = await create_location(
+            client, token=agent, organization_id=org, authority_party_id=party
+        )
+        await set_location_hours(
+            client,
+            token=agent,
+            organization_id=org,
+            authority_party_id=party,
+            location_id=location_id,
+        )
+        capability_id = await create_resource_capability(
+            client, token=agent, organization_id=org, authority_party_id=party
+        )
+        _, version_id = await create_offering(
+            client,
+            token=agent,
+            organization_id=org,
+            authority_party_id=party,
+            capability_id=capability_id,
+        )
+        for configure in (set_booking_policy, set_booking_terms):
+            await configure(
+                client,
+                token=agent,
+                organization_id=org,
+                authority_party_id=party,
+                offering_version_id=version_id,
+            )
+        await create_resource(
+            client,
+            token=agent,
+            organization_id=org,
+            authority_party_id=party,
+            location_id=location_id,
+            capability_id=capability_id,
+        )
+    finally:
+        del client.headers["X-RE-Delegation-ID"]
+    return location_id, version_id
+
+
+def _delegated_audit(conn: PgConnection, reservation_id: str) -> list[tuple[Any, ...]]:
+    return conn.execute(
+        """
+        SELECT actor_principal_id, correlation_data->>'delegation_id',
+               correlation_data->>'delegator_principal_id', correlation_data->>'principal_kind'
+          FROM request_engine.audit_records
+         WHERE command_name = 'booking.change_reservation_visit_kind' AND aggregate_id = %s
+        """,
+        (UUID(reservation_id),),
+    ).fetchall()
+
+
+@pytest.mark.asyncio
+async def test_the_assistant_corrects_the_kind_only_under_a_delegation_that_carries_it(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Under the receptionist's delegation (which carries ``appointments.change_subject``)
+    the business AGENT corrects the kind, and the audit names both the assistant and the
+    receptionist, like ``change_subject``. A delegation without the capability, from the
+    same receptionist or from a professional who never held it, changes nothing.
+    """
+
+    conn = e2e_admin_conn
+    async with _native(e2e_session_factory, conn) as (client, world):
+        org, agent = world.organization_id, world.agent_token
+        owner_delegation = await delegation_id_for(
+            client, world, token=world.owner_token, capabilities=OWNER_DELEGATED
+        )
+        location_id, version_id = await _bookable_location(client, world, owner_delegation)
+        patient = await client.post(
+            "/v1/parties",
+            headers=headers(agent, org, ikey("patient"), delegation_id=owner_delegation),
+            json={"display_name": "Luis Visitador"},
+        )
+        assert patient.status_code == 201, patient.text
+        slots = await find_slots(
+            client,
+            token=world.owner_token,
+            organization_id=org,
+            offering_version_id=version_id,
+            location_id=location_id,
+        )
+        assert slots
+        booked = await client.post(
+            "/v1/appointments",
+            headers=headers(world.owner_token, org, ikey("book")),
+            json={
+                "option_id": slots[0]["option_id"],
+                "subject_party_id": patient.json()["party_id"],
+            },
+        )
+        assert booked.status_code == 201, booked.text
+        rid, revision = booked.json()["id"], booked.json()["revision"]
+        assert booked.json()["visit_kind"] == "patient"
+        body = {"visit_kind": "medical_visitor", "expected_revision": revision}
+
+        # Delegations WITHOUT the capability: the receptionist's own (holding it but not
+        # handing it on) and the professional's (who never held it). Nothing changes.
+        rec_without = await delegation_id_for(
+            client,
+            world,
+            token=world.recepcion_token,
+            capabilities=tuple(
+                key for key in RECEPCION[:-2] if key != "appointments.change_subject"
+            ),
+        )
+        pro = await delegation_id_for(
+            client, world, token=world.profesional_token, capabilities=PROFESIONAL[:-2]
+        )
+        refusals = [
+            await client.post(
+                f"/v1/appointments/{rid}/visit-kind",
+                headers=headers(agent, org, ikey("kind-refused"), delegation_id=delegation),
+                json=body,
+            )
+            for delegation in (rec_without, pro)
+        ]
+        unchanged = _row(conn, rid)
+
+        rec = await delegation_id_for(
+            client, world, token=world.recepcion_token, capabilities=RECEPCION[:-2]
+        )
+        changed = await client.post(
+            f"/v1/appointments/{rid}/visit-kind",
+            headers=headers(agent, org, ikey("kind"), delegation_id=rec),
+            json={**body, "reason": "Es el visitador del laboratorio"},
+        )
+    for refused in refusals:
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["code"] == "capability_required"
+    assert unchanged[:2] == ("patient", revision)
+
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["visit_kind"] == "medical_visitor"
+    assert changed.json()["revision"] == revision + 1
+    after = _row(conn, rid)
+    assert after[:2] == ("medical_visitor", revision + 1)
+    assert after[2:] == unchanged[2:]
+    # One audit record, the delegated one: the assistant acted, the receptionist decided.
+    assert _delegated_audit(conn, rid) == [
+        (world.agent_id, str(rec), str(world.recepcion_id), "agent")
+    ]
