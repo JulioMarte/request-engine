@@ -169,6 +169,7 @@ Decision and rules: `docs/adr/0030-complete-arrival-order-queue.md`. In short:
 | F6 delay | `queue_session_delay_report` (`queue.report_delay`) | notice `queue_session_delayed`; estimator uses the reported start |
 | F7 closed day | worker on `catalog.location_closed.v1` / `booking.resource_unavailable.v1` | releases covered waiting turns; notice `queue_turn_released` |
 | F8 arrival with appointment | `queue_join` `presence = on_site` + `reservation_id` from the holder | today's appointment only; marks attendance |
+| appointment day (every caller) | `queue_check_in` and `queue_join` with `reservation_id` | the appointment's local start date (queue timezone) must be the turn's day, today for an arrival; else `409 reservation_not_today` (2026-11-20) |
 | F10 metrics | `queue_metrics_read` (`queue.read_metrics`) | per day and session |
 
 With sessions, «van por el …» (`now_serving_number`) and the professional's start are the

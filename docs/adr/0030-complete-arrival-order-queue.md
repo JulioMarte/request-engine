@@ -103,6 +103,13 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
 8. **«Ya llegué» with today's appointment (F8).** `queue_join` in person with
    `reservation_id` from the holder's number: the appointment must be the patient's, at the
    queue's location/offering, not served, and of today; the arrival records its attendance.
+   *Addendum 2026-11-20 (live bug: the desk checked in tomorrow's appointment at 6 p.m.):*
+   the day rule now holds for every caller and both paths that link an appointment to a
+   turn (`queue_check_in` and `queue_join`, desk, assistant or holder): the appointment's
+   start in the queue's timezone must be on the turn's day (today for an arrival; early or
+   late the same day is fine), otherwise `409 reservation_not_today` with
+   `reservation_local_date` and `service_date`, and nothing is written. The holder's
+   earlier refusal (`422 tenant_reference_not_usable`) became this code.
 9. **Metrics (F10).** `queue_metrics_read` (`queue.read_metrics`): per day and session turns
    given (remote / in the room), called, served, absent, cancelled, released, first and last
    call, median minutes between calls and refused requests by reason, plus requests for

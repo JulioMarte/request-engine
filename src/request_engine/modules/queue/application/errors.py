@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 
@@ -51,6 +52,22 @@ class ReservationAlreadyServed(QueueError):
     def __init__(self, reservation_id: UUID) -> None:
         super().__init__(f"Reservation {reservation_id} visit was already served")
         self.reservation_id = reservation_id
+
+
+class ReservationNotToday(QueueError):
+    """The appointment is on another civil day than the turn (every arrival is today).
+
+    Dates are local to the queue's timezone (location, else organization, else UTC).
+    """
+
+    def __init__(self, reservation_id: UUID, reservation_date: date, service_date: date) -> None:
+        super().__init__(
+            f"Reservation {reservation_id} is on {reservation_date.isoformat()}, "
+            f"not on the turn's day {service_date.isoformat()}"
+        )
+        self.reservation_id = reservation_id
+        self.reservation_date = reservation_date
+        self.service_date = service_date
 
 
 class ActiveQueueEntryNotFound(QueueError):

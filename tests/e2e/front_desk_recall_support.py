@@ -1,12 +1,18 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import TypedDict, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from httpx import AsyncClient
 
 from request_engine.platform.security.context import ActorContext
 
+from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import ALL_PUBLIC_CAPABILITIES, TenantSandbox, auth, first_slot
+
+# ``seed_tenant_sandbox`` creates its location in this timezone.
+SANDBOX_TIMEZONE = "America/Santo_Domingo"
 
 FRONT_DESK_CAPABILITIES = frozenset(
     {
@@ -62,7 +68,11 @@ def front_desk_actor(sandbox: TenantSandbox) -> ActorContext:
 async def book_and_check_in(
     client: AsyncClient,
     sandbox: TenantSandbox,
+    conn: PgConnection,
 ) -> tuple[BookedReservationPayload, CheckedInEntryPayload]:
+    """Book through the API, put the appointment later today and check it in (the queue
+    admits an appointment only on its own day). Read its day board with ``today_params``."""
+
     slot = await first_slot(client, sandbox)
     booked = await client.post(
         "/v1/appointments",
@@ -71,6 +81,7 @@ async def book_and_check_in(
     )
     assert booked.status_code == 201, booked.text
     reservation = cast(BookedReservationPayload, booked.json())
+    move_reservation_to_later_today(conn, reservation["id"])
     checked_in = await client.post(
         f"/v1/queues/{sandbox.queue_id}/check-in",
         json={"subject_party_id": str(sandbox.party_id), "reservation_id": reservation["id"]},
@@ -78,6 +89,18 @@ async def book_and_check_in(
     )
     assert checked_in.status_code == 201, checked_in.text
     return reservation, cast(CheckedInEntryPayload, checked_in.json())
+
+
+def today_params(sandbox: TenantSandbox) -> dict[str, str]:
+    """Today's day-board window in the sandbox location's timezone."""
+
+    zone = ZoneInfo(SANDBOX_TIMEZONE)
+    start = datetime.combine(datetime.now(zone).date(), time.min, zone)
+    return {
+        "window_start": start.isoformat(),
+        "window_end": (start + timedelta(days=1)).isoformat(),
+        "location_id": str(sandbox.location_id),
+    }
 
 
 def day_params(sandbox: TenantSandbox) -> dict[str, str]:

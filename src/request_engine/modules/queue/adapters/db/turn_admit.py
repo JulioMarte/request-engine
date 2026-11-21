@@ -1,18 +1,18 @@
 """One admission of a turn under the service-queue lock (``queue.join``, ``queue.issue_turn``).
 
 Callers have already resolved who may act for the subject. This step plans the day and
-the session (``turn_admission.plan_turn_day``), validates the appointment of an arrival
-with ``reservation_id`` (F8), enforces one active turn per subject, queue and day, the
-remote caps, and inserts the entry (the number comes from the day or session counter in
-the same INSERT). Lock order: service queue -> intake control -> (reservation FOR SHARE)
--> counter row (inside the INSERT) -> attendance.
+the session (``turn_admission.plan_turn_day``), validates the appointment of a turn with
+``reservation_id`` (F8: the subject's, at the queue, not served, on the turn's day),
+enforces one active turn per subject, queue and day, the remote caps, and inserts the
+entry (the number comes from the day or session counter in the same INSERT). Lock order:
+service queue -> intake control -> (reservation FOR SHARE) -> counter row (inside the
+INSERT) -> attendance.
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from typing import cast
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,10 +41,7 @@ from request_engine.modules.queue.adapters.db.turn_admission import (
 )
 from request_engine.modules.queue.adapters.db.turn_order import queue_service_day
 from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
-from request_engine.modules.queue.application.errors import (
-    AlreadyInQueue,
-    TenantReferenceNotUsable,
-)
+from request_engine.modules.queue.application.errors import AlreadyInQueue
 from request_engine.modules.queue.contracts.service_queue import QueueEntry
 from request_engine.platform.security.inbound_contact import InboundContact
 
@@ -65,8 +62,6 @@ class TurnAdmission:
     # The attested sender whose number the per-number cap counts (None for the desk).
     sender: InboundContact | None = None
     by_desk: bool = False
-    # F8: an arrival with the appointment of today (holder mode).
-    appointment_must_be_today: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,28 +173,19 @@ async def _require_appointment(
     """Validate the appointment of an arrival; True when it is a visitador médico's."""
 
     reservation_id = cast(UUID, admission.reservation_id)
+    # The appointment must be on the turn's day (today for an arrival), for the desk, the
+    # assistant and the holder alike (live bug 2026-11-20).
     match = await require_reservation_match(
         session,
         organization_id=admission.organization_id,
+        queue_id=admission.queue_id,
         reservation_id=reservation_id,
         subject_party_id=admission.subject_party_id,
         queue_location_id=queue_location_id,
         queue_offering_id=queue_offering_id,
+        service_date=plan.service_date,
     )
     await ensure_reservation_not_served(session, admission.organization_id, reservation_id)
-    if admission.appointment_must_be_today:
-        starts = (
-            await session.execute(
-                text(
-                    "SELECT lower(during) FROM request_engine.reservations "
-                    "WHERE organization_id = :organization_id AND id = :reservation_id"
-                ),
-                {"organization_id": admission.organization_id, "reservation_id": reservation_id},
-            )
-        ).scalar_one()
-        local_day = cast(datetime, starts).astimezone(ZoneInfo(plan.timezone)).date()
-        if local_day != plan.service_date:
-            raise TenantReferenceNotUsable("reservation_id", reservation_id)
     return match.visit_kind == MEDICAL_VISITOR_VISIT
 
 

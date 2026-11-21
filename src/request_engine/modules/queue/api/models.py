@@ -94,7 +94,16 @@ class QueueStatusView(BaseModel):
 class JoinQueueBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     subject_party_id: UUID
-    reservation_id: UUID | None = None
+    reservation_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The appointment this turn is for (arrival with an appointment): confirmed, of "
+            "this subject, at the queue's location/offering, not served, and on the turn's "
+            "day in the queue's timezone (today for an arrival). Another day is 409 "
+            "reservation_not_today (details: reservation_local_date, service_date) and "
+            "nothing is written."
+        ),
+    )
     offering_id: UUID | None = None
     presence: Literal["remote", "on_site"] = Field(
         default="on_site",

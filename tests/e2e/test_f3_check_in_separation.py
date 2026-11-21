@@ -8,6 +8,7 @@ from request_engine.platform.security.context import ActorContext
 
 from .contextual_supply_support import contextualize_sandbox
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import (
     TenantSandbox,
     actor_for,
@@ -82,6 +83,8 @@ async def test_check_in_keeps_reservation_planning_separate_and_walk_in_reservat
         assert booked.status_code == 201, booked.text
         reservation = cast(dict[str, Any], booked.json())
         reservation_id = UUID(reservation["id"])
+        # Its day comes before the arrival (the queue admits it only on its own day).
+        move_reservation_to_later_today(e2e_admin_conn, reservation_id)
         before_reservation = _reservation_snapshot(e2e_admin_conn, reservation_id)
         before_claims = _capacity_claim_snapshot(e2e_admin_conn, reservation_id)
 

@@ -26,7 +26,7 @@ from request_engine.platform.db.session import SessionFactory, tenant_transactio
 from request_engine.platform.security.context import ActorContext
 
 from .f3_acceptance_assertions import acceptance_actor
-from .front_desk_recall_support import book_and_check_in, day_params
+from .front_desk_recall_support import book_and_check_in, today_params
 from .operational_support import PgConnection
 from .tenant_sandbox import TenantSandbox, auth, client_with_actors, seed_tenant_sandbox
 
@@ -62,12 +62,12 @@ async def test_day_board_reports_the_served_visit_after_completion(
     other = seed_tenant_sandbox(e2e_admin_conn, "served-visit-other")
     actors = {clinic.token: _front_desk(clinic), other.token: _front_desk(other)}
     async with client_with_actors(e2e_session_factory, actors) as client:
-        reservation, entry = await book_and_check_in(client, clinic)
+        reservation, entry = await book_and_check_in(client, clinic, e2e_admin_conn)
         reservation_id = reservation["id"]
         entry_id = entry["id"]
 
         waiting = await client.get(
-            "/v1/appointments/day-board", params=day_params(clinic), headers=auth(clinic)
+            "/v1/appointments/day-board", params=today_params(clinic), headers=auth(clinic)
         )
         assert waiting.status_code == 200, waiting.text
         before = _board_row(waiting.json(), reservation_id)
@@ -94,7 +94,7 @@ async def test_day_board_reports_the_served_visit_after_completion(
         assert started.status_code == 201, started.text
         session_id = started.json()["id"]
         serving = await client.get(
-            "/v1/appointments/day-board", params=day_params(clinic), headers=auth(clinic)
+            "/v1/appointments/day-board", params=today_params(clinic), headers=auth(clinic)
         )
         in_service = _board_row(serving.json(), reservation_id)
         assert in_service["queue_entry_status"] == "serving"
@@ -107,12 +107,12 @@ async def test_day_board_reports_the_served_visit_after_completion(
         assert completed.status_code == 200, completed.text
 
         board = await client.get(
-            "/v1/appointments/day-board", params=day_params(clinic), headers=auth(clinic)
+            "/v1/appointments/day-board", params=today_params(clinic), headers=auth(clinic)
         )
         assert board.status_code == 200, board.text
         after = _board_row(board.json(), reservation_id)
         foreign = await client.get(
-            "/v1/appointments/day-board", params=day_params(other), headers=auth(other)
+            "/v1/appointments/day-board", params=today_params(other), headers=auth(other)
         )
         assert foreign.status_code == 200, foreign.text
         foreign_items = cast(list[dict[str, Any]], foreign.json())

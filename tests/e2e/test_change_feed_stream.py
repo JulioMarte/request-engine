@@ -108,7 +108,7 @@ async def test_day_board_stream_is_commit_only_pii_free_tenant_isolated_and_repl
                 timespec="milliseconds"
             ).replace("+00:00", "Z")
 
-            entry = await check_in(client, clinic, reservation["id"])
+            entry = await check_in(client, e2e_admin_conn, clinic, reservation["id"])
             checked_in = event_data(await sse.event())
             if checked_in["kind"] == "reservation.checked_in.v1":
                 # B1 (migration 0026): the in-person check-in is also the attendance.

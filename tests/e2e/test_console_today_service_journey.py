@@ -27,6 +27,7 @@ from request_engine.platform.db.session import SessionFactory
 
 from .console_owner_support import csrf, owner_console
 from .native_provisioning_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today, today_window
 
 pytestmark = [pytest.mark.postgres, pytest.mark.e2e]
 _POLICY = "tenant-controller-v20"
@@ -156,6 +157,9 @@ async def test_owner_calls_starts_and_finishes_a_booked_customer_from_today(
             (party_id,),
         )
 
+        assert isinstance(reservation_id, UUID)
+        # The appointment's day comes: the queue admits it only on its own day.
+        move_reservation_to_later_today(conn, reservation_id)
         today = await browser.get(f"/tenants/{org}/today")
         checked_in = await browser.post(
             f"/tenants/{org}/today/appointments/{reservation_id}/check-in",
@@ -180,7 +184,7 @@ async def test_owner_calls_starts_and_finishes_a_booked_customer_from_today(
         headers = {"Authorization": f"Bearer {owner.token}", "X-RE-Organization-ID": str(org)}
         board = await owner.runtime.get(
             "/v1/appointments/day-board",
-            params={"window_start": f"{_DAY}T00:00:00+00:00", "window_end": "2030-01-08T00:00:00Z"},
+            params=today_window(conn, reservation_id),
             headers=headers,
         )
         assert board.status_code == 200, board.text
@@ -259,7 +263,7 @@ async def test_owner_calls_starts_and_finishes_a_booked_customer_from_today(
         # rendering itself is proven by the console unit tests).
         served_board = await owner.runtime.get(
             "/v1/appointments/day-board",
-            params={"window_start": f"{_DAY}T00:00:00+00:00", "window_end": "2030-01-08T00:00:00Z"},
+            params=today_window(conn, reservation_id),
             headers=headers,
         )
         assert served_board.status_code == 200, served_board.text

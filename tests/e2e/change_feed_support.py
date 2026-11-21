@@ -20,6 +20,7 @@ from request_engine.platform.security.context import ActorContext
 
 from .f3_acceptance_assertions import acceptance_actor
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import SandboxResolver, TenantSandbox, auth
 
 SIGNING_KEY = b"request-engine-e2e-change-feed-key"
@@ -109,8 +110,12 @@ async def book(client: httpx.AsyncClient, sandbox: TenantSandbox) -> dict[str, A
 
 
 async def check_in(
-    client: httpx.AsyncClient, sandbox: TenantSandbox, reservation_id: str
+    client: httpx.AsyncClient, conn: PgConnection, sandbox: TenantSandbox, reservation_id: str
 ) -> dict[str, Any]:
+    """Check the booked appointment in on its day: it is first put later today (the queue
+    admits an appointment only on its own day; a direct SQL move emits no change event)."""
+
+    move_reservation_to_later_today(conn, reservation_id)
     checked_in = await client.post(
         f"/v1/queues/{sandbox.queue_id}/check-in",
         json={"subject_party_id": str(sandbox.party_id), "reservation_id": reservation_id},

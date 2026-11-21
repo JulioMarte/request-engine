@@ -139,6 +139,17 @@ They are distinct from the existing subject-facing `queue.join`.
 
 Reservation-backed check-in validates confirmed same-tenant planning context and creates QueueEntry without mutating Reservation or CapacityClaim.
 
+Appointment day (2026-11-20, live bug: tomorrow's appointment entered today's line):
+`queue.check_in` and `queue.join` with `reservation_id` require the appointment's start,
+read in the queue's timezone (`service_queue_timezone`: location, else organization,
+else UTC), to fall on the turn's service day, which is today for every arrival. Early
+or late the same day is accepted; any other day is `409 reservation_not_today`
+(`details`: `reservation_id`, `reservation_local_date`, `service_date`) with nothing
+written. The check lives in `require_reservation_match`, the single validation every
+reservation link goes through, for the desk, the assistant and the holder alike (it
+replaced F8's holder-only check, which answered `422 tenant_reference_not_usable`).
+Check-ins without a reservation are unchanged.
+
 Served-visit guard (INV-SERVED-VISIT-001): `queue.check_in` and `queue.join` refuse a
 Reservation that already has a `completed` QueueEntry in **any** queue with
 `409 reservation_already_served`. Check-in reads the Reservation `FOR SHARE` after

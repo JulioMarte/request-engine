@@ -10,7 +10,16 @@ from request_engine.modules.queue.contracts.live_queue import LiveQueueEntry, St
 class CheckInBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     subject_party_id: UUID
-    reservation_id: UUID | None = None
+    reservation_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The appointment being checked in: confirmed, of this subject, at the queue's "
+            "location/offering, not served, and of today in the queue's timezone (early or "
+            "late the same day is fine). An appointment of another day is 409 "
+            "reservation_not_today (details: reservation_local_date, service_date) and "
+            "nothing is written. Omit for a walk-in."
+        ),
+    )
     offering_id: UUID | None = None
     expected_workload_classification_id: UUID | None = None
     priority: Literal["none", "urgent", "preferential", "visitor"] | None = Field(

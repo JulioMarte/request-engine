@@ -14,6 +14,7 @@ from .f3_acceptance_assertions import (
     seed_walk_in_subject,
 )
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import auth, client_with_actors, first_slot, seed_tenant_sandbox
 
 
@@ -52,6 +53,8 @@ async def test_reservation_to_completed_service_is_one_authoritative_f3_journey(
         )
         assert booked.status_code == 201, booked.text
         reservation_id = UUID(cast(dict[str, Any], booked.json())["id"])
+        # Its day comes before the arrival (the queue admits it only on its own day).
+        move_reservation_to_later_today(e2e_admin_conn, reservation_id)
         reservation_before = reservation_snapshot(e2e_admin_conn, reservation_id)
         claims_before = capacity_claim_snapshot(e2e_admin_conn, reservation_id)
         checked_in = await client.post(

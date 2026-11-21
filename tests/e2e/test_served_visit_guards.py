@@ -40,6 +40,7 @@ from request_engine.platform.security.context import ActorContext
 
 from .front_desk_recall_support import FRONT_DESK_CAPABILITIES
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import (
     ALL_PUBLIC_CAPABILITIES,
     TenantSandbox,
@@ -104,13 +105,19 @@ async def _slots(client: httpx.AsyncClient, sandbox: TenantSandbox) -> list[dict
     return slots
 
 
-async def _book(client: httpx.AsyncClient, sandbox: TenantSandbox, option_id: str) -> Any:
+async def _book(
+    client: httpx.AsyncClient, conn: PgConnection, sandbox: TenantSandbox, option_id: str
+) -> Any:
+    """Book through the API, then put the appointment later today: it is checked in, and
+    the queue admits an appointment only on its own day."""
+
     booked = await client.post(
         "/v1/appointments",
         json={"option_id": option_id, "subject_party_id": str(sandbox.party_id)},
         headers=auth(sandbox, idempotency_key=_key("book")),
     )
     assert booked.status_code == 201, booked.text
+    move_reservation_to_later_today(conn, booked.json()["id"])
     return booked.json()
 
 
@@ -225,7 +232,7 @@ async def test_served_reservation_cannot_be_readmitted_cancelled_or_rescheduled(
     second_queue = _second_queue(e2e_admin_conn, clinic)
     async with client_with_actors(e2e_session_factory, {clinic.token: _actor(clinic)}) as client:
         slots = await _slots(client, clinic)
-        reservation = await _book(client, clinic, slots[0]["option_id"])
+        reservation = await _book(client, e2e_admin_conn, clinic, slots[0]["option_id"])
 
         # Negative control: leaving the queue is not a served visit, so the same
         # reservation may be checked in again (the guard is not over-broad).
@@ -288,7 +295,7 @@ async def test_concurrent_check_ins_of_one_reservation_admit_exactly_one_entry(
     clinic = seed_tenant_sandbox(e2e_admin_conn, "served-guard-race-check-in")
     async with client_with_actors(e2e_session_factory, {clinic.token: _actor(clinic)}) as client:
         reservation = await _book(
-            client, clinic, str((await first_slot(client, clinic))["option_id"])
+            client, e2e_admin_conn, clinic, str((await first_slot(client, clinic))["option_id"])
         )
         # Barrier: hold the queue serialization root so both admissions are in
         # flight (each in its own transaction/connection) before either decides.
@@ -342,7 +349,7 @@ async def test_cancel_racing_an_in_flight_completion_waits_and_refuses_the_serve
     clinic = seed_tenant_sandbox(e2e_admin_conn, "served-guard-race-cancel")
     async with client_with_actors(e2e_session_factory, {clinic.token: _actor(clinic)}) as client:
         reservation = await _book(
-            client, clinic, str((await first_slot(client, clinic))["option_id"])
+            client, e2e_admin_conn, clinic, str((await first_slot(client, clinic))["option_id"])
         )
         entry = await _check_in(client, clinic, clinic.queue_id, reservation["id"])
         assert entry.status_code == 201, entry.text
@@ -393,7 +400,7 @@ async def test_cancel_waits_for_an_in_flight_admission_of_the_same_reservation(
     clinic = seed_tenant_sandbox(e2e_admin_conn, "served-guard-race-admission")
     async with client_with_actors(e2e_session_factory, {clinic.token: _actor(clinic)}) as client:
         reservation = await _book(
-            client, clinic, str((await first_slot(client, clinic))["option_id"])
+            client, e2e_admin_conn, clinic, str((await first_slot(client, clinic))["option_id"])
         )
         # Barrier on the Offering: the admission's QueueEntry insert checks the
         # offering foreign key (FOR KEY SHARE) after the Reservation was read and

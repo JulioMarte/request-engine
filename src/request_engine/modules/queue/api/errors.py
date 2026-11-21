@@ -18,6 +18,7 @@ from request_engine.modules.queue.application.errors import (
     QueuePolicyRevisionConflict,
     QueueTurnNotAdmissible,
     ReservationAlreadyServed,
+    ReservationNotToday,
     ServiceQueueHasActiveEntries,
     ServiceQueueRevisionConflict,
     ServiceQueueStateUnchanged,
@@ -130,6 +131,18 @@ def _queue_error(exc: QueueError) -> tuple[int, ErrorBody]:
             "it cannot be checked in or added to a queue again",
             resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
             details={"reservation_id": str(exc.reservation_id)},
+        )
+    if isinstance(exc, ReservationNotToday):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="reservation_not_today",
+            message="the appointment is on another day; it can be checked in or added to a "
+            "queue only on its own day (in the queue's timezone)",
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details={
+                "reservation_id": str(exc.reservation_id),
+                "reservation_local_date": exc.reservation_date.isoformat(),
+                "service_date": exc.service_date.isoformat(),
+            },
         )
     if isinstance(exc, ActiveQueueEntryNotFound):
         return status.HTTP_409_CONFLICT, ErrorBody(

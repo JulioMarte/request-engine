@@ -30,6 +30,7 @@ from request_engine.platform.db.session import SessionFactory
 
 from .front_desk_recall_support import book_and_check_in, front_desk_actor
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import (
     OVERRIDE_CAPABILITIES,
     TenantSandbox,
@@ -258,6 +259,8 @@ async def test_receptionist_registers_books_and_checks_in_through_the_console(
         assert "Otra persona cambió esta cita" in stale.text
         assert _reservations(e2e_admin_conn, party_id) == [(reservation_id, "confirmed")]
 
+        # The appointment's day comes: the queue admits it only on its own day.
+        move_reservation_to_later_today(e2e_admin_conn, reservation_id)
         checked_in = await front.post(
             f"/tenants/{org}/today/appointments/{reservation_id}/check-in",
             data={
@@ -297,7 +300,7 @@ async def test_receptionist_without_supply_authority_starts_service_from_today(
     ).fetchone()
     assert representations == (0,)
     async with _console(tmp_path, e2e_session_factory, sandbox) as (front, _limited, runtime):
-        _, entry = await book_and_check_in(runtime, sandbox)
+        _, entry = await book_and_check_in(runtime, sandbox, e2e_admin_conn)
         called = await runtime.post(
             f"/v1/queues/{sandbox.queue_id}/call-next",
             headers=auth(sandbox, idempotency_key="console-start-call-0001"),

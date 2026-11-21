@@ -9,8 +9,8 @@ from .front_desk_recall_support import (
     CheckedInEntryPayload,
     DayBoardPayload,
     book_and_check_in,
-    day_params,
     front_desk_actor,
+    today_params,
 )
 from .operational_support import PgConnection
 from .tenant_sandbox import auth, client_with_actors, seed_tenant_sandbox
@@ -52,7 +52,7 @@ async def test_day_board_exposes_multi_queue_ambiguity_created_through_api(
     async with client_with_actors(
         e2e_session_factory, {sandbox.token: front_desk_actor(sandbox)}
     ) as client:
-        reservation, first_entry = await book_and_check_in(client, sandbox)
+        reservation, first_entry = await book_and_check_in(client, sandbox, e2e_admin_conn)
         second = await client.post(
             f"/v1/queues/{second_queue}/check-in",
             json={
@@ -67,7 +67,7 @@ async def test_day_board_exposes_multi_queue_ambiguity_created_through_api(
 
         board = await client.get(
             "/v1/appointments/day-board",
-            params=day_params(sandbox),
+            params=today_params(sandbox),
             headers=auth(sandbox),
         )
         assert board.status_code == 200

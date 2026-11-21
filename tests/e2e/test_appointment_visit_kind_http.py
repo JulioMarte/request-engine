@@ -27,6 +27,7 @@ from request_engine.platform.security.context import ActorContext
 from .f3_acceptance_assertions import acceptance_actor, seed_walk_in_subject
 from .front_desk_recall_support import day_params
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import TenantSandbox, auth, client_with_actors, first_slot, seed_tenant_sandbox
 
 pytestmark = [pytest.mark.postgres, pytest.mark.e2e, pytest.mark.contract]
@@ -152,6 +153,8 @@ async def test_a_checked_in_visitor_follows_the_doctors_rule_not_the_appointment
         ids: dict[str, str] = {}
         visit = await _book(client, clinic, clinic.party_id, {"visit_kind": "medical_visitor"})
         assert visit.status_code == 201, visit.text
+        # The visit is later today (the queue admits an appointment only on its own day).
+        move_reservation_to_later_today(e2e_admin_conn, visit.json()["id"])
         checked = await client.post(
             f"/v1/queues/{clinic.queue_id}/check-in",
             json={"subject_party_id": str(clinic.party_id), "reservation_id": visit.json()["id"]},

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from typing import cast
 from uuid import UUID
 
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.queue.application.errors import (
     ReservationAlreadyServed,
+    ReservationNotToday,
     TenantReferenceNotUsable,
 )
 
@@ -74,23 +76,42 @@ async def require_reservation_match(
     session: AsyncSession,
     *,
     organization_id: UUID,
+    queue_id: UUID,
     reservation_id: UUID,
     subject_party_id: UUID,
     queue_location_id: UUID | None,
     queue_offering_id: UUID | None,
+    service_date: date,
 ) -> ReservationMatch:
+    """The appointment a queue entry links to: the subject's, confirmed, at the queue's
+    location/offering and on the turn's day.
+
+    Every path that links a Reservation to a QueueEntry (``queue.check_in`` and
+    ``queue.join``) goes through here. The day rule (live bug 2026-11-20: tomorrow's
+    appointment entered today's line) compares the start of the appointment, read in the
+    queue's timezone (``service_queue_timezone``: location, else organization, else UTC),
+    with the turn's service day, which is today for every arrival: early or late the same
+    day is accepted, any other day is ``ReservationNotToday``.
+    """
+
     row = (
         (
             await session.execute(
                 text(
-                    "SELECT r.subject_party_id,r.location_id,ov.offering_id,r.visit_kind "
+                    "SELECT r.subject_party_id,r.location_id,ov.offering_id,r.visit_kind,"
+                    "(lower(r.during) AT TIME ZONE request_engine.service_queue_timezone("
+                    ":organization_id,:queue_id))::date AS local_date "
                     "FROM request_engine.reservations r "
                     "JOIN request_engine.offering_versions ov "
                     "ON ov.organization_id=r.organization_id AND ov.id=r.offering_version_id "
                     "WHERE r.organization_id=:organization_id AND r.id=:reservation_id "
                     "AND r.status='confirmed' FOR SHARE OF r"
                 ),
-                {"organization_id": organization_id, "reservation_id": reservation_id},
+                {
+                    "organization_id": organization_id,
+                    "queue_id": queue_id,
+                    "reservation_id": reservation_id,
+                },
             )
         )
         .mappings()
@@ -103,6 +124,9 @@ async def require_reservation_match(
     offering_id = cast(UUID, row["offering_id"])
     if queue_offering_id is not None and offering_id != queue_offering_id:
         raise TenantReferenceNotUsable("reservation_id", reservation_id)
+    local_date = cast(date, row["local_date"])
+    if local_date != service_date:
+        raise ReservationNotToday(reservation_id, local_date, service_date)
     return ReservationMatch(offering_id=offering_id, visit_kind=cast(str, row["visit_kind"]))
 
 

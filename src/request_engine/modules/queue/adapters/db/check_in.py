@@ -110,14 +110,16 @@ async def check_in(
                 # Booking cancel/reschedule lock the reservation FOR UPDATE and never a
                 # service queue, so the edge is acyclic: a concurrent cancel either
                 # commits first (the reservation is then no longer confirmed) or waits
-                # until this admission commits.
+                # until this admission commits. The appointment must be of today.
                 match = await require_reservation_match(
                     session,
                     organization_id=command.organization_id,
+                    queue_id=command.queue_id,
                     reservation_id=command.reservation_id,
                     subject_party_id=command.subject_party_id,
                     queue_location_id=cast(UUID | None, queue["location_id"]),
                     queue_offering_id=cast(UUID | None, queue["offering_id"]),
+                    service_date=today,
                 )
                 await ensure_reservation_not_served(
                     session, command.organization_id, command.reservation_id

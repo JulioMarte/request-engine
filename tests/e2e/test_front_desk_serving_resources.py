@@ -130,7 +130,7 @@ async def test_receptionist_without_supply_authority_lists_who_serves_and_starts
     assert supply_representations == (0,)
     path = f"/v1/locations/{clinic.location_id}/serving-resources"
     async with client_with_actors(e2e_session_factory, actors) as client:
-        _, entry = await book_and_check_in(client, clinic)
+        _, entry = await book_and_check_in(client, clinic, e2e_admin_conn)
         supply = await client.get(
             "/v1/booking/resources",
             params={"authority_party_id": str(clinic.party_id)},

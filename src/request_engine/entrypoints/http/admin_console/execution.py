@@ -72,6 +72,10 @@ _HUMAN_ERRORS = {
         "Esta cita ya fue atendida. No se puede volver a registrar su llegada, "
         "cancelar ni cambiar de fecha."
     ),
+    "reservation_not_today": (
+        "Esta cita es de otro día. Su llegada solo se puede registrar el día de la cita; "
+        "si viene hoy sin cita, regístrela como llegada sin cita."
+    ),
     "rate_limited": "Se hicieron demasiados intentos. Espere un momento e intente de nuevo.",
     "control_unreachable": (
         "No se pudo conectar con el servidor. No se hizo ningún cambio. "

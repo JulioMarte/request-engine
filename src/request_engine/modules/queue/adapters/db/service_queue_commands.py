@@ -148,7 +148,6 @@ class PostgresServiceQueueCommands:
                     sender=(
                         command.inbound_contact if authority.contact_point_id is not None else None
                     ),
-                    appointment_must_be_today=command.inbound_contact is not None,
                 ),
             )
             entry = admitted.entry

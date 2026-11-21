@@ -314,7 +314,9 @@ def create_router(
             "presence=remote issues a turn from outside (WhatsApp): it respects the queue's "
             "intake stop, opening time, daily cap, walk-in reserve and turns per number, "
             "and is called only after queue_ticket_arrive. With X-RE-Inbound-Contact the "
-            "subject must be the sender's own Party. Returns the readable ticket_number."
+            "subject must be the sender's own Party. With reservation_id the appointment "
+            "must be on the turn's day (409 reservation_not_today otherwise). Returns the "
+            "readable ticket_number."
         ),
         response_model=QueueEntryView,
         status_code=status.HTTP_201_CREATED,

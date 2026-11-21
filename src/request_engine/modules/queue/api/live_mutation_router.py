@@ -83,6 +83,14 @@ def create_live_mutation_router(
         check_in,
         capability="queue.check_in",
         methods=["POST"],
+        summary="Check in an arrival",
+        description=(
+            "Admits somebody who is in the room: a walk-in, or with reservation_id the "
+            "appointment of today (in the queue's timezone; early or late the same day). "
+            "An appointment of another day is 409 reservation_not_today and nothing is "
+            "written. When the subject already holds a remote turn today, that turn is "
+            "marked present instead (keeping its number) and no reservation is linked."
+        ),
         response_model=LiveQueueEntryView,
         status_code=status.HTTP_201_CREATED,
     )
