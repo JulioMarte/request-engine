@@ -23,6 +23,24 @@ IdempotencyKey = Annotated[
 ]
 
 
+CHAT_PLATFORM = "chat"
+
+
+def recorded_attribution(
+    actor: ActorContext, sender: object | None
+) -> tuple[PartySourceKind, str | None]:
+    """(source_kind, platform) of an identity fact.
+
+    With an admitted channel attestation the patient typed or photographed the value
+    in a chat: the fact is the subject's own (``subject``, platform ``chat``). Without
+    it the actor's own attribution applies unchanged.
+    """
+
+    if sender is not None:
+        return PartySourceKind.SUBJECT, CHAT_PLATFORM
+    return source_kind(actor), actor.platform
+
+
 def source_kind(actor: ActorContext) -> PartySourceKind:
     """Derive authority attribution from the effective principal's kind.
 

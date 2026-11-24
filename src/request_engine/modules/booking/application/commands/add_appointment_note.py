@@ -13,6 +13,7 @@ from uuid import UUID
 
 from request_engine.modules.booking.contracts.appointment_notes import AppointmentNote
 from request_engine.modules.booking.domain.appointment_notes import normalize_note_body
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +24,9 @@ class AddAppointmentNoteCommand:
     body: str
     idempotency_key: str
     supersedes_note_id: UUID | None = None
+    # A channel adapter's attested sender: the note is the patient's, admitted only when
+    # the sender is the subject, its appointments.manage representative or the booker.
+    holder_contact: InboundContact | None = None
 
 
 class AddAppointmentNoteHandler(Protocol):

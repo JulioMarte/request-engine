@@ -60,11 +60,14 @@ class PartyDocumentConflict(PartyRegistryError):
         *,
         existing_party_id: UUID | None = None,
         existing_display_name: str | None = None,
+        conflict: str | None = None,
     ) -> None:
         super().__init__(f"party identity document conflict: {reason}")
         self.reason = reason
         self.existing_party_id = existing_party_id
         self.existing_display_name = existing_display_name
+        # "party_has_other_document" | "value_held_by_other_party" (None: not classified).
+        self.conflict = conflict
 
 
 class PartyRevisionNotFound(PartyRegistryError):

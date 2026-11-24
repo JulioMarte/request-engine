@@ -95,6 +95,7 @@ async def raise_document_conflict(
                     "identity document value already registered for another party",
                     existing_party_id=cast(UUID, row["party_id"]),
                     existing_display_name=cast(str, row["display_name"]),
+                    conflict="value_held_by_other_party",
                 ) from None
     raise exc
 
@@ -110,6 +111,7 @@ async def raise_added_document_conflict(
         raise PartyDocumentConflict(
             "party already holds an active document for this kind and authority",
             existing_party_id=party_id,
+            conflict="party_has_other_document",
         ) from None
     await raise_document_conflict(session_factory, organization_id, (document,), exc)
 

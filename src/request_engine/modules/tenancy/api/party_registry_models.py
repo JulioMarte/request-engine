@@ -116,6 +116,24 @@ class PartyIdentityDocumentView(BaseModel):
         )
 
 
+class AddedPartyIdentityDocumentView(PartyIdentityDocumentView):
+    warnings: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Non-blocking quality signals; 'cedula_check_digit_mismatch' means the JCE "
+            "check digit does not match (old cédulas may still be genuine): confirm the "
+            "number with the person. The document is stored either way."
+        ),
+    )
+
+    @classmethod
+    def added(
+        cls, document: PartyIdentityDocument, warnings: tuple[str, ...]
+    ) -> "AddedPartyIdentityDocumentView":
+        base = PartyIdentityDocumentView.from_contract(document)
+        return cls(**base.model_dump(), warnings=warnings)
+
+
 class RegisteredPartyView(BaseModel):
     party_id: UUID
     party_kind: PartyKind

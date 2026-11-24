@@ -341,6 +341,33 @@ keeps it in the URL fragment (`/datos#<token>`), so it never reaches a server lo
 `Referer`. Rate limiting: per link (10 rejected submissions) in the engine and per client
 address in the app BFF.
 
+### Patient data typed or photographed in chat (owner decision 2026-11-24)
+
+The intake link is now optional: the assistant records what the patient types, dictates
+or photographs, forwarding the sender in `X-RE-Inbound-Contact` (guarantee
+INV-PATIENT-DATA-BY-CHAT-001). Without the header each operation keeps its operator
+behaviour (staff, or the agent under a staff delegation).
+
+| operationId | Method and path | Capability (agent risk) | With the header |
+| --- | --- | --- | --- |
+| `parties_add_document` | `POST /v1/parties/{party_id}/documents` | `parties.add_document` (`reversible_write`) | Body `{kind: "cedula", value}` (separators allowed; authority defaults to `DO:JCE`), Idempotency-Key. `201` document view plus `warnings` (`["cedula_check_digit_mismatch"]` when the JCE check digit fails: stored anyway, confirm with the person). |
+| `parties_add_administrative_identifier` | `POST /v1/parties/{party_id}/administrative-identifiers` | `parties.add_administrative_identifier` (`reversible_write`) | Body `{kind: "insurance_member", issuer, value}` (issuer = aseguradora, value = afiliado; both normalized), Idempotency-Key. `201` identifier view. |
+| `appointments_note_add` | `POST /v1/appointments/{reservation_id}/notes` | `appointments.annotate` (`low_impact_write`) | Body `{body}`. The sender must be the subject (own number), its `appointments.manage` Representative or the number that booked it (E6), else `403 party_authority_required`. |
+
+Who may write a document or an identifier on `party_id`: the Party that currently
+possesses the sender's number, a Party the sender's own Party represents (active, current
+`appointments.book` or `appointments.manage` Representation: staff-registered guardian or
+holder-authorized contact), or a Party whose own record lists the sender's number while it
+holds no number of its own («para mi hija Ana»). Otherwise `403 holder_contact_required`.
+The fact is recorded `source_kind = subject`, `platform = chat`, with the sender evidence in
+the audit. The same value again returns the stored row (`201`, no new revision); another
+value of the same kind/issuer is `409` with `details.conflict = party_has_other_document` /
+`party_has_other_identifier`; a value another record holds is `409` with
+`details.conflict = value_held_by_other_party` and no Party id or name. Codes:
+`party_document_conflict`, `party_administrative_identifier_conflict`. A missing
+`channels.attest_inbound_contact` permission is `403 capability_required`; a malformed
+header is `400 inbound_contact_invalid`.
+
 ## «Esta cita es de otra persona»: changing the subject (2026-11-11)
 
 Migration `0023_reservation_subject_change`, operation `appointments_change_subject`

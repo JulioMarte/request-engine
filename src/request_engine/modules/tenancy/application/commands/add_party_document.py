@@ -12,6 +12,7 @@ from request_engine.modules.tenancy.domain.party_identity import (
     normalize_identity_document,
     normalize_identity_document_authority,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +27,10 @@ class AddPartyDocumentCommand:
     authority: str | None = None
     platform: str | None = None
     technical_principal_id: UUID | None = None
+    # A channel adapter's attested sender (X-RE-Inbound-Contact): the Party must be the
+    # sender's own, one the sender represents, or one whose record lists the sender's
+    # number while it holds none of its own (owner decision 2026-11-24).
+    holder_contact: InboundContact | None = None
 
 
 class AddPartyDocumentHandler(Protocol):

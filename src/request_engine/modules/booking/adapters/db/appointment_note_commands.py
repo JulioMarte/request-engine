@@ -5,7 +5,10 @@ LOCK     the Reservation row ``FOR KEY SHARE`` under tenant RLS: proves it exist
          in this tenant and keeps it visible; it does not conflict with lifecycle
          commands that update non-key Reservation columns, and no Resource or
          capacity root is touched (a note is not a capacity fact).
-VALIDATE ``supersedes_note_id`` names a note of the same Reservation (the
+VALIDATE with an attested sender (``holder_contact``), the sender's patient-side authority
+         over the Reservation (``require_inbound_contact_manage_authority``: subject's own
+         number, appointments.manage Representation or booked-by), else 403;
+         ``supersedes_note_id`` names a note of the same Reservation (the
          composite self-FK is the structural backstop).
 WRITE    one immutable ``reservation_notes`` row; the author kind is read from the
          authoritative principal row, never from the caller (trigger backstop).
@@ -23,6 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from request_engine.modules.booking.adapters.db.appointment_note_codec import (
     note_from_json,
     note_to_json,
+)
+from request_engine.modules.booking.adapters.db.subject_authority import (
+    require_inbound_contact_manage_authority,
 )
 from request_engine.modules.booking.application.commands.add_appointment_note import (
     AddAppointmentNoteCommand,
@@ -47,7 +53,7 @@ NOTE_ADDED_EVENT = "reservation.note_added.v1"
 
 _LOCK_RESERVATION = text(
     """
-    SELECT id FROM request_engine.reservations
+    SELECT id, subject_party_id FROM request_engine.reservations
      WHERE organization_id = :organization_id AND id = :reservation_id
      FOR KEY SHARE
     """
@@ -85,14 +91,15 @@ class PostgresAppointmentNoteCommands:
         self._session_factory = session_factory
 
     async def add_appointment_note(self, command: AddAppointmentNoteCommand) -> AppointmentNote:
-        fingerprint = command_fingerprint(
-            _CAPABILITY,
-            {
-                "reservation_id": command.reservation_id,
-                "body": command.body,
-                "supersedes_note_id": command.supersedes_note_id,
-            },
-        )
+        values: dict[str, object] = {
+            "reservation_id": command.reservation_id,
+            "body": command.body,
+            "supersedes_note_id": command.supersedes_note_id,
+        }
+        if command.holder_contact is not None:
+            # One agent Principal serves every chat: another sender's key never replays.
+            values["holder_contact"] = command.holder_contact.audit_details()
+        fingerprint = command_fingerprint(_CAPABILITY, values)
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
             idempotency_id, replay = await acquire_idempotency(
                 session,
@@ -104,7 +111,7 @@ class PostgresAppointmentNoteCommands:
             )
             if replay is not None:
                 return note_from_json(cast(dict[str, object], replay["note"]))
-            await _lock_and_validate(session, command)
+            authority = await _lock_and_validate(session, command)
             note = await _insert_note(session, command)
             await append_audit(
                 session,
@@ -119,6 +126,7 @@ class PostgresAppointmentNoteCommands:
                     "supersedes_note_id": _optional(note.supersedes_note_id),
                     "author_principal_kind": note.author_principal_kind,
                     "body_length": len(note.body),
+                    **({"subject_authority": authority} if authority is not None else {}),
                 },
             )
             await append_outbox(
@@ -138,17 +146,40 @@ class PostgresAppointmentNoteCommands:
             return note
 
 
-async def _lock_and_validate(session: AsyncSession, command: AddAppointmentNoteCommand) -> None:
+async def _lock_and_validate(
+    session: AsyncSession, command: AddAppointmentNoteCommand
+) -> dict[str, object] | None:
     locked = (
-        await session.execute(
-            _LOCK_RESERVATION,
-            {"organization_id": command.organization_id, "reservation_id": command.reservation_id},
+        (
+            await session.execute(
+                _LOCK_RESERVATION,
+                {
+                    "organization_id": command.organization_id,
+                    "reservation_id": command.reservation_id,
+                },
+            )
         )
-    ).first()
+        .mappings()
+        .first()
+    )
     if locked is None:
         raise ReservationNotFound(command.reservation_id)
+    authority: dict[str, object] | None = None
+    if command.holder_contact is not None:
+        evidence = await require_inbound_contact_manage_authority(
+            session,
+            organization_id=command.organization_id,
+            principal_id=command.principal_id,
+            subject_party_id=cast(UUID, locked["subject_party_id"]),
+            reservation_id=command.reservation_id,
+            inbound_contact=command.holder_contact,
+        )
+        authority = {
+            **evidence.audit_details(),
+            "inbound_contact": command.holder_contact.audit_details(),
+        }
     if command.supersedes_note_id is None:
-        return
+        return authority
     superseded = (
         await session.execute(
             _SUPERSEDED_EXISTS,
@@ -161,6 +192,7 @@ async def _lock_and_validate(session: AsyncSession, command: AddAppointmentNoteC
     ).first()
     if superseded is None:
         raise AppointmentNoteSupersedesUnknown(command.reservation_id, command.supersedes_note_id)
+    return authority
 
 
 async def _insert_note(

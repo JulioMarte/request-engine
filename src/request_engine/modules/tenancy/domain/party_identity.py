@@ -104,6 +104,35 @@ def normalize_identity_document(kind: str, value: str) -> str:
     return candidate
 
 
+CEDULA_CHECK_DIGIT_WARNING = "cedula_check_digit_mismatch"
+
+
+def cedula_check_digit_matches(digits: str) -> bool:
+    """JCE check digit: Luhn (weights 1,2,1,2,...) over the first 10 digits.
+
+    Advisory only: some cédulas issued before the current numbering fail it, so a
+    mismatch is reported as a warning and never rejects the value.
+    """
+
+    if not _CEDULA.fullmatch(digits):
+        return False
+    total = 0
+    for index, char in enumerate(digits[:10]):
+        product = int(char) * (2 if index % 2 else 1)
+        total += product // 10 + product % 10
+    return (10 - total % 10) % 10 == int(digits[10])
+
+
+def identity_document_warnings(kind: str, normalized_value: str) -> tuple[str, ...]:
+    """Non-blocking quality signals for an already normalized document value."""
+
+    if _document_kind(kind) is PartyDocumentKind.CEDULA and not cedula_check_digit_matches(
+        normalized_value
+    ):
+        return (CEDULA_CHECK_DIGIT_WARNING,)
+    return ()
+
+
 def name_search_key(display_name: str) -> str:
     """Return the accent-insensitive prefix-matching key for a display name."""
 

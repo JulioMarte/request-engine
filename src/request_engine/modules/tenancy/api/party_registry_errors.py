@@ -58,6 +58,8 @@ async def party_registry_error_handler(_: Request, exc: Exception) -> JSONRespon
 
 def _document_conflict_details(exc: PartyDocumentConflict) -> dict[str, object]:
     details: dict[str, object] = {"reason": exc.reason}
+    if exc.conflict is not None:
+        details["conflict"] = exc.conflict
     if exc.existing_party_id is not None:
         details["existing_party_id"] = str(exc.existing_party_id)
     if exc.existing_display_name is not None:

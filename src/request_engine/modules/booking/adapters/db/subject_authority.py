@@ -189,6 +189,48 @@ async def require_subject_authority(
     )
 
 
+async def require_inbound_contact_manage_authority(
+    session: AsyncSession,
+    *,
+    organization_id: UUID,
+    principal_id: UUID,
+    subject_party_id: UUID,
+    reservation_id: UUID,
+    inbound_contact: InboundContact,
+) -> SubjectAuthorityEvidence:
+    """The attested sender's own patient-side authority over one Reservation, or 403.
+
+    Strict form for commands where the sender must prove themselves (a note the patient
+    dictates in chat, owner decision 2026-11-24): the subject's own number, an
+    ``appointments.manage`` client-to-client Representation of the subject, or the number
+    that booked it (E6). No operator override and no Principal Representation fallback.
+    The caller already holds the Reservation row lock.
+    """
+
+    await attest_inbound_contact(
+        session,
+        organization_id=organization_id,
+        principal_id=principal_id,
+        inbound_contact=inbound_contact,
+    )
+    evidence = await _inbound_contact_authority(
+        session,
+        organization_id=organization_id,
+        subject_party_id=subject_party_id,
+        scope_key=_MANAGE,
+        inbound_contact=inbound_contact,
+    ) or await _booked_by_authority(
+        session,
+        organization_id=organization_id,
+        reservation_id=reservation_id,
+        scope_key=_MANAGE,
+        inbound_contact=inbound_contact,
+    )
+    if evidence is None:
+        raise SubjectAuthorityRequired(subject_party_id, _MANAGE)
+    return evidence
+
+
 async def _inbound_contact_authority(
     session: AsyncSession,
     *,

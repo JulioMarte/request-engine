@@ -36,6 +36,10 @@ from request_engine.modules.booking.contracts.appointment_notes import Appointme
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 
 class AppointmentNoteBody(BaseModel):
@@ -121,8 +125,10 @@ def add_appointment_note_routes(
         body: AppointmentNoteBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> AppointmentNoteView:
         require_capability(actor, "appointments.annotate")
+        sender = admit_inbound_contact(inbound_contact, actor)
         note = await add_appointment_note(
             handler,
             AddAppointmentNoteCommand(
@@ -132,6 +138,7 @@ def add_appointment_note_routes(
                 body=body.body,
                 supersedes_note_id=body.supersedes_note_id,
                 idempotency_key=idempotency_key,
+                holder_contact=sender,
             ),
         )
         return AppointmentNoteView.from_contract(note)
@@ -174,7 +181,10 @@ def add_appointment_note_routes(
         description=(
             "Append an internal staff note to an appointment (for example 'comes with her "
             "son' or 'asked for an invoice with RNC'). Notes are immutable: to correct one, "
-            "add a new note with supersedes_note_id. Works on cancelled appointments too."
+            "add a new note with supersedes_note_id. Works on cancelled appointments too. "
+            "When the patient dictates the note in chat, send X-RE-Inbound-Contact: the "
+            "sender must be the patient, their appointments.manage representative or the "
+            "number that booked it (403 party_authority_required otherwise)."
         ),
         response_model=AppointmentNoteView,
         status_code=status.HTTP_201_CREATED,

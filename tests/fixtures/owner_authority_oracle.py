@@ -299,7 +299,6 @@ OWNER_AUTHORITY_EXCLUSIONS: dict[str, str] = {
 # Runtime tenant COMMANDS that stay unclassified (an AGENT can never execute them).
 AGENT_UNCLASSIFIED_COMMANDS: dict[str, str] = {
     "parties.confirm_contact_point": "verification is monotone; only a human operator attests",
-    "parties.add_administrative_identifier": "not restored by rollback_identity",
     "parties.deactivate": "hides the client record from every lookup; owner decision pending",
     "communications.configure": (
         "standing agent: patient-notice policy (anti-ban, quiet hours); owner decides"

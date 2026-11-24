@@ -47,6 +47,12 @@ PARTY_REGISTRY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "parties.add_administrative_identifier",
         CapabilityExposure.PUBLIC,
         "Add a tenant-owned third-party administrative identifier to a Party.",
+        # Owner decision 2026-11-24: the assistant records the patient's insurance
+        # (aseguradora + afiliado) typed or photographed in chat, like staff do. Additive
+        # and never overwriting (another value conflicts); there is no undo operation yet,
+        # so it takes add_document's class rather than a lower one: one ceiling governs both
+        # identity-data writes.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "parties.rename",

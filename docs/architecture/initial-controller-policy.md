@@ -358,7 +358,11 @@ Agent execution is a separate ceiling: an AGENT may execute an operation only wh
 its capability has a risk class (`agent_policy_http` denies unclassified ones).
 Together with v11, `parties.add_contact_point`, `parties.add_document`,
 `parties.deactivate_contact_point` (restored by rollback), `requests.cancel` and
-`queue.leave` are classified `reversible_write`. Commands that stay unclassified are
+`queue.leave` are classified `reversible_write`. Since 2026-11-24 (owner decision: the
+assistant records the patient's insurance from chat) `parties.add_administrative_identifier`
+is `reversible_write` too: additive, never overwriting, without an undo operation yet, so it
+shares `parties.add_document`'s class (see `third-party-identity.md`). No policy version
+changed: the grant is in v11. Commands that stay unclassified are
 listed with reasons in `AGENT_UNCLASSIFIED_COMMANDS` of the same oracle.
 
 Migration `0017_tenant_controller_v11` inserts one catalog row (v10 grants plus the

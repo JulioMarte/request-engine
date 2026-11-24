@@ -48,6 +48,11 @@ def fingerprint_values(
         "normalized_value": command.normalized_value,
         "source_kind": command.source_kind.value,
         "platform": command.platform,
+        **(
+            {"holder_contact": command.holder_contact.audit_details()}
+            if command.holder_contact is not None
+            else {}
+        ),
     }
 
 
