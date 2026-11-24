@@ -26,6 +26,7 @@ from request_engine.modules.tenancy.application.commands.staff_invitations impor
     InvitationDeliveryChannel,
     normalize_invitation_email,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.secrets.delivery import RecoveryDeliveryError
@@ -67,7 +68,7 @@ class StaffInvitationProposalCreateBody(BaseModel):
     )
     intended_capabilities: list[str] = Field(
         default_factory=list,
-        max_length=128,
+        max_length=MAX_STAFF_CAPABILITIES,
         description="Proposed role. The approving HUMAN's own delegable ceiling bounds it at "
         "approval, and the inviter's current authority is re-checked at acceptance.",
     )

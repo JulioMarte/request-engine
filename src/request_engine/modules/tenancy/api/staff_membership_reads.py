@@ -18,6 +18,7 @@ from request_engine.modules.tenancy.application.queries.staff_membership import 
     StaffMembershipSummary,
     StaffOverview,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.http import CapabilityRequired, require_capability
@@ -59,7 +60,7 @@ class StaffOverviewView(BaseModel):
 class StaffAuthorityPlanBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_authority_revision: int = Field(ge=1)
-    desired_capabilities: list[str] = Field(max_length=128)
+    desired_capabilities: list[str] = Field(max_length=MAX_STAFF_CAPABILITIES)
 
 
 class StaffAuthorityPlanView(BaseModel):

@@ -13,6 +13,7 @@ from request_engine.modules.tenancy.application.commands.staff_invitations impor
     normalize_invitation_email,
 )
 from request_engine.modules.tenancy.application.staff_authority import (
+    MAX_STAFF_CAPABILITIES,
     validate_staff_capabilities,
 )
 from request_engine.platform.public_contacts import normalize_public_contact_value
@@ -21,7 +22,7 @@ from request_engine.platform.security.context import ActorContext
 
 STAFF_MANAGE_AUTHORITY_ACTION = "staff.manage_authority"
 STAFF_INVITE_ACTION = "staff.invite"
-MAX_INTENDED_CAPABILITIES = 128
+MAX_INTENDED_CAPABILITIES = MAX_STAFF_CAPABILITIES
 
 
 def normalize_recipient_phone(value: str | None) -> str | None:

@@ -89,7 +89,7 @@ class RecordingReader:
         )
 
 
-def _actor(*capabilities: str, kind: PrincipalKind = PrincipalKind.HUMAN) -> ActorContext:
+def staff_actor(*capabilities: str, kind: PrincipalKind = PrincipalKind.HUMAN) -> ActorContext:
     return ActorContext(
         organization_id=uuid4(),
         principal_id=uuid4(),
@@ -98,7 +98,7 @@ def _actor(*capabilities: str, kind: PrincipalKind = PrincipalKind.HUMAN) -> Act
     )
 
 
-def _app(actor: ActorContext) -> tuple[FastAPI, RecordingReader]:
+def staff_reads_app(actor: ActorContext) -> tuple[FastAPI, RecordingReader]:
     reader = RecordingReader()
 
     async def authenticated_actor(request: Request) -> ActorContext:
@@ -116,7 +116,7 @@ def _app(actor: ActorContext) -> tuple[FastAPI, RecordingReader]:
 
 @pytest.mark.asyncio
 async def test_overview_is_tenant_reader_projection_with_no_store() -> None:
-    app, reader = _app(_actor("staff.read"))
+    app, reader = staff_reads_app(staff_actor("staff.read"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.get("/v1/staff/overview")
 
@@ -137,7 +137,7 @@ async def test_overview_is_tenant_reader_projection_with_no_store() -> None:
 @pytest.mark.asyncio
 async def test_authority_plan_maps_read_only_diff_without_idempotency_key() -> None:
     membership_id = uuid4()
-    app, reader = _app(_actor("staff.manage_authority"))
+    app, reader = staff_reads_app(staff_actor("staff.manage_authority"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.post(
             f"/v1/staff/members/{membership_id}/authority:plan",
@@ -177,7 +177,7 @@ async def test_authority_plan_maps_read_only_diff_without_idempotency_key() -> N
 
 @pytest.mark.asyncio
 async def test_plan_query_grant_is_accepted_without_mutation_grant() -> None:
-    app, reader = _app(_actor("staff.plan_authority"))
+    app, reader = staff_reads_app(staff_actor("staff.plan_authority"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.post(
             f"/v1/staff/members/{uuid4()}/authority:plan",
@@ -190,7 +190,9 @@ async def test_plan_query_grant_is_accepted_without_mutation_grant() -> None:
 
 @pytest.mark.asyncio
 async def test_authority_plan_rejects_non_human_before_reader() -> None:
-    app, reader = _app(_actor("staff.manage_authority", kind=PrincipalKind.INTEGRATION))
+    app, reader = staff_reads_app(
+        staff_actor("staff.manage_authority", kind=PrincipalKind.INTEGRATION)
+    )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.post(
             f"/v1/staff/members/{uuid4()}/authority:plan",
@@ -204,7 +206,7 @@ async def test_authority_plan_rejects_non_human_before_reader() -> None:
 
 @pytest.mark.asyncio
 async def test_new_reads_require_their_existing_capabilities() -> None:
-    app, reader = _app(_actor())
+    app, reader = staff_reads_app(staff_actor())
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         overview = await http.get("/v1/staff/overview")
         plan = await http.post(
@@ -221,7 +223,7 @@ async def test_new_reads_require_their_existing_capabilities() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("total", [50, 51, 100])
 async def test_staff_list_pages_without_loss_or_false_continuation(total: int) -> None:
-    app, reader = _app(_actor("staff.read"))
+    app, reader = staff_reads_app(staff_actor("staff.read"))
     reader.members = tuple(
         StaffMembershipSummary(
             membership_id=UUID(int=index + 1),
@@ -262,7 +264,7 @@ async def test_staff_list_pages_without_loss_or_false_continuation(total: int) -
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["invited", "active", "suspended", "revoked"])
 async def test_staff_list_passes_status_to_owner_query(status: str) -> None:
-    app, reader = _app(_actor("staff.read"))
+    app, reader = staff_reads_app(staff_actor("staff.read"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.get("/v1/staff/members", params={"status": status, "limit": 2})
 
@@ -276,7 +278,7 @@ async def test_staff_list_passes_status_to_owner_query(status: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["disabled", "", "active' OR true--"])
 async def test_staff_list_rejects_unsupported_status_before_reader(status: str) -> None:
-    app, reader = _app(_actor("staff.read"))
+    app, reader = staff_reads_app(staff_actor("staff.read"))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.get("/v1/staff/members", params={"status": status})
 
@@ -286,7 +288,7 @@ async def test_staff_list_rejects_unsupported_status_before_reader(status: str) 
 
 @pytest.mark.asyncio
 async def test_staff_status_filter_does_not_bypass_read_authority() -> None:
-    app, reader = _app(_actor())
+    app, reader = staff_reads_app(staff_actor())
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         response = await http.get("/v1/staff/members?status=active")
 
@@ -296,7 +298,7 @@ async def test_staff_status_filter_does_not_bypass_read_authority() -> None:
 
 @pytest.mark.asyncio
 async def test_staff_search_is_trimmed_and_profile_projection_is_typed() -> None:
-    app, reader = _app(_actor("staff.read"))
+    app, reader = staff_reads_app(staff_actor("staff.read"))
     reader.members = (
         StaffMembershipSummary(
             membership_id=uuid4(),

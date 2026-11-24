@@ -60,7 +60,7 @@ an owner on WhatsApp could not say "invite +1 809 … as receptionist".
      new effect and still pass the route freshness gate when no proof is presented).
 3. **Invitation by phone with a role.** `staff_invitation_create` accepts `email` optional
    when `delivery=link`, `recipient_phone_e164` (E.164, normalized like public contacts) and
-   `intended_capabilities` (≤ 128, canonical tenant capabilities). Non-empty intended
+   `intended_capabilities` (≤ 512 since migration `0058_staff_capability_ceiling`, was 128; canonical tenant capabilities). Non-empty intended
    capabilities require the inviter to hold `staff.manage_authority` and to hold each
    capability as an active delegable tenant/operational grant (the `staff_authority_plan`
    ceiling); Python checks first and the invitation row guard re-checks in PostgreSQL. Email

@@ -22,6 +22,7 @@ from request_engine.modules.tenancy.application.staff_action_proofs import (
     invite_binding,
     manage_authority_binding,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.security.action_proof import ActionBinding
 from request_engine.platform.security.context import ActorContext, PrincipalKind
@@ -47,7 +48,7 @@ class StaffManageAuthorityActionBody(BaseModel):
     kind: Literal["staff.manage_authority"]
     membership_id: UUID
     expected_authority_revision: int = Field(ge=1)
-    desired_capabilities: list[str] = Field(max_length=128)
+    desired_capabilities: list[str] = Field(max_length=MAX_STAFF_CAPABILITIES)
 
 
 class StaffInviteActionBody(BaseModel):
@@ -60,7 +61,9 @@ class StaffInviteActionBody(BaseModel):
     delivery: InvitationDeliveryChannel = "email"
     expires_in_hours: int = Field(default=72, ge=1, le=168)
     provenance_reference: str = Field(min_length=1, max_length=500)
-    intended_capabilities: list[str] = Field(default_factory=list, max_length=128)
+    intended_capabilities: list[str] = Field(
+        default_factory=list, max_length=MAX_STAFF_CAPABILITIES
+    )
 
 
 StaffActionBody = Annotated[

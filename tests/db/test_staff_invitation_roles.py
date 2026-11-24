@@ -40,7 +40,7 @@ PgConnection = Connection[Any]
 _ROLE = ["agent.provision", "staff.read"]
 
 
-def _world(conn: PgConnection, *, manage_authority: bool = True) -> tuple[ActorContext, UUID]:
+def role_world(conn: PgConnection, *, manage_authority: bool = True) -> tuple[ActorContext, UUID]:
     org, _party, principal, binding, _provisioner = provision_staff_root(conn)
     row = conn.execute(
         "SELECT identity_authority_id FROM request_engine.identity_bindings WHERE id=%s", (binding,)
@@ -55,7 +55,7 @@ def _world(conn: PgConnection, *, manage_authority: bool = True) -> tuple[ActorC
     return actor, row[0]
 
 
-def _client(sessions: SessionFactory, actor: ActorContext) -> AsyncClient:
+def invitation_client(sessions: SessionFactory, actor: ActorContext) -> AsyncClient:
     async def resolve_actor(_request: Request) -> ActorContext:
         return actor
 
@@ -75,7 +75,7 @@ def _client(sessions: SessionFactory, actor: ActorContext) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-async def _recipient_bearer(sessions: SessionFactory, authority: UUID) -> str:
+async def recipient_bearer(sessions: SessionFactory, authority: UUID) -> str:
     service = NativeHumanAuthService(store=PostgresNativeHumanAuthStore(sessions))
     handle = f"recepcion-{uuid4().hex}@example.test"
     await service.enroll_password_identity(
@@ -87,7 +87,7 @@ async def _recipient_bearer(sessions: SessionFactory, authority: UUID) -> str:
     return issued.raw_token
 
 
-def _grants(conn: PgConnection, principal: UUID) -> list[tuple[str, bool, str, UUID]]:
+def active_grants(conn: PgConnection, principal: UUID) -> list[tuple[str, bool, str, UUID]]:
     return [
         (row[0], row[1], row[2], row[3])
         for row in conn.execute(
@@ -118,8 +118,8 @@ async def _phone_invitation(client: AsyncClient, key: str) -> dict[str, Any]:
 async def test_phone_invitation_without_email_applies_its_role_atomically_at_acceptance(
     admin_conn: PgConnection, command_session_factory: SessionFactory
 ) -> None:
-    actor, authority = _world(admin_conn)
-    async with _client(command_session_factory, actor) as client:
+    actor, authority = role_world(admin_conn)
+    async with invitation_client(command_session_factory, actor) as client:
         view = await _phone_invitation(client, "role-create")
         assert view["email"] is None
         assert view["recipient_phone_e164"] == "+18095550142"
@@ -139,7 +139,7 @@ async def test_phone_invitation_without_email_applies_its_role_atomically_at_acc
         assert audit is not None and "8095550142" not in audit[0]
         assert '"recipient_phone_recorded": true' in audit[0]
 
-        bearer = await _recipient_bearer(command_session_factory, authority)
+        bearer = await recipient_bearer(command_session_factory, authority)
         accepted = await client.post(
             f"/v1/staff/invitations/{invitation_id}:accept",
             headers={"Authorization": f"Bearer {bearer}"},
@@ -148,7 +148,7 @@ async def test_phone_invitation_without_email_applies_its_role_atomically_at_acc
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["capabilities_outcome"] == "applied"
     member = UUID(accepted.json()["principal_id"])
-    assert _grants(admin_conn, member) == [
+    assert active_grants(admin_conn, member) == [
         (capability, False, "staff_invitation", actor.principal_id) for capability in sorted(_ROLE)
     ]
     accept_audit = admin_conn.execute(
@@ -163,8 +163,8 @@ async def test_phone_invitation_without_email_applies_its_role_atomically_at_acc
 async def test_role_is_dropped_whole_when_the_inviter_lost_part_of_the_ceiling(
     admin_conn: PgConnection, command_session_factory: SessionFactory
 ) -> None:
-    actor, authority = _world(admin_conn)
-    async with _client(command_session_factory, actor) as client:
+    actor, authority = role_world(admin_conn)
+    async with invitation_client(command_session_factory, actor) as client:
         view = await _phone_invitation(client, "role-dropped")
         # The inviter loses ONE delegable capability of the role before acceptance.
         admin_conn.execute(
@@ -173,7 +173,7 @@ async def test_role_is_dropped_whole_when_the_inviter_lost_part_of_the_ceiling(
             " WHERE principal_id=%s AND capability_key='agent.provision' AND status='active'",
             (actor.principal_id, actor.principal_id),
         )
-        bearer = await _recipient_bearer(command_session_factory, authority)
+        bearer = await recipient_bearer(command_session_factory, authority)
         accepted = await client.post(
             f"/v1/staff/invitations/{view['invitation_id']}:accept",
             headers={"Authorization": f"Bearer {bearer}"},
@@ -183,14 +183,14 @@ async def test_role_is_dropped_whole_when_the_inviter_lost_part_of_the_ceiling(
     assert accepted.json()["status"] == "accepted"
     assert accepted.json()["capabilities_outcome"] == "dropped"
     # Never a partial role: staff.read was still within the ceiling but is not granted.
-    assert _grants(admin_conn, UUID(accepted.json()["principal_id"])) == []
+    assert active_grants(admin_conn, UUID(accepted.json()["principal_id"])) == []
 
 
 @pytest.mark.asyncio
 async def test_role_outside_the_ceiling_or_without_authority_management_is_refused(
     admin_conn: PgConnection, command_session_factory: SessionFactory
 ) -> None:
-    actor, _authority = _world(admin_conn)
+    actor, _authority = role_world(admin_conn)
     held = {
         row[0]
         for row in admin_conn.execute(
@@ -206,7 +206,7 @@ async def test_role_outside_the_ceiling_or_without_authority_management_is_refus
         "intended_capabilities": [outside],
         "provenance_reference": "above my ceiling",
     }
-    async with _client(command_session_factory, actor) as client:
+    async with invitation_client(command_session_factory, actor) as client:
         refused = await client.post(
             "/v1/staff/invitations", headers={"Idempotency-Key": "outside"}, json=body
         )
@@ -227,8 +227,8 @@ async def test_role_outside_the_ceiling_or_without_authority_management_is_refus
             json={"provenance_reference": "email delivery without email"},
         )
         assert no_email.status_code == 422, no_email.text
-    narrow, _ = _world(admin_conn, manage_authority=False)
-    async with _client(command_session_factory, narrow) as client:
+    narrow, _ = role_world(admin_conn, manage_authority=False)
+    async with invitation_client(command_session_factory, narrow) as client:
         no_manage = await client.post(
             "/v1/staff/invitations",
             headers={"Idempotency-Key": "no-manage"},
@@ -246,8 +246,8 @@ async def test_role_outside_the_ceiling_or_without_authority_management_is_refus
 async def test_database_guard_rejects_ceiling_bypass_and_role_or_phone_rewrites(
     admin_conn: PgConnection, command_session_factory: SessionFactory, app_role_conn: PgConnection
 ) -> None:
-    actor, _authority = _world(admin_conn)
-    async with _client(command_session_factory, actor) as client:
+    actor, _authority = role_world(admin_conn)
+    async with invitation_client(command_session_factory, actor) as client:
         view = await _phone_invitation(client, "role-guard")
 
     def as_actor(statement: LiteralString, params: tuple[object, ...]) -> str | None:

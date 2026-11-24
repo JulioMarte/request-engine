@@ -19,6 +19,7 @@ from request_engine.modules.tenancy.application.errors import (
     StaffMembershipForbidden,
     StaffMembershipInputInvalid,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.action_proof import ACTION_PROOF_HEADER, parse_action_proof
 from request_engine.platform.security.context import ActorContext, PrincipalKind
@@ -43,7 +44,7 @@ class NativeStaffInviteView(BaseModel):
 class StaffAuthorityReplaceBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_authority_revision: int = Field(ge=1)
-    desired_capabilities: list[str] = Field(max_length=128)
+    desired_capabilities: list[str] = Field(max_length=MAX_STAFF_CAPABILITIES)
     provenance_reference: str = Field(min_length=1, max_length=500)
 
 

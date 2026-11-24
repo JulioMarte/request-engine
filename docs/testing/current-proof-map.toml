@@ -942,6 +942,16 @@ path = "tests/db/test_staff_invitation_roles.py"
 evidence = ["invariant", "adversarial", "contract"]
 
 [[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/db/test_staff_capability_ceiling.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/modules/tenancy/test_staff_capability_list_bodies.py"
+evidence = ["contract"]
+
+[[proofs]]
 guarantee = "INV-APPOINTMENT-NOTES-001"
 path = "tests/e2e/test_appointment_notes.py"
 evidence = ["invariant", "adversarial", "contract"]

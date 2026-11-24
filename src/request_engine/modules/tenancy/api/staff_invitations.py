@@ -22,6 +22,7 @@ from request_engine.modules.tenancy.application.commands.staff_invitations impor
 from request_engine.modules.tenancy.application.queries.staff_invitation import (
     StaffInvitationPreview,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 from request_engine.platform.secrets.delivery import (
@@ -78,7 +79,7 @@ class StaffInvitationCreateBody(BaseModel):
     )
     intended_capabilities: list[str] = Field(
         default_factory=list,
-        max_length=128,
+        max_length=MAX_STAFF_CAPABILITIES,
         description="Optional role applied atomically at acceptance. Requires the inviter to "
         "hold staff.manage_authority and each capability as an active delegable grant "
         "(same ceiling as staff_authority_plan); re-validated at acceptance.",
