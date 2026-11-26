@@ -402,9 +402,9 @@ def add_closure_offer_routes(  # noqa: C901 - one cohesive route table
             "nearest first (60-120 s apart, about 30-60 per hour). Each send holds up to 3 "
             "alternative times (CapacityHolds, released hold_hours after the offer, moved "
             "past the night and the first morning hours so the patient gets waking hours) "
-            "and notifies the patient; no answer within the answer window puts the patient on the staff call "
-            "list. One run per closure: a second call answers the same run (200). HUMAN "
-            "staff, or an agent acting for the business Party (authority_party_id)."
+            "and notifies the patient; no answer within the answer window puts the patient "
+            "on the staff call list. One run per closure: a second call answers the same run "
+            "(200). HUMAN staff, or an agent acting for the business Party (authority_party_id)."
         ),
         response_model=ClosureOfferRunView,
         status_code=status.HTTP_201_CREATED,
