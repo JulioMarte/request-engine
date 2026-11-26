@@ -1,4 +1,4 @@
-"""The closure offer notice (T4) and the WhatsApp warning probe.
+"""The closure offer notice (T4), the WhatsApp warning probe and the night hours.
 
 The notice is a ``reservation_changed`` task with template
 ``reservation_changed.closure_offer`` and the held times in ``render_context``; its
@@ -17,13 +17,19 @@ from uuid import UUID
 
 from sqlalchemy import text
 
-from request_engine.modules.booking.contracts.closure_offers import ClosureOfferNoticeRequest
+from request_engine.modules.booking.contracts.closure_offers import (
+    ClosureOfferNoticeRequest,
+    NightHours,
+)
 from request_engine.modules.booking.contracts.patient_notices import ReservationNotice
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     notice_channel_policy,
 )
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     notice_render_context,
+)
+from request_engine.modules.communications.adapters.db.quiet_hours_store import (
+    current_quiet_hours,
 )
 from request_engine.modules.communications.adapters.db.task_store import (
     CommunicationTaskIntent,
@@ -176,6 +182,23 @@ class PostgresClosureOfferNoticeIntent:
                     max_attempts=8,
                 )
             return task.id
+
+
+class PostgresQuietHoursNight:
+    """Booking's ``NightHoursSource``: the organization's quiet hours (the enabled
+    21:00-07:00 default when it never configured them; None when it turned them off)."""
+
+    def __init__(self, session_factory: SessionFactory) -> None:
+        self._session_factory = session_factory
+
+    async def night_hours(self, organization_id: UUID) -> NightHours | None:
+        async with tenant_transaction(self._session_factory, organization_id) as session:
+            setting = await current_quiet_hours(session, organization_id)
+        if not setting.enabled:
+            return None
+        return NightHours(
+            start=setting.local_start, end=setting.local_end, timezone=setting.timezone
+        )
 
 
 class PostgresWhatsAppWarningProbe:

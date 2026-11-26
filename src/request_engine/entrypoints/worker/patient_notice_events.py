@@ -10,7 +10,8 @@
   ``reservation_changed`` (``reason = day_closed``) notice per subject for the confirmed
   future Reservations the closed range now covers (earliest one is the anchor). The
   Reservations are NOT cancelled: the patient is told and the assistant offers new
-  times.
+  times. Their reminders of the closed time that were written and not yet sent are
+  withdrawn (the later ones are refused when they fire, ``inside_closure``).
 
 Each handler reads current Booking facts after the source transaction committed and
 creates notices under deterministic dedupe keys, so an Outbox retry is a no-op.
@@ -110,6 +111,9 @@ class PatientNoticeOutboxHandler:
             start_at=closure.start_at,
             end_at=closure.end_at,
         )
+        # Every covered appointment, offered another day or not: a reminder of the closed
+        # time that is still waiting to be sent is withdrawn.
+        await self._notices.withdraw_closed_time_reminders(affected)
         if self._closure_offers is not None:
             enrolled = await self._closure_offers.enrolled_reservations(
                 event.organization_id, closure.closure_id

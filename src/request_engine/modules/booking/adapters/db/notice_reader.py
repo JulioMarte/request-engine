@@ -364,12 +364,56 @@ class PostgresFollowUpRecallGuard:
         )
 
 
+# Reservation alias ``r`` sits inside a closure that is still in force: an active
+# ``unavailable`` hours exception of its Location, or an active ``unavailable`` schedule
+# exception of a Resource it claims, overlapping its time (the same «affected» rule as
+# ``list_closure_affected``). A closure does not cancel the appointment (closure offers,
+# T4), so the appointment stays ``confirmed`` at its old time until the patient takes
+# another one: reminding «le esperamos» for that time is false. The exception is an
+# appointment staff explicitly resolved as ``kept`` (it will be attended that day).
+_INSIDE_CLOSURE = """
+(
+    (
+        EXISTS (
+            SELECT 1 FROM request_engine.location_hours_exceptions lhe
+             WHERE lhe.organization_id = r.organization_id
+               AND lhe.location_id = r.location_id
+               AND lhe.active AND lhe.exception_kind = 'unavailable'
+               AND lhe.during && r.during
+        )
+        OR EXISTS (
+            SELECT 1 FROM request_engine.capacity_claims cc
+              JOIN request_engine.schedule_exceptions se
+                ON se.organization_id = cc.organization_id
+               AND se.resource_id = cc.resource_id
+               AND se.active AND se.exception_kind = 'unavailable'
+               AND se.during && cc.during
+             WHERE cc.organization_id = r.organization_id
+               AND cc.reservation_id = r.id AND cc.status = 'active'
+        )
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM request_engine.closure_offer_items coi
+         WHERE coi.organization_id = r.organization_id
+           AND coi.reservation_id = r.id
+           AND coi.status = 'resolved' AND coi.resolution = 'kept'
+           AND coi.original_start_at = lower(r.during)
+    )
+)
+"""
+
+
 class PostgresAppointmentStepGuard:
     """Implements Communications' ``AppointmentStepGuard`` port (structurally) inside the
     Communications step-fire transaction; wired by bootstrap. It locks the Reservation
     row, the root every cancel / reschedule / subject change locks first, so a step
     either sees the change or writes its task before the change commits (and the
-    lifecycle reconcile then stops it as a pending task)."""
+    lifecycle reconcile then stops it as a pending task).
+
+    A step of an appointment inside a closure in force (``_INSIDE_CLOSURE``) is refused
+    as ``inside_closure``: the reminders and the attendance request of the original time
+    are not sent while the appointment waits for another day. Once it moves, the new
+    start is a new generation with its own steps."""
 
     async def appointment_step_refusal(
         self,
@@ -388,12 +432,15 @@ class PostgresAppointmentStepGuard:
                 await transaction.execute(
                     text(
                         """
-                        SELECT status, lower(during) AS start_at, subject_party_id,
-                               subject_changed_at, lower(during) <= clock_timestamp()
-                                   AS started
-                          FROM request_engine.reservations
-                         WHERE organization_id = :organization_id AND id = :reservation_id
-                           FOR UPDATE
+                        SELECT r.status, lower(r.during) AS start_at, r.subject_party_id,
+                               r.subject_changed_at, lower(r.during) <= clock_timestamp()
+                                   AS started,
+                        """
+                        + _INSIDE_CLOSURE
+                        + """ AS inside_closure
+                          FROM request_engine.reservations r
+                         WHERE r.organization_id = :organization_id AND r.id = :reservation_id
+                           FOR UPDATE OF r
                         """
                     ),
                     {"organization_id": organization_id, "reservation_id": reservation_id},
@@ -415,4 +462,6 @@ class PostgresAppointmentStepGuard:
             return "subject_changed"
         if row["started"]:
             return "started"
+        if row["inside_closure"]:
+            return "inside_closure"
         return None

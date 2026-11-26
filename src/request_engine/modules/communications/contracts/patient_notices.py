@@ -67,6 +67,11 @@ class PatientNoticePort(Protocol):
         """One notice per subject for every Reservation the closure covers."""
         ...
 
+    async def withdraw_closed_time_reminders(self, affected: tuple[ReservationNotice, ...]) -> None:
+        """Cancel the not-yet-sent reminder / attendance tasks of the Reservations a
+        closure covers (their later steps are refused at fire time, ``inside_closure``)."""
+        ...
+
     async def schedule_follow_up(self, source: FollowUpSource) -> None: ...
 
     async def restore_follow_up(
@@ -118,7 +123,9 @@ class AppointmentStepGuard(Protocol):
     ) -> str | None:
         """``not_found``, ``not_confirmed``, ``moved`` (another start),
         ``subject_changed`` (another patient or a later change), ``started`` (the
-        appointment already began) or None."""
+        appointment already began), ``inside_closure`` (its time sits inside a closed
+        day or a block of its professional and nobody resolved it as kept: the patient
+        is being offered another day, so «le esperamos» would be false) or None."""
         ...
 
 

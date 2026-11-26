@@ -12,6 +12,9 @@ Plausible defects that must turn this red:
 * a pending change notice surviving the later cancellation of the same Reservation;
 * a provider block or Location closure cancelling the appointments it covers, or
   notifying none / the wrong ones (outside the closed range, other resources);
+* an appointment that sits inside a closure still getting its reminder / attendance
+  request («le esperamos» on a closed day), a reminder already written and not yet sent
+  surviving the closure, or the reminders of the new time missing after it moves;
 * an organization that switched a purpose off still getting a task for it;
 * an Outbox replay creating a second notice;
 * the follow-up recall not scheduled at attended_at + N days, scheduled although a
@@ -532,6 +535,148 @@ async def test_closed_day_and_provider_block_notify_without_cancelling(
         reservation_status(e2e_admin_conn, early["id"]),
         reservation_status(e2e_admin_conn, late["id"]),
     } == {"confirmed"}
+
+
+def _reminder_tasks(world: World, reservation_id: object) -> list[tuple[str, str, str]]:
+    """(purpose, status, start told) of the reminder-program tasks of an appointment."""
+    rows = world.conn.execute(
+        "SELECT purpose, status, render_context->>'start_at' "
+        "FROM request_engine.communication_tasks WHERE organization_id = %s "
+        "AND source_id = %s AND purpose IN ('appointment_reminder', "
+        "'attendance_confirmation_request', 'attendance_confirmation_call') ORDER BY created_at",
+        (world.sandbox.organization_id, UUID(str(reservation_id))),
+    ).fetchall()
+    return [(cast(str, row[0]), cast(str, row[1]), cast(str, row[2])) for row in rows]
+
+
+@pytest.mark.asyncio
+async def test_an_appointment_inside_a_closure_gets_no_reminder_until_it_moves(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Simulated week 2026-11: the doctor closed Thursday, nothing was cancelled, and the
+    patient who had not yet taken another day got «Le recordamos su cita… Le esperamos»
+    that Thursday. Juan is inside the block, Ana (same day, later) is the control."""
+
+    world = World(e2e_admin_conn, seed_tenant_sandbox(e2e_admin_conn, "closed-reminder"))
+    sandbox = world.sandbox
+    # The service reminds one day before (the policy ledger, as the panel writes it).
+    e2e_admin_conn.execute(
+        "INSERT INTO request_engine.offering_version_booking_policies (organization_id, "
+        "offering_version_id, revision, booking_policy) VALUES (%s, %s, 1, %s::jsonb)",
+        (
+            sandbox.organization_id,
+            sandbox.offering_version_id,
+            json.dumps(
+                {
+                    "slot_step_minutes": 30,
+                    "communications": {
+                        "reminders_before_minutes": [1440],
+                        "channel_policy": {"channels": ["whatsapp"]},
+                    },
+                }
+            ),
+        ),
+    )
+    async with client_with_actors(e2e_session_factory, world.actors) as client:
+        slots = await appointment_slots(client, sandbox)
+        juan = await book_appointment(client, slots[0], world.juan, "agent", JUAN)
+        ana = await book_appointment(client, slots[4], world.ana, "agent", ANA)
+        await world.drain(e2e_session_factory)
+        juan_steps = world.steps(juan["id"])
+        assert juan_steps and world.steps(ana["id"])  # both have reminders planned
+
+        # The professional will not be there for the first hour: Juan's time, not Ana's.
+        revision = e2e_admin_conn.execute(
+            "SELECT availability_revision FROM request_engine.resources WHERE id = %s",
+            (sandbox.resource_id,),
+        ).fetchone()
+        assert revision is not None
+        await PostgresResourceScheduleExceptionCommands(
+            e2e_session_factory
+        ).set_resource_schedule_exception(
+            SetResourceScheduleExceptionCommand(
+                organization_id=sandbox.organization_id,
+                principal_id=world.agent_id,
+                authority_party_id=sandbox.party_id,
+                resource_id=sandbox.resource_id,
+                start_at=DAY,
+                end_at=DAY + timedelta(hours=1),
+                exception_kind="unavailable",
+                expected_resource_availability_revision=cast(int, revision[0]),
+                idempotency_key=f"block-{uuid4().hex}",
+            )
+        )
+        await world.drain(e2e_session_factory)
+        assert reservation_status(e2e_admin_conn, juan["id"]) == "confirmed"
+
+        # Every reminder moment arrives: nothing is written for Juan's closed time.
+        await world.fire_steps(e2e_session_factory)
+        skipped = planned_steps(
+            e2e_admin_conn,
+            sandbox.organization_id,
+            juan["id"],
+            statuses=("planned", "created", "skipped", "cancelled"),
+        )
+        assert {(step["status"], step["skip_reason"]) for step in skipped} == {
+            ("skipped", "inside_closure")
+        }
+        assert len(skipped) == len(juan_steps)
+        assert _reminder_tasks(world, juan["id"]) == []
+        ana_tasks = _reminder_tasks(world, ana["id"])
+        assert ana_tasks and {status for _, status, _ in ana_tasks} == {"pending"}
+
+        # Juan takes another time outside the block: its reminders work normally.
+        open_after_block = await appointment_slots(client, sandbox)
+        assert all(
+            datetime.fromisoformat(slot["start_at"]) >= DAY + timedelta(hours=1)
+            for slot in open_after_block
+        )
+        moved = await reschedule_appointment(client, juan, open_after_block[0], "agent", JUAN)
+        await world.drain(e2e_session_factory)
+        assert world.steps(moved["id"])
+        await world.fire_steps(e2e_session_factory, moved["id"])
+        moved_tasks = _reminder_tasks(world, moved["id"])
+        assert moved_tasks and {status for _, status, _ in moved_tasks} == {"pending"}
+        assert {datetime.fromisoformat(start) for _, _, start in moved_tasks} == {
+            datetime.fromisoformat(moved["start_at"])
+        }
+
+        # Then the whole day closes: the reminders already written and not yet sent
+        # (Ana's and Juan's new ones) are withdrawn with their dispatch.
+        location_revision = e2e_admin_conn.execute(
+            "SELECT operational_revision FROM request_engine.locations WHERE id = %s",
+            (sandbox.location_id,),
+        ).fetchone()
+        assert location_revision is not None
+        await PostgresOperationalProfileCommands(e2e_session_factory).set_location_hours_exception(
+            SetLocationHoursExceptionCommand(
+                organization_id=sandbox.organization_id,
+                principal_id=world.agent_id,
+                authority_party_id=sandbox.party_id,
+                location_id=sandbox.location_id,
+                start_at=DAY - timedelta(hours=13),
+                end_at=DAY + timedelta(hours=11),
+                exception_kind="unavailable",
+                expected_operational_revision=cast(int, location_revision[0]),
+                idempotency_key=f"closed-{uuid4().hex}",
+            )
+        )
+        await world.drain(e2e_session_factory)
+        for reservation in (ana, moved):
+            statuses = {status for _, status, _ in _reminder_tasks(world, reservation["id"])}
+            assert statuses == {"cancelled"}, reservation["id"]
+        assert e2e_admin_conn.execute(
+            "SELECT count(*) FROM request_engine.scheduled_actions sa "
+            "JOIN request_engine.communication_tasks t ON t.id = sa.subject_id "
+            "WHERE t.organization_id = %s AND t.purpose IN ('appointment_reminder', "
+            "'attendance_confirmation_request', 'attendance_confirmation_call') "
+            "AND sa.action_type = 'dispatch_task' AND sa.status = 'pending'",
+            (sandbox.organization_id,),
+        ).fetchone() == (0,)
+        assert {
+            reservation_status(e2e_admin_conn, ana["id"]),
+            reservation_status(e2e_admin_conn, moved["id"]),
+        } == {"confirmed"}
 
 
 @pytest.mark.asyncio

@@ -9,6 +9,11 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.booking.adapters.db.closure_offer_settlement import (
+    close_moved_offer,
+    lock_open_offer,
+    release_own_offer,
+)
 from request_engine.modules.booking.adapters.db.contextual_recovery_shared import (
     RequirementLike,
     build_authoritative_profiles,
@@ -124,6 +129,28 @@ class PostgresBookingCommitmentCommands:
             await ensure_reservation_not_served(
                 session, command.organization_id, command.reservation_id
             )
+            # The times a closure offer holds for this very appointment are its own: they
+            # are given back first, so the patient can move into one of them (or anywhere
+            # else) by this ordinary path; a refused target rolls everything back.
+            offer = None
+            open_item_id = await lock_open_offer(
+                session, command.organization_id, command.reservation_id
+            )
+            if open_item_id is not None:
+                offer = await release_own_offer(
+                    session,
+                    command.organization_id,
+                    open_item_id,
+                    reschedule_resource_ids=(
+                        *(
+                            cast(UUID, row["resource_id"])
+                            for row in await _active_reservation_claims(
+                                session, command.organization_id, command.reservation_id
+                            )
+                        ),
+                        *(choice.resource_id for choice in command.resources),
+                    ),
+                )
             target = await validate_reschedule_target(session, command, reservation_row)
             reservation = await apply_reschedule(
                 session,
@@ -133,7 +160,14 @@ class PostgresBookingCommitmentCommands:
                 initiated_by=authority.initiated_by(),
                 target=target,
                 idempotency_id=idempotency_id,
+                audit_extra=(
+                    {"closure_offer_item_id": str(offer.item_id)} if offer is not None else None
+                ),
             )
+            if offer is not None:
+                await close_moved_offer(
+                    session, command.organization_id, offer, moved_to=target.start_at
+                )
             await complete_idempotency(
                 session,
                 idempotency_id,

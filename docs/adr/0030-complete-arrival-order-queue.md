@@ -115,6 +115,15 @@ appointments but left queue turns waiting, and the owner had no numbers to decid
    call, median minutes between calls and refused requests by reason, plus requests for
    another day refused within the window. `queue_turn_availability` (`queue.list`) answers
    open days, sessions, places left and reported starts, so nobody guesses.
+    *Addendum 2026-11-25 (simulated week: 5 turns `cancelled`, 2 `no_show`, 0 served although
+    the patients were seen):* the office only says «llama al siguiente» and starts no
+    ServiceSession, so the day close found attended turns still `called` and closed them as
+    `cancelled`. The close now ends a turn that was called and whose arrival is recorded as
+    `completed` (migration `0059_queue_day_close_served`: `called → completed` admitted only
+    in that close, without execution timestamps); called but never arrived stays `no_show`.
+    `queue_call_next` is unchanged (it does not complete the turn called before: execution is
+    Delivery's, `service_session_start` / `service_session_complete`), so `served` is exact
+    live only for offices that record it and otherwise from the day close on.
 10. **The assistant works like the secretary.** Every new capability has an agent risk class
     (`queue.configure_sessions` reversible write; `queue.report_delay` and
     `queue.issue_turn` low-impact writes; `queue.read_metrics` read), and the owner holds

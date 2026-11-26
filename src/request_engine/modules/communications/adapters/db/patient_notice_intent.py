@@ -30,6 +30,8 @@ from request_engine.modules.booking.contracts.patient_notices import (
 from request_engine.modules.communications.adapters.db.appointment_due_checks import (
     FOLLOW_UP_PROGRAM,
     FOLLOW_UP_SOURCE_KIND,
+    REMINDERS_PROGRAM,
+    RESERVATION_SOURCE_KIND,
 )
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     PostgresNotificationScheduler,
@@ -205,6 +207,53 @@ class PostgresPatientNoticeIntent:
                 # One closure notifies many patients at once: spread them.
                 spread=DAY_CLOSED_SPREAD,
             )
+
+    async def withdraw_closed_time_reminders(self, affected: tuple[ReservationNotice, ...]) -> None:
+        """Cancel the not-yet-sent reminder / attendance tasks of covered appointments.
+
+        A step that fires after the closure is refused by Booking's step guard
+        (``inside_closure``); this covers the task a step already wrote and that still
+        waits for its dispatch (quiet hours, the send spread). Planned steps stay: if the
+        closure is lifted before they fire they are due again.
+        """
+
+        by_org: dict[UUID, list[UUID]] = {}
+        for notice in affected:
+            by_org.setdefault(notice.snapshot.organization_id, []).append(
+                notice.snapshot.reservation_id
+            )
+        for organization_id, reservation_ids in by_org.items():
+            async with tenant_transaction(self._session_factory, organization_id) as session:
+                rows = (
+                    await session.execute(
+                        text(
+                            """
+                            SELECT t.id FROM request_engine.communication_tasks t
+                              JOIN request_engine.notification_steps s
+                                ON s.organization_id = t.organization_id
+                               AND s.communication_task_id = t.id
+                              JOIN request_engine.notification_occurrences o
+                                ON o.organization_id = s.organization_id
+                               AND o.id = s.occurrence_id
+                             WHERE o.organization_id = :org
+                               AND o.program_key = :program
+                               AND o.source_kind = :source_kind
+                               AND o.source_id = ANY(CAST(:reservations AS uuid[]))
+                               AND t.status = 'pending'
+                             ORDER BY t.id FOR UPDATE OF t
+                            """
+                        ),
+                        {
+                            "org": organization_id,
+                            "program": REMINDERS_PROGRAM,
+                            "source_kind": RESERVATION_SOURCE_KIND,
+                            "reservations": [str(value) for value in reservation_ids],
+                        },
+                    )
+                ).all()
+                await cancel_pending_tasks(
+                    session, organization_id, tuple(cast(UUID, row[0]) for row in rows)
+                )
 
     async def schedule_follow_up(self, source: FollowUpSource) -> None:
         await self._follow_up(

@@ -50,6 +50,7 @@ from request_engine.modules.booking.adapters.db.notice_reader import (
 )
 from request_engine.modules.communications.adapters.db.closure_offer_intent import (
     PostgresClosureOfferNoticeIntent,
+    PostgresQuietHoursNight,
 )
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
@@ -486,3 +487,290 @@ async def test_closed_day_offers_held_times_paced_with_call_list(  # noqa: C901,
         "WHERE command_name = 'booking.start_closure_offers' AND aggregate_id = %s",
         (UUID(run["id"]),),
     ).fetchall() == [(staff_id,)]
+
+
+@pytest.mark.asyncio
+async def test_held_times_last_through_waking_hours_and_belong_to_their_patient(  # noqa: PLR0915
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Simulated week 2026-11 (INV-CLOSURE-OFFER-001).
+
+    * An offer sent at 6:40 p. m. held its times «hasta las 6:40 a. m.»: the deadline is
+      now read on the Location's clock against the organization's quiet hours and moved
+      to a usable hour. Oracle independent of the clock the suite runs at: with a quiet
+      window of 12:00-11:00 every instant is night or first morning hours, so the
+      deadline is always exactly 5:00 p. m. in Santo Domingo.
+    * A patient asked, through the ordinary reschedule, for a time held for her and was
+      refused; she took another time and her three holds kept blocking the others. The
+      ordinary reschedule now gives her own held times back first.
+
+    Plausible defects: the flat 12 hours (or the default 21:00-07:00 night) used instead
+    of the organization's window; the window read in UTC; a patient blocked by her own
+    hold; another patient able to take a time held for somebody else; holds released by
+    a refused reschedule (no rollback); holds left active after the appointment moved by
+    the ordinary path.
+    """
+
+    conn = e2e_admin_conn
+    sandbox = seed_tenant_sandbox(conn, "closure-own-holds")
+    org = sandbox.organization_id
+    conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, timezone, revision) VALUES (%s, true, '12:00', '11:00', "
+        "NULL, 1)",
+        (org,),
+    )
+
+    def one(sql: str, params: tuple[object, ...]) -> Any:
+        row = conn.execute(sql, params).fetchone()  # type: ignore[arg-type]
+        assert row is not None
+        return row[0]
+
+    staff_id = cast(
+        UUID,
+        one(
+            "INSERT INTO request_engine.principals (organization_id, principal_kind, "
+            "external_subject) VALUES (%s, 'human', %s) RETURNING id",
+            (org, f"staff-{uuid4().hex}"),
+        ),
+    )
+    agent_id = cast(
+        UUID,
+        one(
+            "INSERT INTO request_engine.principals (organization_id, principal_kind, "
+            "external_subject) VALUES (%s, 'agent', %s) RETURNING id",
+            (org, f"agent-{uuid4().hex}"),
+        ),
+    )
+    patients: list[UUID] = []
+    for index, phone in enumerate(PHONES[:2]):
+        party = cast(
+            UUID,
+            one(
+                "INSERT INTO request_engine.parties (organization_id, party_kind, "
+                "display_name, source_kind) VALUES (%s, 'person', %s, 'operator') RETURNING id",
+                (org, f"Paciente {index}"),
+            ),
+        )
+        conn.execute(
+            "INSERT INTO request_engine.party_contact_points (organization_id, party_id, "
+            "channel, normalized_value, verified, source_kind, possession_verified_at, "
+            "possession_method, possession_verified_by_principal_id, possession_provenance) "
+            "VALUES (%s, %s, 'whatsapp', %s, true, 'operator', clock_timestamp(), "
+            "'staff_attested', %s, 'cédula vista')",
+            (org, party, phone, staff_id),
+        )
+        patients.append(party)
+    actors = {
+        "staff": ActorContext(
+            organization_id=org,
+            principal_id=staff_id,
+            capabilities=STAFF,
+            principal_kind=PrincipalKind.HUMAN,
+        ),
+        "agent": ActorContext(
+            organization_id=org,
+            principal_id=agent_id,
+            capabilities=AGENT,
+            principal_kind=PrincipalKind.AGENT,
+        ),
+    }
+    handler = ClosureOfferScheduledHandler(
+        ClosureOfferComposition(
+            work=PostgresClosureOfferWork(
+                e2e_session_factory,
+                availability=PostgresAppointmentAvailabilityReader(e2e_session_factory),
+                worker_principal_id=staff_id,
+                night=PostgresQuietHoursNight(e2e_session_factory),
+            ),
+            reader=PostgresReservationNoticeReader(e2e_session_factory),
+            notices=PostgresClosureOfferNoticeIntent(e2e_session_factory),
+        )
+    )
+
+    def slot_rows(reservation_id: str) -> list[tuple[int, str, str, datetime]]:
+        return cast(
+            list[tuple[int, str, str, datetime]],
+            conn.execute(
+                "SELECT s.ordinal, s.status, h.status, s.start_at "
+                "FROM request_engine.closure_offer_slots s "
+                "JOIN request_engine.capacity_holds h ON h.id = s.hold_id "
+                "JOIN request_engine.closure_offer_items i ON i.id = s.item_id "
+                "WHERE i.reservation_id = %s ORDER BY s.ordinal",
+                (UUID(reservation_id),),
+            ).fetchall(),
+        )
+
+    def live_hold_claims(reservation_id: str) -> int:
+        return cast(
+            int,
+            one(
+                "SELECT count(*) FROM request_engine.capacity_claims c "
+                "JOIN request_engine.closure_offer_slots s ON s.hold_id = c.hold_id "
+                "JOIN request_engine.closure_offer_items i ON i.id = s.item_id "
+                "WHERE i.reservation_id = %s AND c.status = 'active'",
+                (UUID(reservation_id),),
+            ),
+        )
+
+    async with client_with_actors(e2e_session_factory, actors) as client:
+
+        async def slots(day: datetime, days: int = 1) -> list[dict[str, Any]]:
+            response = await client.get(
+                "/v1/appointments/slots",
+                params={
+                    "offering_version_id": str(sandbox.offering_version_id),
+                    "location_id": str(sandbox.location_id),
+                    "window_start": day.isoformat(),
+                    "window_end": (day + timedelta(days=days)).isoformat(),
+                    "limit": 200,
+                },
+                headers=_h("staff", key=False),
+            )
+            assert response.status_code == 200, response.text
+            return cast(list[dict[str, Any]], response.json())
+
+        monday = await slots(CLOSED_DAY)
+        reservations: list[dict[str, Any]] = []
+        for index, party in enumerate(patients):
+            booked = await client.post(
+                "/v1/appointments",
+                json={"option_id": monday[index]["option_id"], "subject_party_id": str(party)},
+                headers=_h("agent", PHONES[index]),
+            )
+            assert booked.status_code == 201, booked.text
+            reservations.append(booked.json())
+        closure_id = cast(
+            UUID,
+            one(
+                "INSERT INTO request_engine.location_hours_exceptions (organization_id, "
+                "location_id, during, exception_kind, active) VALUES (%s, %s, "
+                "tstzrange(%s, %s, '[)'), 'unavailable', true) RETURNING id",
+                (org, sandbox.location_id, CLOSED_DAY, CLOSED_DAY + timedelta(days=1)),
+            ),
+        )
+        started = await client.post(
+            "/v1/appointments/closure-offers",
+            json={"closure_kind": "location_closed", "closure_id": str(closure_id)},
+            headers=_h("staff"),
+        )
+        assert started.status_code == 201, started.text
+        items = conn.execute(
+            "SELECT id FROM request_engine.closure_offer_items WHERE run_id = %s ORDER BY ordinal",
+            (UUID(started.json()["id"]),),
+        ).fetchall()
+        # What anybody could book before anything is held (the options stay valid); the
+        # sandbox opens on Mondays, so the alternatives are the next two.
+        options = {
+            datetime.fromisoformat(slot["start_at"]): slot
+            for slot in await slots(CLOSED_DAY + timedelta(days=1), days=14)
+        }
+        for (item_id,) in items:
+            await handler.handle(_lease(org, "closure_offer.send", item_id))
+
+        rid0, rid1 = reservations[0]["id"], reservations[1]["id"]
+        held0, held1 = slot_rows(rid0), slot_rows(rid1)
+        assert [row[1:3] for row in held0 + held1] == [("held", "active")] * 6
+        assert not {row[3] for row in held0} & {row[3] for row in held1}
+
+        # The deadline: 5:00 p. m. in Santo Domingo (21:00 UTC), at least 12 h away, on
+        # the item, on every hold and in the words of the notice.
+        deadlines = conn.execute(
+            "SELECT i.offered_at, i.holds_expire_at, h.expires_at "
+            "FROM request_engine.closure_offer_items i "
+            "JOIN request_engine.closure_offer_slots s ON s.item_id = i.id "
+            "JOIN request_engine.capacity_holds h ON h.id = s.hold_id "
+            "WHERE i.organization_id = %s",
+            (org,),
+        ).fetchall()
+        assert len(deadlines) == 6
+        for offered_at, item_deadline, hold_deadline_at in deadlines:
+            assert item_deadline == hold_deadline_at
+            assert item_deadline.astimezone(UTC).time() == datetime(2030, 1, 1, 21, 0).time()
+            assert timedelta(hours=12) <= item_deadline - offered_at < timedelta(hours=42)
+        told = conn.execute(
+            "SELECT render_context->>'holds_expire_at', expires_at "
+            "FROM request_engine.communication_tasks WHERE organization_id = %s "
+            "AND template_key = 'reservation_changed.closure_offer'",
+            (org,),
+        ).fetchall()
+        assert len(told) == 2
+        assert {datetime.fromisoformat(text) for text, _ in told} == {row[1] for row in deadlines}
+
+        # Patient 1 cannot take a time held for patient 0 through the ordinary
+        # reschedule, and the refusal leaves her own offer exactly as it was.
+        foreign = await client.post(
+            f"/v1/appointments/{rid1}/reschedule",
+            json={
+                "option_id": options[held0[1][3]]["option_id"],
+                "expected_revision": reservations[1]["revision"],
+            },
+            headers=_h("agent", PHONES[1]),
+        )
+        assert foreign.status_code == 409, foreign.text
+        assert slot_rows(rid1) == held1
+        assert (
+            one(
+                "SELECT status FROM request_engine.closure_offer_items WHERE reservation_id = %s",
+                (UUID(rid1),),
+            )
+            == "offered"
+        )
+
+        # Patient 0 asks for the first time held for her through the ordinary reschedule.
+        own = await client.post(
+            f"/v1/appointments/{rid0}/reschedule",
+            json={
+                "option_id": options[held0[0][3]]["option_id"],
+                "expected_revision": reservations[0]["revision"],
+            },
+            headers=_h("agent", PHONES[0]),
+        )
+        assert own.status_code == 200, own.text
+        assert datetime.fromisoformat(own.json()["start_at"]) == held0[0][3]
+        assert [row[:3] for row in slot_rows(rid0)] == [
+            (1, "taken", "released"),
+            (2, "released", "released"),
+            (3, "released", "released"),
+        ]
+        assert live_hold_claims(rid0) == 0
+        assert conn.execute(
+            "SELECT status, moved_to_start_at FROM request_engine.closure_offer_items "
+            "WHERE reservation_id = %s",
+            (UUID(rid0),),
+        ).fetchone() == ("moved", held0[0][3])
+        assert conn.execute(
+            "SELECT lower(during), status FROM request_engine.reservations WHERE id = %s",
+            (UUID(rid0),),
+        ).fetchone() == (held0[0][3], "confirmed")
+
+        # Patient 1 takes a time that was never held: her three holds are free again.
+        taken = {row[3] for row in held0 + held1}
+        free_start = next(start for start in sorted(options) if start not in taken)
+        elsewhere = await client.post(
+            f"/v1/appointments/{rid1}/reschedule",
+            json={
+                "option_id": options[free_start]["option_id"],
+                "expected_revision": reservations[1]["revision"],
+            },
+            headers=_h("agent", PHONES[1]),
+        )
+        assert elsewhere.status_code == 200, elsewhere.text
+        assert [row[:3] for row in slot_rows(rid1)] == [
+            (1, "released", "released"),
+            (2, "released", "released"),
+            (3, "released", "released"),
+        ]
+        assert live_hold_claims(rid1) == 0
+        assert conn.execute(
+            "SELECT status, moved_to_start_at FROM request_engine.closure_offer_items "
+            "WHERE reservation_id = %s",
+            (UUID(rid1),),
+        ).fetchone() == ("moved", free_start)
+        # Open to everybody again: her held times and the two patient 0 did not take.
+        open_now = {
+            datetime.fromisoformat(slot["start_at"])
+            for slot in await slots(CLOSED_DAY + timedelta(days=1), days=14)
+        }
+        assert {row[3] for row in held1} | {held0[1][3], held0[2][3]} <= open_now
+        assert not {held0[0][3], free_start} & open_now

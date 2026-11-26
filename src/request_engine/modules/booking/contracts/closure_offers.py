@@ -7,7 +7,7 @@ Nothing here carries a phone number or a name.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import Protocol
 from uuid import UUID
 
@@ -79,3 +79,20 @@ class WhatsAppWarningProbe(Protocol):
     number warning (463/475) since an instant: mass sending stops on the first one."""
 
     async def whatsapp_warning_since(self, organization_id: UUID, since: datetime) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class NightHours:
+    """The organization's night on a local wall clock (its quiet hours)."""
+
+    start: time
+    end: time
+    # The organization's own timezone for the window, when it set one.
+    timezone: str | None
+
+
+class NightHoursSource(Protocol):
+    """Communications tells the organization's quiet hours (None = turned off), so a hold
+    deadline never falls while the patient sleeps (``domain/closure_hold_deadline``)."""
+
+    async def night_hours(self, organization_id: UUID) -> NightHours | None: ...

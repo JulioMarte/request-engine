@@ -1,8 +1,9 @@
-"""PostgreSQL backstops of queue turns (migrations 0026 and 0030).
+"""PostgreSQL backstops of queue turns (migrations 0026, 0030 and 0059).
 
 Protected guarantees: INV-QUEUE-TURN-001 (number and day assigned by the counter and
 never rewritten), INV-QUEUE-TURN-002 (a present turn never becomes remote again),
-INV-QUEUE-TURN-004 (a waiting entry becomes no-show only through the end-of-day close).
+INV-QUEUE-TURN-004 (a waiting entry becomes no-show, and a called one that was there
+becomes completed without a ServiceSession, only through the end-of-day close).
 
 Plausible defects that must turn this red: the trigger accepting a caller-chosen number,
 a renumbering UPDATE, an UPDATE that erases an arrival, a waiting -> no_show transition
@@ -139,6 +140,93 @@ def test_counter_assigns_numbers_and_guards_freeze_number_day_and_arrival(
             (first,),
         )
     assert on_site_without_arrival.value.sqlstate == "23514"
+
+
+def test_a_called_entry_becomes_completed_without_a_session_only_at_the_day_close(
+    admin_conn: PgConnection,
+) -> None:
+    """Migration 0059 (INV-QUEUE-TURN-004): the end-of-day close ends a called patient
+    who was there as served.
+
+    Plausible defects: the guard admitting ``called -> completed`` at any moment (the desk
+    could skip Delivery's ServiceSession during the day), for a patient who never arrived,
+    or with invented execution timestamps; or still refusing the day close itself.
+    """
+
+    org, queue, first, second = _world(admin_conn)
+
+    def called(party: UUID, *, remote: bool) -> UUID:
+        columns = ", joined_presence" if remote else ""
+        values = ", 'remote'" if remote else ""
+        entry = cast(
+            UUID,
+            _one(
+                admin_conn,
+                "INSERT INTO request_engine.queue_entries (organization_id, "
+                f"service_queue_id, subject_party_id{columns}) "
+                f"VALUES (%s, %s, %s{values}) RETURNING id",
+                (org, queue, party),
+            ),
+        )
+        admin_conn.execute(
+            "UPDATE request_engine.queue_entries SET status = 'called', "
+            "called_at = clock_timestamp(), revision = revision + 1 WHERE id = %s",
+            (entry,),
+        )
+        return entry
+
+    present = called(first, remote=False)
+    remote = called(second, remote=True)
+    refused_statements = (
+        # During the day: only Delivery's ServiceSession completes a visit.
+        (
+            "UPDATE request_engine.queue_entries SET status = 'completed', "
+            "revision = revision + 1 WHERE id = %s",
+            present,
+        ),
+        # The close never invents execution times.
+        (
+            "UPDATE request_engine.queue_entries SET status = 'completed', "
+            "day_closed_at = clock_timestamp(), completed_at = clock_timestamp(), "
+            "revision = revision + 1 WHERE id = %s",
+            present,
+        ),
+        (
+            "UPDATE request_engine.queue_entries SET status = 'completed', "
+            "day_closed_at = clock_timestamp(), service_started_at = clock_timestamp(), "
+            "revision = revision + 1 WHERE id = %s",
+            present,
+        ),
+        # Called but never arrived is not a served visit.
+        (
+            "UPDATE request_engine.queue_entries SET status = 'completed', "
+            "day_closed_at = clock_timestamp(), revision = revision + 1 WHERE id = %s",
+            remote,
+        ),
+    )
+    for statement, entry in refused_statements:
+        with pytest.raises(Error) as refused:
+            admin_conn.execute(statement, (entry,))  # type: ignore[arg-type]
+        assert refused.value.sqlstate == "23514", statement
+
+    admin_conn.execute(
+        "UPDATE request_engine.queue_entries SET status = 'completed', "
+        "day_closed_at = clock_timestamp(), revision = revision + 1 WHERE id = %s",
+        (present,),
+    )
+    assert admin_conn.execute(
+        "SELECT status, day_closed_at IS NOT NULL, service_started_at, completed_at "
+        "FROM request_engine.queue_entries WHERE id = %s",
+        (present,),
+    ).fetchone() == ("completed", True, None, None)
+    # Terminal: a closed day is not reopened.
+    with pytest.raises(Error) as reopened:
+        admin_conn.execute(
+            "UPDATE request_engine.queue_entries SET status = 'called', "
+            "revision = revision + 1 WHERE id = %s",
+            (present,),
+        )
+    assert reopened.value.sqlstate == "23514"
 
 
 def test_session_numbering_freezes_the_session_and_queue_facts_are_immutable(

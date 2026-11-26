@@ -75,6 +75,7 @@ from request_engine.modules.communications.adapters.db.appointment_due_checks im
 )
 from request_engine.modules.communications.adapters.db.closure_offer_intent import (
     PostgresClosureOfferNoticeIntent,
+    PostgresQuietHoursNight,
     PostgresWhatsAppWarningProbe,
 )
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
@@ -222,6 +223,7 @@ def _closure_offer_work(
         availability=PostgresAppointmentAvailabilityReader(session_factory),
         worker_principal_id=worker_principal_id,
         warnings=PostgresWhatsAppWarningProbe(session_factory),
+        night=PostgresQuietHoursNight(session_factory),
     )
 
 

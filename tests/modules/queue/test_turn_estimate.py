@@ -26,6 +26,7 @@ from request_engine.modules.queue.domain.turn_estimate import (
     DayInputs,
     PaceInputs,
     estimate_range,
+    later_session_floor,
     learn_pace,
     remote_no_show_rate,
 )
@@ -186,6 +187,97 @@ def test_before_the_professional_starts_the_range_starts_at_their_usual_start() 
     assert result.state == "doctor_not_started"
     assert result.earliest_at >= opening + timedelta(minutes=40) - pace.sigma - timedelta(minutes=5)
     assert result.recommended_arrival_at >= opening
+
+
+def test_first_turn_of_a_session_is_never_told_a_time_before_the_session_starts() -> None:
+    # Simulated week 2026-11: turn 1 of a session starting at 8:00 was told «entre 7:45 y
+    # 8:15» and to be there at 7:45, with the door closed.
+    pace = learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=20))
+    assert pace is not None
+    opening = datetime(2030, 1, 9, 12, 0, tzinfo=UTC)
+    result = estimate_range(
+        pace=pace,
+        day=DayInputs(
+            now=opening - timedelta(hours=14),
+            opening_today=opening,
+            first_call_today=None,
+            last_call_today=None,
+            usual_lateness=None,
+        ),
+        on_site_ahead=0,
+        remote_ahead=0,
+        p_remote_no_show=0.15,
+        ahead_present_target=2,
+    )
+    assert result.earliest_at == opening
+    assert result.likely_at == opening
+    assert result.recommended_arrival_at == opening
+    assert result.latest_at >= opening + timedelta(minutes=20)
+
+
+def test_a_turn_taken_now_is_never_told_a_time_that_already_passed() -> None:
+    # Simulated week 2026-11: a turn taken at 9:07 was told «entre 9:05 y 9:25» and to be
+    # there at 9:05 (the clamp to now was rounded down afterwards).
+    pace = learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=20))
+    assert pace is not None
+    now = datetime(2030, 1, 9, 13, 7, tzinfo=UTC)
+    for first_call in (None, now - timedelta(minutes=50)):
+        result = estimate_range(
+            pace=pace,
+            day=DayInputs(
+                now=now,
+                opening_today=now.replace(hour=12, minute=0),
+                first_call_today=first_call,
+                last_call_today=first_call,
+                usual_lateness=None,
+            ),
+            on_site_ahead=0,
+            remote_ahead=0,
+            p_remote_no_show=0.15,
+            ahead_present_target=2,
+        )
+        for told in (result.earliest_at, result.likely_at, result.recommended_arrival_at):
+            assert told >= now
+        assert result.earliest_at == now.replace(minute=10)
+        assert result.latest_at - result.earliest_at >= timedelta(minutes=20)
+
+
+def test_a_later_session_turn_keeps_its_session_start_as_floor_behind_a_long_line() -> None:
+    # The whole line's range is the later one (the morning is long), but its early end
+    # fell before the afternoon's start: nothing told may be earlier than that start.
+    pace = learn_pace(PaceInputs(deltas_seconds=(), configured_minutes=20))
+    assert pace is not None
+    now = datetime(2030, 1, 9, 12, 0, tzinfo=UTC)
+    session_start = now + timedelta(hours=3)
+    day_range = estimate_range(
+        pace=pace,
+        day=DayInputs(
+            now=now,
+            opening_today=now,
+            first_call_today=None,
+            last_call_today=None,
+            usual_lateness=None,
+        ),
+        on_site_ahead=9,
+        remote_ahead=0,
+        p_remote_no_show=0.15,
+        ahead_present_target=2,
+    )
+    assert day_range.earliest_at < session_start < day_range.likely_at  # the scenario holds
+    floored = later_session_floor(
+        day_range,
+        pace=pace,
+        now=now,
+        session_start=session_start,
+        on_site_ahead=0,
+        remote_ahead=0,
+        p_remote_no_show=0.15,
+        ahead_present_target=2,
+    )
+    assert floored.earliest_at == session_start
+    assert floored.recommended_arrival_at == session_start
+    assert floored.likely_at == day_range.likely_at
+    assert floored.latest_at == day_range.latest_at
 
 
 def _simulated_coverage(seed: int) -> float:

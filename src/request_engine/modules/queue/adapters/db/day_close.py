@@ -3,9 +3,14 @@
 A QueueEntry belongs to one service day. Entries of a past day that are still
 ``waiting`` or ``called`` are closed so they stop counting and stop blocking:
 
-* never arrived (remote turn) -> ``no_show``;
-* present but never served -> ``cancelled`` (somebody went home without a consultation;
-  the ``queue.day_closed.v1`` fact carries the count so the owner can be told);
+* never arrived (remote turn, called or not) -> ``no_show``;
+* called and present -> ``completed``: the office called them in and they were there
+  (2026-11-25: offices that only say «llama al siguiente» never start a ServiceSession,
+  and a week of attended patients had ended ``cancelled``). No execution timestamps are
+  written: ``day_closed_at`` marks it as closed by the day, not by Delivery
+  (migration 0059 admits exactly this transition);
+* present but never called -> ``cancelled`` (somebody went home without a consultation;
+  the ``queue.day_closed.v1`` fact carries the counts so the owner can be told);
 * ``serving`` is left for staff to finish.
 
 Called by every admission/calling command under the service-queue row lock (close on
@@ -29,7 +34,11 @@ async def close_past_service_days(
             text(
                 """
                 UPDATE request_engine.queue_entries
-                   SET status = CASE WHEN arrived_at IS NULL THEN 'no_show' ELSE 'cancelled' END,
+                   SET status = CASE
+                           WHEN arrived_at IS NULL THEN 'no_show'
+                           WHEN status = 'called' THEN 'completed'
+                           ELSE 'cancelled'
+                       END,
                        day_closed_at = clock_timestamp(),
                        revision = revision + 1,
                        updated_at = clock_timestamp()
@@ -45,7 +54,7 @@ async def close_past_service_days(
     ).all()
     by_day: dict[date, dict[str, int]] = {}
     for service_date, status in rows:
-        counts = by_day.setdefault(service_date, {"no_show": 0, "cancelled": 0})
+        counts = by_day.setdefault(service_date, {"no_show": 0, "cancelled": 0, "completed": 0})
         counts[str(status)] += 1
     for service_date, counts in sorted(by_day.items()):
         await append_outbox(
@@ -59,6 +68,7 @@ async def close_past_service_days(
                 "service_date": service_date.isoformat(),
                 "remote_never_arrived": counts["no_show"],
                 "present_not_served": counts["cancelled"],
+                "called_and_present": counts["completed"],
             },
         )
     return len(rows)

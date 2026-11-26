@@ -19,7 +19,10 @@ what the waiting room experiences.
   usual lateness on this weekday (median of first call - opening), never before now.
 * ``likely = cursor + k*mu``; ``earliest = likely - 1.28*sigma*sqrt(k+1)``;
   ``latest = likely + 1.645*sigma*sqrt(k+1)`` (skewed late: long waits are the costly
-  misses). Rounded to 5 minutes; at least 20 minutes wide.
+  misses). Rounded to 5 minutes; at least 20 minutes wide. No time told is before now
+  (rounded up to the next 5 minutes) and, while the professional has not called anyone,
+  none is before the start of the day or session (2026-11-25: a range said «7:45» for an
+  8:00 start and «9:05» at 9:07).
 * Recommended arrival: when about ``approaching_ahead_present`` people remain ahead,
   minus 10 minutes, never before opening nor before now.
 """
@@ -189,21 +192,28 @@ def estimate_range(
     if pace.basis != "learned":
         earliest = min(earliest, cursor + pace.mu * k * (1 - COLD_WIDEN))
         latest = max(latest, cursor + pace.mu * k * (1 + COLD_WIDEN))
-    earliest = max(earliest, day.now)
-    earliest, latest = _round_down(earliest), _round_up(latest)
+    # Nobody is told a time that already passed, nor one before the day (or the session)
+    # starts while the professional has not called anyone. The floors are rounded up: a
+    # range rounded down after the clamp said «9:05» at 9:07 and «7:45» for an 8:00 start.
+    not_before = _round_up(day.now)
+    if day.first_call_today is None and day.opening_today is not None:
+        not_before = max(not_before, _round_up(day.opening_today))
+    earliest, latest = max(_round_down(earliest), not_before), _round_up(latest)
     if latest - earliest < MIN_WIDTH:
         latest = earliest + MIN_WIDTH
     likely_rounded = min(max(_round_down(likely), earliest), latest)
     k_target = max(k - ahead_present_target, 0.0)
     target = cursor + pace.mu * k_target - pace.sigma * math.sqrt(max(k_target, 1.0))
-    recommended = target - ARRIVAL_MARGIN
-    floor = day.opening_today if day.opening_today is not None else day.now
-    recommended = _round_down(max(recommended, floor, day.now))
+    arrival_floor = _round_up(day.now)
+    if day.opening_today is not None:
+        arrival_floor = max(arrival_floor, _round_up(day.opening_today))
+    recommended = max(_round_down(target - ARRIVAL_MARGIN), arrival_floor)
     return Range(
         state=state,
         earliest_at=earliest,
         likely_at=likely_rounded,
         latest_at=latest,
+        # ``earliest`` already respects now and the start, so the minimum never goes back.
         recommended_arrival_at=min(recommended, earliest),
     )
 
@@ -239,9 +249,21 @@ def later_session_floor(
         p_remote_no_show=p_remote_no_show,
         ahead_present_target=ahead_present_target,
     )
-    if from_session.likely_at <= day_range.likely_at:
+    if from_session.likely_at > day_range.likely_at:
+        return replace(from_session, state=day_range.state)
+    start = _round_up(session_start)
+    if day_range.earliest_at >= start:
         return day_range
-    return replace(from_session, state=day_range.state)
+    # The whole line's range is the later one, but its early end still fell before the
+    # session's start: the session's own start is the floor of everything told.
+    latest = max(day_range.latest_at, start + MIN_WIDTH)
+    return replace(
+        day_range,
+        earliest_at=start,
+        likely_at=min(max(day_range.likely_at, start), latest),
+        latest_at=latest,
+        recommended_arrival_at=start,
+    )
 
 
 def usual_start_label(opening: time | None, lateness: timedelta | None) -> str | None:

@@ -106,9 +106,21 @@ same turn present (even with intake stopped: it is not a new admission).
 
 Admissions and calls close the queue's past days under the queue lock, and the worker's
 `queue_day` stream does it every minute for queues nobody touches
-(`request_cmd.find_queue_day_scopes`, identities only): never arrived → `no_show`,
-present but not served → `cancelled` (`queue.day_closed.v1` carries both counts),
-`serving` is left to staff.
+(`request_cmd.find_queue_day_scopes`, identities only): never arrived → `no_show`
+(called or not), called and present → `completed`, present but never called →
+`cancelled`, `serving` is left to staff. `queue.day_closed.v1` carries the three counts
+(`remote_never_arrived`, `present_not_served`, `called_and_present`).
+
+*Called and present → served (2026-11-25, migration `0059_queue_day_close_served`).* An
+office that only says «llama al siguiente» never starts a ServiceSession, so a week of
+attended patients had ended `cancelled` and the owner's numbers said nobody was seen. The
+close now ends a turn that was called and whose arrival is recorded as `completed`,
+without execution timestamps (`service_started_at`, `completed_at` stay NULL;
+`day_closed_at` says who closed it). PostgreSQL admits `called → completed` only in that
+close. During the day nothing changes: `queue_call_next` does not touch the turn called
+before, and a visit is `serving` / `completed` live only through Delivery
+(`service_session_start` on the called turn, then `service_session_complete`); a called
+patient who is not there is `queue_mark_no_show` or returned to waiting.
 
 ## Attendance (B1)
 
@@ -137,6 +149,12 @@ remote no-show rate (prior 0.15, weight 20). Range: likely ± sigma·√(k+1), 1
 1.645 late (85 % nominal; the design's 1.0/1.28 reached only 72 % in the seeded
 simulation), rounded to 5 minutes, at least 20 minutes wide. Recommended arrival: when
 `approaching_ahead_present` remain, minus 10 minutes, never before opening or now.
+No time told (`earliest_at`, `likely_at`, `latest_at`, `recommended_arrival_at`) is before
+now rounded up to 5 minutes, nor, while the professional has not called anyone, before the
+start of the day; a later session's turn is floored at its own session's start even when
+the whole line's range is the later one (2026-11-25: a turn 1 of an 8:00 session was told
+«entre 7:45 y 8:15» and a turn taken at 9:07 «estar aquí a las 9:05»; the clamp to now was
+rounded down afterwards and the start only floored the centre of the range).
 Every range told to a client (ticket read through the channel, notice) is logged in
 `queue_estimate_log`; when fewer than 70 % of a queue's last-14-day calls fell inside the
 last range told (≥ 20 calls), sigma is widened by 0.85/coverage (at most ×2). Advisory

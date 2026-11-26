@@ -52,9 +52,16 @@ from request_engine.modules.booking.contracts.closure_offers import (
     CLOSURE_OFFER_HOLDS_EXPIRE_ACTION,
     ClosureOfferNoticeRequest,
     HeldAlternative,
+    NightHours,
+    NightHoursSource,
     WhatsAppWarningProbe,
 )
 from request_engine.modules.booking.contracts.slot_offer_capacity import ReleaseSlotOfferHold
+from request_engine.modules.booking.domain.closure_hold_deadline import (
+    DEFAULT_NIGHT,
+    Night,
+    hold_deadline,
+)
 from request_engine.modules.booking.domain.errors import BookingError
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.scheduling.store import schedule_action
@@ -261,11 +268,14 @@ class PostgresClosureOfferWork:
         availability: AppointmentAvailabilityReader,
         worker_principal_id: UUID,
         warnings: WhatsAppWarningProbe | None = None,
+        night: NightHoursSource | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._availability = availability
         self._principal = worker_principal_id
         self._warnings = warnings
+        # The organization's quiet hours; without a source (or turned off) the default night.
+        self._night = night
 
     async def prepare_send(
         self, organization_id: UUID, item_id: UUID
@@ -289,8 +299,9 @@ class PostgresClosureOfferWork:
                 await stop_run(session, organization_id, info.run_id, "whatsapp_warning")
             return None
         candidates = await self._candidates(organization_id, info)
+        night = await self._night.night_hours(organization_id) if self._night else None
         async with tenant_transaction(self._session_factory, organization_id) as session:
-            return await self._hold_and_offer(session, organization_id, info, candidates)
+            return await self._hold_and_offer(session, organization_id, info, candidates, night)
 
     async def record_notice(
         self, organization_id: UUID, item_id: UUID, task_id: UUID | None
@@ -480,6 +491,7 @@ class PostgresClosureOfferWork:
         organization_id: UUID,
         info: _ItemInfo,
         candidates: Sequence[AppointmentSlot],
+        night: NightHours | None,
     ) -> ClosureOfferNoticeRequest | None:
         status = await self._lock_status(session, organization_id, info.item_id)
         if status != "queued":
@@ -513,7 +525,14 @@ class PostgresClosureOfferWork:
             )
             return None
 
-        hold_until = now + timedelta(hours=info.hold_hours)
+        # Never while the patient sleeps: ``hold_hours`` after the offer, moved past the
+        # night and the first hours of the morning (``domain/closure_hold_deadline``).
+        hold_until = hold_deadline(
+            offered_at=now,
+            hold_hours=info.hold_hours,
+            timezone=_local_timezone(info.timezone, night),
+            night=Night(night.start, night.end) if night is not None else DEFAULT_NIGHT,
+        )
         held: list[tuple[AppointmentSlot, UUID]] = []
         for slot in candidates:
             if len(held) == MAX_ALTERNATIVES:
@@ -700,6 +719,15 @@ class PostgresClosureOfferWork:
             ),
             {"org": organization_id, "item": item_id},
         )
+
+
+def _local_timezone(item_timezone: str, night: NightHours | None) -> str:
+    """The appointment's Location (else the organization) clock; when neither is set
+    (the read falls back to UTC) the organization's own quiet-hours timezone."""
+
+    if item_timezone == "UTC" and night is not None and night.timezone:
+        return night.timezone
+    return item_timezone
 
 
 async def _insert_hold(

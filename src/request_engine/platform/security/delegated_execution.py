@@ -29,6 +29,11 @@ DELEGATED_STAFF_RISK_CLASSES: Mapping[str, OperationRiskClass] = MappingProxyTyp
         "queue.operator_select": OperationRiskClass.REVERSIBLE_WRITE,
         # terminal for that turn and visible to the patient
         "queue.mark_no_show": OperationRiskClass.EXTERNAL_COMMITMENT,
+        # service_session_start: the called patient goes in (the desk says «ya pasó»).
+        "service_session.start": OperationRiskClass.REVERSIBLE_WRITE,
+        # service_session_complete: terminal for that turn («ya salió, llama al siguiente»);
+        # without it a day run from the chat ends with nobody recorded as attended.
+        "service_session.complete": OperationRiskClass.EXTERNAL_COMMITMENT,
         # communications_configure_quiet_hours / _channel_policy
         "communications.configure": OperationRiskClass.REVERSIBLE_WRITE,
     }

@@ -23,8 +23,50 @@ paced send time the engine:
    `reservation_changed.day_closed` notice of the same closure for that patient is
    withdrawn, and the Outbox closure handler skips enrolled appointments;
 4. schedules `answer_due` (3 h; 1 h when the closure starts within 36 h; or
-   `answer_minutes`) and `holds_expire` (`hold_hours`, default 12, never later than
-   30 min before a held time).
+   `answer_minutes`) and `holds_expire` (see «Until when the times are held»).
+
+## Until when the times are held (2026-11-25)
+
+Policy, in `booking/domain/closure_hold_deadline.py` (pure) and applied by the send step:
+
+* the deadline is `hold_hours` after the offer (`DEFAULT_HOLD_HOURS` = 12, 1-72 per run);
+* it never falls at night nor in the first `MORNING_HOURS` (6) after the night ends: it
+  then moves to the night's end plus those hours. An offer sent at 6:40 p. m. is held
+  until 1:00 p. m. of the next day (it used to say «hasta las 6:40 a. m.»: the patient
+  slept through the whole hold and the times were offered to the next patient);
+* the night is the organization's quiet hours when they are on (Communications owns
+  them; the worker passes them through Booking's `NightHoursSource` port), else
+  `DEFAULT_NIGHT` (21:00-07:00, the same window as the default quiet hours). It is read
+  on the clock of the appointment's Location (else the organization);
+* a held time is still never kept past 30 min before its own start.
+
+`answer_due` is unchanged: it only moves the patient to the staff call list; while the
+holds live the patient can still take one.
+
+## The held times belong to that appointment (2026-11-25)
+
+A hold blocks its time for everybody else, never for the appointment it was made for:
+
+* `appointments_closure_offer_accept` (`slot` 1-3) is the direct way to take one;
+* the ordinary `appointments_reschedule` of an appointment with an open offer
+  (`offered` or `call_list`) first gives its own held times back inside the same
+  transaction (`closure_offer_settlement.py`), so the target can be one of them or any
+  other free time; on success the item becomes `moved` (the slot whose start was taken
+  is `taken`, the rest `released`). A refused target rolls everything back and the
+  holds stay. Another patient asking for a held time is still refused.
+
+`appointments_find_slots` has no appointment context and therefore does not list the
+times held for the caller: the assistant reads them with `appointments_closure_offer_read`.
+
+## Reminders of the closed time
+
+While the appointment still sits inside the closure (it is not cancelled), its reminder,
+attendance request and unanswered-attendance call are not sent: Booking's step guard
+answers `inside_closure` when the step fires (an active `unavailable` hours exception of
+its Location or schedule exception of a Resource it claims overlaps it, unless staff
+resolved its offer as `kept`), and the closure fact cancels the ones already written and
+not yet sent. When the appointment moves, the new start is a new generation with its own
+reminders.
 
 | item status | meaning |
 |---|---|
@@ -80,6 +122,9 @@ patient gets the usual «le movimos la cita»).
 * accept: Reservation FOR UPDATE → subject authority → item FOR UPDATE → slot + hold FOR
   UPDATE → release the hold → reschedule revalidation into it (a stale option rolls the
   whole answer back and the hold stays);
+* ordinary reschedule with an open offer: Reservation FOR UPDATE → subject authority →
+  item FOR UPDATE → held slots → Resources (the holds' and the reschedule's own, one
+  sorted pass) → holds released → the ordinary revalidation;
 * expiry / resolve / decline: item FOR UPDATE → holds → Resources.
 
 No network I/O happens inside these transactions; the notice is written after the holds
@@ -90,5 +135,8 @@ commit, and a retried send step only re-writes the deduplicated notice.
 * The staff call list lives in the panel; posting it to the team WhatsApp group is T5.
 * An offer whose generic `day_closed` notice was already **delivered** before the run
   started still goes out (it is the «otro día» follow-up that notice promised).
-* Holds keep blocking their times until `holds_expire` even if the patient rebooks by
-  another path (the expiry or a staff resolve releases them).
+* A reschedule releases the appointment's held times; a **cancellation** of the
+  appointment does not yet (the expiry or a staff resolve releases them).
+* An offer whose send step runs after an earlier patient's holds expired can hold the
+  same times again (they are free by then). The simulated week showed it only because
+  the first holds expired at 6:40 a. m.

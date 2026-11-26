@@ -14,8 +14,10 @@ Plausible defects that must turn this red: ``queue.join`` creating a turn while 
 is stopped (B3) or marking a remote client present; call_next calling a remote turn
 still at home, or the passed turn losing its place on arrival; another number reading
 or arriving the holder's turn; yesterday's waiting entry blocking today (B4) or still
-waiting after a touch; ``queue.status`` and the ticket disagreeing on «ahead» with a
-held and a skipped entry (B2); two concurrent joins getting the same number; the
+waiting after a touch; a called patient who was there closed as cancelled (the owner's
+numbers say nobody was attended) or one who never came closed as served;
+``queue.status`` and the ticket disagreeing on «ahead» with a held and a skipped entry
+(B2); two concurrent joins getting the same number; the
 automatic no-show marking a patient who checked in to the queue (B1); an appointment
 whose hour has come still waiting behind earlier walk-ins (B11).
 
@@ -440,25 +442,83 @@ async def test_a_past_service_day_is_closed_and_never_blocks_today(
         "VALUES (%s, %s, %s, clock_timestamp() - interval '2 days') RETURNING id",
         (org, queue, stayed),
     )
+    # The office only says «llama al siguiente»: these two were called that day and
+    # nobody started a ServiceSession. Seen was there; Late held a remote turn, was
+    # called and never came (simulated week 2026-11: every attended turn ended cancelled).
+    seen = turn_party(e2e_admin_conn, org, "Seen", None)
+    late = turn_party(e2e_admin_conn, org, "Late", None)
+    called_present = row_id(
+        e2e_admin_conn,
+        "INSERT INTO request_engine.queue_entries (organization_id, service_queue_id, "
+        "subject_party_id, admitted_at) "
+        "VALUES (%s, %s, %s, clock_timestamp() - interval '2 days') RETURNING id",
+        (org, queue, seen),
+    )
+    called_absent = row_id(
+        e2e_admin_conn,
+        "INSERT INTO request_engine.queue_entries (organization_id, service_queue_id, "
+        "subject_party_id, joined_presence, admitted_at) "
+        "VALUES (%s, %s, %s, 'remote', clock_timestamp() - interval '2 days') RETURNING id",
+        (org, queue, late),
+    )
+    e2e_admin_conn.execute(
+        "UPDATE request_engine.queue_entries SET status = 'called', "
+        "called_at = admitted_at + interval '10 minutes', revision = revision + 1 "
+        "WHERE id = ANY(%s)",
+        ([called_present, called_absent],),
+    )
+    past_day_row = e2e_admin_conn.execute(
+        "SELECT service_date FROM request_engine.queue_entries WHERE id = %s",
+        (called_present,),
+    ).fetchone()
+    assert past_day_row is not None
+    past_day = past_day_row[0]
+    actors["owner"] = ActorContext(
+        organization_id=org,
+        principal_id=sandbox.principal_id,
+        capabilities=frozenset({"queue.read_metrics"}),
+    )
     async with client_with_actors(e2e_session_factory, actors) as client:
         today = await remote_join(client, queue, juan, JUAN)
         assert today["ticket_number"] == 1  # numbering restarts each service day
+        metrics = await client.get(
+            f"/v1/queues/{queue}/metrics",
+            params={"from_date": str(past_day), "to_date": str(past_day)},
+            headers=turn_headers(token="owner"),
+        )
+        assert metrics.status_code == 200, metrics.text
     rows = dict(
         e2e_admin_conn.execute(
             "SELECT id, status FROM request_engine.queue_entries "
             "WHERE id = ANY(%s) AND day_closed_at IS NOT NULL",
-            ([yesterday_remote, yesterday_present],),
+            ([yesterday_remote, yesterday_present, called_present, called_absent],),
         ).fetchall()
     )
-    assert rows == {yesterday_remote: "no_show", yesterday_present: "cancelled"}
+    assert rows == {
+        yesterday_remote: "no_show",
+        yesterday_present: "cancelled",
+        called_present: "completed",
+        called_absent: "no_show",
+    }
+    # Served by the close, not by Delivery: no execution times are invented.
+    assert e2e_admin_conn.execute(
+        "SELECT service_started_at, completed_at FROM request_engine.queue_entries WHERE id = %s",
+        (called_present,),
+    ).fetchone() == (None, None)
     closed = e2e_admin_conn.execute(
         "SELECT payload FROM request_engine.outbox_messages "
         "WHERE organization_id = %s AND event_type = 'queue.day_closed.v1'",
         (org,),
     ).fetchall()
     assert len(closed) == 1
-    assert closed[0][0]["remote_never_arrived"] == 1
+    assert closed[0][0]["remote_never_arrived"] == 2
     assert closed[0][0]["present_not_served"] == 1
+    assert closed[0][0]["called_and_present"] == 1
+    # The owner's numbers of that day say one patient was attended.
+    days = metrics.json()["days"]
+    assert len(days) == 1
+    assert (days[0]["turns_given"], days[0]["called"], days[0]["served"]) == (4, 2, 1)
+    assert (days[0]["no_show"], days[0]["cancelled"]) == (2, 1)
 
 
 @pytest.mark.asyncio

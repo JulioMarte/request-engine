@@ -198,7 +198,11 @@ pre-N1 meaning (eager appointment tasks used to be counted the same way).
 `SubjectDueCheck` for `Reservation` = `ReservationStepDueCheck` wrapping Booking's
 `PostgresAppointmentStepGuard` (Communications-owned port `AppointmentStepGuard`): locks
 the Reservation `FOR UPDATE`; reasons `not_found`, `not_confirmed`, `moved`,
-`subject_changed`, `started`. Because the lifecycle reconcile runs after Booking's commit
+`subject_changed`, `started`, `inside_closure` (2026-11-25: the appointment's time sits
+inside an active closed day or block of its professional and staff did not resolve it as
+kept; it is not cancelled, the patient is being offered another day, so «le esperamos»
+would be false. The closure fact also cancels the reminder-program tasks already written
+and not yet sent, `withdraw_closed_time_reminders`). Because the lifecycle reconcile runs after Booking's commit
 (Outbox), this re-check is what keeps a step from sending between a cancel/move and its
 lifecycle fact.
 

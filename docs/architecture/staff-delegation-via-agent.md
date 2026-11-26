@@ -91,6 +91,8 @@ only under a delegation (`platform/security/delegated_execution.py`):
 | `queue.skip` | `queue_skip` | reversible_write |
 | `queue.operator_select` | `queue_operator_select` | reversible_write |
 | `queue.mark_no_show` | `queue_mark_no_show` | external_commitment |
+| `service_session.start` | `service_session_start` | reversible_write |
+| `service_session.complete` | `service_session_complete` | external_commitment |
 | `communications.configure` | `communications_configure_quiet_hours`, `communications_configure_channel_policy` | reversible_write |
 
 `operation_catalog_list_authorized` (`GET /v1/operation-catalog`) with the header lists

@@ -126,6 +126,8 @@ Queue owns `WAITING`, `CALLED`, check-in/walk-in, no-show, expected-workload cla
 
 `CALLED -> NO_SHOW` is allowed only while no ServiceSession exists. `SERVING -> NO_SHOW` is invalid. Pause/resume does not change QueueEntry from `SERVING`.
 
+End-of-day close (2026-11-25, migration `0059_queue_day_close_served`): `queue.call_next` never touches the entry called before it, and an office that only says «llama al siguiente» starts no ServiceSession. The close of a past service day therefore ends a `CALLED` entry whose arrival is recorded as `COMPLETED` (no execution timestamps, `day_closed_at` set; PostgreSQL admits `CALLED -> COMPLETED` only in that close), a `CALLED` entry that never arrived as `NO_SHOW`, a present `WAITING` entry as `CANCELLED` and a remote `WAITING` one as `NO_SHOW`. Live «served» still needs Delivery: `service_session.start` on the called entry and `service_session.complete`. Details in `docs/architecture/queue-turns.md` §«Service day».
+
 ### Check-in, walk-in and expected workload
 
 F3 adds operator capabilities:
