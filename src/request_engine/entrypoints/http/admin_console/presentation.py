@@ -464,7 +464,8 @@ for _destination, _reason, _ids in (
             "business app and the owner's bot; owner defaults apply until stored (design "
             "fila); the complete queue (ADR 0030): sessions (tandas), a session's late "
             "start, the desk's turns by phone, days with places and per-session metrics; "
-            "not part of this admin panel yet"
+            "the waiting-room screen settings and display read; not part of this admin "
+            "panel yet"
         ),
         (
             "queue_entry_place",
@@ -479,6 +480,10 @@ for _destination, _reason, _ids in (
             "queue_session_delay_report",
             "queue_turn_issue",
             "queue_metrics_read",
+            # Waiting-room screen (2026-11-26): the business app's queue settings and the
+            # screen's own PII-free read (a display-only integration).
+            "queue_display_settings_set",
+            "queue_display_read",
         ),
     ),
     (

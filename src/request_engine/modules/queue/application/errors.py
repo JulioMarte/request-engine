@@ -208,6 +208,15 @@ class ServiceQueueStateUnchanged(QueueError):
         self.active = active
 
 
+class QueueDisplayCodeTaken(QueueError):
+    """Another active queue of the organization already shows this display code."""
+
+    def __init__(self, queue_id: UUID, display_code: str) -> None:
+        super().__init__(f"display code {display_code} is used by another active queue")
+        self.queue_id = queue_id
+        self.display_code = display_code
+
+
 class ServiceQueueHasActiveEntries(QueueError):
     """Closing is refused while subjects are still waiting, called or being served."""
 

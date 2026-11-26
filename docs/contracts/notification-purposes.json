@@ -1080,6 +1080,18 @@
           "ticket_number": {
             "type": "integer"
           },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "present": {
             "type": "boolean"
           },
@@ -1184,6 +1196,18 @@
           },
           "ticket_number": {
             "type": "integer"
+          },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "present": {
             "type": "boolean"
@@ -1297,6 +1321,18 @@
           "ticket_number": {
             "type": "integer"
           },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "present": {
             "type": "boolean"
           },
@@ -1402,6 +1438,18 @@
           "ticket_number": {
             "type": "integer"
           },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "present": {
             "type": "boolean"
           },
@@ -1506,6 +1554,18 @@
           },
           "ticket_number": {
             "type": "integer"
+          },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "present": {
             "type": "boolean"
@@ -1628,6 +1688,18 @@
           "ticket_number": {
             "type": "integer"
           },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "present": {
             "type": "boolean"
           },
@@ -1749,6 +1821,18 @@
           },
           "ticket_number": {
             "type": "integer"
+          },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "present": {
             "type": "boolean"
@@ -1873,6 +1957,18 @@
           },
           "ticket_number": {
             "type": "integer"
+          },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "present": {
             "type": "boolean"
@@ -2013,6 +2109,18 @@
           "ticket_number": {
             "type": "integer"
           },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "present": {
             "type": "boolean"
           },
@@ -2148,6 +2256,18 @@
           },
           "ticket_number": {
             "type": "integer"
+          },
+          "display_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ticket_code": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "present": {
             "type": "boolean"

@@ -1090,7 +1090,7 @@ risk = ["capacity"]
 
 [[guarantees]]
 id = "INV-QUEUE-SESSION-001"
-statement = "A queue's sessions (ADR 0030, F2) never overlap on a shared weekday nor share an active name; a turn belongs to at most one session, fixed at admission (database guard); its number comes from the (queue, day, session) counter in the same INSERT (consecutive, never reused, restarting per session); a session or one of its weekdays is never removed while active turns of today or later remain; the calling order puts the earlier session first and keeps admission order within it."
+statement = "A queue's sessions (ADR 0030, F2) never overlap on a shared weekday nor share an active name; a turn belongs to at most one session, fixed at admission (database guard); its number comes from the (queue, day, session) counter in the same INSERT (consecutive, never reused, restarting per session), or, when the queue numbers per day (ticket_numbering = per_day, migration 0060), from the queue's day counter so the number continues across the day's sessions, never below a number the day already gave, consecutive under concurrency; a session or one of its weekdays is never removed while active turns of today or later remain; the calling order puts the earlier session first and keeps admission order within it."
 severity = "high"
 required_evidence = ["invariant", "contract", "concurrency"]
 risk = ["capacity", "temporal"]
@@ -1115,3 +1115,17 @@ statement = "A closed day (location exception or the queue professional's block,
 severity = "high"
 required_evidence = ["invariant", "contract"]
 risk = ["availability", "provenance"]
+
+[[guarantees]]
+id = "INV-QUEUE-DISPLAY-001"
+statement = "A queue's waiting-room screen settings (doctor resource_id, display_code, room_label, ticket_numbering, display_names; migration 0060) change only through queue_display_settings_set (queue.configure, Idempotency-Key, expected queue revision, operations.manage_supply authority): replay returns the first result, an identical request writes nothing and keeps the revision, the doctor is an active Resource of the same organization, and a display code (1-2 capital letters) is shown by at most one active queue of the organization (partial unique index; a closed queue keeps its letter and reopens only while no active queue shows it)."
+severity = "high"
+required_evidence = ["invariant", "contract"]
+risk = ["provenance"]
+
+[[guarantees]]
+id = "INV-QUEUE-DISPLAY-002"
+statement = "queue_display_read (queue.display_read, operational, read-only) returns only today's ticket codes (called: most recent first, max 5; next: present unheld waiting turns in calling order, max 5), the room, the doctor's name, counts and the day's start/delay, and a short name (first given name + surname initial, never with a digit) only when the queue's display_names is short; never a full name, phone, document, reason, priority kind, Party, entry or service-session id; another organization's queue is 404; a principal holding only queue.display_read (an INTEGRATION provisioned by a HUMAN owner through tenant-controller-v21) reads the display and no staff read, configuration command or staff change topic; the queue_display change topic names the queue only."
+severity = "critical"
+required_evidence = ["invariant", "adversarial"]
+risk = ["security"]

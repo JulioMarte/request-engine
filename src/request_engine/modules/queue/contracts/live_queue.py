@@ -61,6 +61,8 @@ class StaffQueueEntry:
     session_display_name: str | None = None
     # Likely call time of a waiting turn (the patient's estimator); null without a pace.
     estimated_call_at: datetime | None = None
+    # Waiting-room screen: the queue's letter(s) and the number («B7»).
+    ticket_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -33,6 +33,7 @@ _GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("queue.status", "Ver el turno de un paciente"),
             ("queue.staff_read", "Ver la fila en vivo"),
             ("queue.staff_history_read", "Ver historial de la fila"),
+            ("queue.display_read", "Ver la pantalla de la sala (turnos sin nombres completos)"),
             ("queue.join", "Agregar pacientes a una fila"),
             ("queue.leave", "Sacar pacientes de una fila"),
             ("queue.check_in", "Registrar llegada de pacientes"),

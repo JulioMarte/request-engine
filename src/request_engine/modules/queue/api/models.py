@@ -20,16 +20,30 @@ class ServiceQueueView(BaseModel):
     location_id: UUID | None
     offering_id: UUID | None
     active: bool
+    resource_id: UUID | None = Field(default=None, description="The doctor of the queue.")
+    display_code: str | None = Field(
+        default=None, description="1-2 capital letters before the number («B7»)."
+    )
+    room_label: str | None = Field(default=None, description="«Consultorio 3».")
+    ticket_numbering: Literal["per_session", "per_day"] = "per_session"
+    display_names: Literal["none", "short"] = "none"
 
     @classmethod
     def from_contract(cls, queue: ServiceQueueSummary) -> "ServiceQueueView":
-        return cls(
-            id=queue.id,
-            queue_key=queue.queue_key,
-            display_name=queue.display_name,
-            location_id=queue.location_id,
-            offering_id=queue.offering_id,
-            active=queue.active,
+        return cls.model_validate(
+            {
+                "id": queue.id,
+                "queue_key": queue.queue_key,
+                "display_name": queue.display_name,
+                "location_id": queue.location_id,
+                "offering_id": queue.offering_id,
+                "active": queue.active,
+                "resource_id": queue.resource_id,
+                "display_code": queue.display_code,
+                "room_label": queue.room_label,
+                "ticket_numbering": queue.ticket_numbering,
+                "display_names": queue.display_names,
+            }
         )
 
 

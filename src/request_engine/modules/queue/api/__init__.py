@@ -22,6 +22,12 @@ from request_engine.modules.queue.adapters.db.live_queue_reader import PostgresL
 from request_engine.modules.queue.adapters.db.queue_delay_commands import (
     PostgresQueueDelayCommands,
 )
+from request_engine.modules.queue.adapters.db.queue_display_reader import (
+    PostgresQueueDisplayReader,
+)
+from request_engine.modules.queue.adapters.db.queue_display_settings_commands import (
+    PostgresQueueDisplaySettingsCommands,
+)
 from request_engine.modules.queue.adapters.db.queue_order_commands import (
     PostgresQueueOrderCommands,
 )
@@ -61,6 +67,7 @@ from request_engine.modules.queue.api.errors import queue_error_handler
 from request_engine.modules.queue.api.intake_errors import queue_intake_stopped_handler
 from request_engine.modules.queue.api.live_router import create_live_router
 from request_engine.modules.queue.api.queue_day_router import create_queue_day_router
+from request_engine.modules.queue.api.queue_display_router import create_queue_display_router
 from request_engine.modules.queue.api.queue_order_router import create_queue_order_router
 from request_engine.modules.queue.api.router import create_router
 from request_engine.modules.queue.api.service_queue_activation_router import (
@@ -118,6 +125,13 @@ def install_http(
     app.include_router(
         create_service_queue_activation_router(
             handler=PostgresServiceQueueActivationCommands(session_factory),
+            actor_resolver=actor_resolver,
+        )
+    )
+    app.include_router(
+        create_queue_display_router(
+            settings_handler=PostgresQueueDisplaySettingsCommands(session_factory),
+            reader=PostgresQueueDisplayReader(session_factory),
             actor_resolver=actor_resolver,
         )
     )

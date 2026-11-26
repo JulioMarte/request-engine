@@ -32,6 +32,7 @@ from request_engine.modules.queue.application.errors import (
     SubjectAuthorityRequired,
 )
 from request_engine.modules.queue.contracts.turns import QueueTicket, TurnEstimate, TurnsAhead
+from request_engine.modules.queue.domain.display import ticket_code
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.security.inbound_contact import InboundContact
 
@@ -81,7 +82,7 @@ _TICKET_SELECT = """
            s.display_name AS subject_display_name, e.service_date, e.ticket_number,
            e.status, e.arrived_at, e.passed_while_remote_at, e.arrival_lead_minutes,
            h.id AS recall_hold_id, h.condition_kind AS hold_kind, h.until_at AS hold_until_at,
-           e.queue_session_id
+           e.queue_session_id, q.display_code
       FROM request_engine.queue_entries e
       JOIN request_engine.service_queues q
         ON q.organization_id = e.organization_id AND q.id = e.service_queue_id
@@ -157,6 +158,14 @@ async def build_ticket(
             estimate=estimate,
             issued_via=log_via,
         )
+    display_code = cast(str | None, row["display_code"])
+    serving = await now_serving_number(
+        session,
+        organization_id=organization_id,
+        queue_id=queue_id,
+        service_date=service_date,
+        queue_session_id=cast(UUID | None, row["queue_session_id"]),
+    )
     return QueueTicket(
         queue_entry_id=cast(UUID, row["id"]),
         revision=int(row["revision"]),
@@ -170,13 +179,7 @@ async def build_ticket(
         status=status,
         present=row["arrived_at"] is not None,
         passed_while_remote=row["passed_while_remote_at"] is not None,
-        now_serving_number=await now_serving_number(
-            session,
-            organization_id=organization_id,
-            queue_id=queue_id,
-            service_date=service_date,
-            queue_session_id=cast(UUID | None, row["queue_session_id"]),
-        ),
+        now_serving_number=serving,
         ahead=ahead,
         estimate=estimate,
         recall_hold_id=cast(UUID | None, row["recall_hold_id"]),
@@ -188,6 +191,9 @@ async def build_ticket(
         reported_start_at=start.reported_start_at if start.delayed else None,
         approaching_ahead=policy.approaching_ahead_present,
         approaching_lead_minutes=policy.approaching_lead_minutes,
+        display_code=display_code,
+        ticket_code=ticket_code(display_code, int(row["ticket_number"])),
+        now_serving_code=ticket_code(display_code, serving) if serving is not None else None,
     )
 
 

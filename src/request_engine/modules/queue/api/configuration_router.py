@@ -1,5 +1,5 @@
 from dataclasses import asdict
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -22,6 +22,11 @@ class ServiceQueueConfigurationView(BaseModel):
     policy_key: str
     active: bool
     revision: int
+    resource_id: UUID | None = None
+    display_code: str | None = None
+    room_label: str | None = None
+    ticket_numbering: Literal["per_session", "per_day"] = "per_session"
+    display_names: Literal["none", "short"] = "none"
 
 
 class ServiceQueueConfigurationPageView(BaseModel):

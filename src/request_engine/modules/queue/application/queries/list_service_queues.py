@@ -11,6 +11,11 @@ class ServiceQueueSummary:
     location_id: UUID | None
     offering_id: UUID | None
     active: bool
+    resource_id: UUID | None = None
+    display_code: str | None = None
+    room_label: str | None = None
+    ticket_numbering: str = "per_session"
+    display_names: str = "none"
 
 
 class ServiceQueueCatalogReader(Protocol):

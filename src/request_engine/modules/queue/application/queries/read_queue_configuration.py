@@ -13,6 +13,11 @@ class ServiceQueueConfiguration:
     policy_key: str
     active: bool
     revision: int
+    resource_id: UUID | None = None
+    display_code: str | None = None
+    room_label: str | None = None
+    ticket_numbering: str = "per_session"
+    display_names: str = "none"
 
 
 class ServiceQueueConfigurationReader(Protocol):

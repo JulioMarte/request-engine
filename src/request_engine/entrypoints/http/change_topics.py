@@ -10,6 +10,8 @@ make stale.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import cast
+from uuid import UUID
 
 from request_engine.platform.changes.model import ChangeEvent, FeedRow
 
@@ -17,6 +19,8 @@ TOPIC_CAPABILITIES: Mapping[str, str] = MappingProxyType(
     {
         "day_board": "appointments.day_board",
         "queue": "queue.staff_read",
+        # Waiting-room screens: the same queue facts, named by queue only (no entry id).
+        "queue_display": "queue.display_read",
         "requests": "requests.read_inbox",
     }
 )
@@ -33,10 +37,25 @@ class _Route:
 
 _ROUTES: tuple[_Route, ...] = (
     _Route("reservation.", "Reservation", "reservation", ("day_board",)),
-    _Route("service_session.", "ServiceSession", "service_session", ("day_board", "queue")),
-    _Route("queue.", "QueueEntry", "queue_entry", ("queue",), day_board_when_reserved=True),
+    _Route(
+        "service_session.",
+        "ServiceSession",
+        "service_session",
+        ("day_board", "queue", "queue_display"),
+    ),
+    _Route(
+        "queue.",
+        "QueueEntry",
+        "queue_entry",
+        ("queue", "queue_display"),
+        day_board_when_reserved=True,
+    ),
     _Route("request.", "Request", "request", ("requests",)),
 )
+
+# A display topic names the queue, never the entry or service session: a screen
+# principal re-reads ``queue_display_read`` and has no use for (nor right to) entry ids.
+_QUEUE_SCOPED_TOPICS = frozenset({"queue_display"})
 
 # A reschedule changes two business dates (old and new); leave it unnarrowed.
 _UNNARROWED_BUSINESS_DATE = frozenset({"reservation.rescheduled.v1"})
@@ -76,16 +95,21 @@ class ChangeTopicTable:
         if route.day_board_when_reserved and row.reservation_id is not None:
             topics.insert(0, "day_board")
         business_date = None if row.event_type in _UNNARROWED_BUSINESS_DATE else row.business_date
-        return tuple(
-            ChangeEvent(
-                topic=topic,
-                kind=row.event_type,
-                resource_type=route.resource_type,
-                resource_id=row.aggregate_id,
-                queue_id=row.queue_id,
-                location_id=row.location_id,
-                business_date=business_date,
-                occurred_at=row.occurred_at,
+        events: list[ChangeEvent] = []
+        for topic in topics:
+            queue_scoped = topic in _QUEUE_SCOPED_TOPICS
+            if queue_scoped and row.queue_id is None:
+                continue
+            events.append(
+                ChangeEvent(
+                    topic=topic,
+                    kind=row.event_type,
+                    resource_type="service_queue" if queue_scoped else route.resource_type,
+                    resource_id=(cast(UUID, row.queue_id) if queue_scoped else row.aggregate_id),
+                    queue_id=row.queue_id,
+                    location_id=row.location_id,
+                    business_date=business_date,
+                    occurred_at=row.occurred_at,
+                )
             )
-            for topic in topics
-        )
+        return tuple(events)

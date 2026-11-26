@@ -51,7 +51,8 @@ class PostgresServiceQueueConfigurationReader:
                     await session.execute(
                         text("""
                             SELECT id, queue_key, display_name, location_id, offering_id,
-                                   policy_key, active, revision
+                                   policy_key, active, revision, resource_id, display_code,
+                                   room_label, ticket_numbering, display_names
                             FROM request_engine.service_queues
                             WHERE organization_id=:organization_id
                               AND (CAST(:queue_id AS uuid) IS NULL OR id=CAST(:queue_id AS uuid))
@@ -79,6 +80,11 @@ class PostgresServiceQueueConfigurationReader:
                 policy_key=cast(str, row["policy_key"]),
                 active=cast(bool, row["active"]),
                 revision=cast(int, row["revision"]),
+                resource_id=cast(UUID | None, row["resource_id"]),
+                display_code=cast(str | None, row["display_code"]),
+                room_label=cast(str | None, row["room_label"]),
+                ticket_numbering=cast(str, row["ticket_numbering"]),
+                display_names=cast(str, row["display_names"]),
             )
             for row in rows
         )

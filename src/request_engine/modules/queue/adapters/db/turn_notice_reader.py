@@ -62,6 +62,7 @@ from request_engine.modules.queue.adapters.db.turn_order import (
 from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.contracts.turn_notices import TurnNotice
 from request_engine.modules.queue.contracts.turns import TurnEstimate, TurnsAhead
+from request_engine.modules.queue.domain.display import ticket_code
 from request_engine.modules.queue.domain.turn_policy import QueueTurnPolicy
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 
@@ -104,7 +105,8 @@ async def due_turn_notices(
             await session.execute(
                 text(
                     """
-                    SELECT q.display_name, q.location_id, q.active, l.display_name AS location
+                    SELECT q.display_name, q.location_id, q.active, q.display_code,
+                           l.display_name AS location
                       FROM request_engine.service_queues q
                       LEFT JOIN request_engine.locations l
                         ON l.organization_id = q.organization_id AND l.id = q.location_id
@@ -153,6 +155,8 @@ async def due_turn_notices(
         "timezone": facts.timezone,
         "service_date": today.isoformat(),
         "now_serving_number": serving,
+        # Waiting-room screen: the queue's letter(s); «B7» is display_code + number.
+        "display_code": cast(str | None, queue["display_code"]),
         # «le escribimos cuando falten 2»: the count «ya casi» is sent at (policy).
         "approaching_ahead": policy.approaching_ahead_present,
         "approaching_lead_minutes": policy.approaching_lead_minutes,
@@ -205,6 +209,9 @@ async def due_turn_notices(
             "now_serving_number": serving_by_session[session_id],
             "queue_entry_id": str(entry_id),
             "ticket_number": int(row["ticket_number"]),
+            "ticket_code": ticket_code(
+                cast(str | None, queue["display_code"]), int(row["ticket_number"])
+            ),
             "present": row["arrived_at"] is not None,
         }
 

@@ -51,6 +51,7 @@ def test_topics_are_authorized_by_existing_owner_read_capabilities() -> None:
     assert dict(TOPIC_CAPABILITIES) == {
         "day_board": "appointments.day_board",
         "queue": "queue.staff_read",
+        "queue_display": "queue.display_read",
         "requests": "requests.read_inbox",
     }
 
@@ -66,28 +67,64 @@ def test_topics_are_authorized_by_existing_owner_read_capabilities() -> None:
             "service_session.started.v1",
             "ServiceSession",
             False,
-            ["day_board", "queue"],
+            ["day_board", "queue", "queue_display"],
             "service_session",
         ),
         (
             "service_session.completed.v1",
             "ServiceSession",
             True,
-            ["day_board", "queue"],
+            ["day_board", "queue", "queue_display"],
             "service_session",
         ),
-        ("queue.entry_called.v1", "QueueEntry", True, ["day_board", "queue"], "queue_entry"),
-        ("queue.entry_checked_in.v1", "QueueEntry", False, ["queue"], "queue_entry"),
-        ("queue.entry_cancelled.v1", "QueueEntry", False, ["queue"], "queue_entry"),
-        ("queue.entry_joined.v1", "QueueEntry", False, ["queue"], "queue_entry"),
-        ("queue.entry_joined.v1", "QueueEntry", True, ["day_board", "queue"], "queue_entry"),
-        ("queue.entry_skipped.v1", "QueueEntry", True, ["day_board", "queue"], "queue_entry"),
-        ("queue.entry_recall_held.v1", "QueueEntry", True, ["day_board", "queue"], "queue_entry"),
+        (
+            "queue.entry_called.v1",
+            "QueueEntry",
+            True,
+            ["day_board", "queue", "queue_display"],
+            "queue_entry",
+        ),
+        (
+            "queue.entry_checked_in.v1",
+            "QueueEntry",
+            False,
+            ["queue", "queue_display"],
+            "queue_entry",
+        ),
+        (
+            "queue.entry_cancelled.v1",
+            "QueueEntry",
+            False,
+            ["queue", "queue_display"],
+            "queue_entry",
+        ),
+        ("queue.entry_joined.v1", "QueueEntry", False, ["queue", "queue_display"], "queue_entry"),
+        (
+            "queue.entry_joined.v1",
+            "QueueEntry",
+            True,
+            ["day_board", "queue", "queue_display"],
+            "queue_entry",
+        ),
+        (
+            "queue.entry_skipped.v1",
+            "QueueEntry",
+            True,
+            ["day_board", "queue", "queue_display"],
+            "queue_entry",
+        ),
+        (
+            "queue.entry_recall_held.v1",
+            "QueueEntry",
+            True,
+            ["day_board", "queue", "queue_display"],
+            "queue_entry",
+        ),
         (
             "queue.entry_recall_released.v1",
             "QueueEntry",
             False,
-            ["queue"],
+            ["queue", "queue_display"],
             "queue_entry",
         ),
         ("request.created.v1", "Request", False, ["requests"], "request"),
@@ -100,9 +137,35 @@ def test_routing_table_matches_the_contract(
     row = _row(event_type, kind, reservation_id=uuid4() if reserved else None)
     events = _TABLE.events_for(row)
     assert [event.topic for event in events] == topics
-    assert {event.resource_type for event in events} == {resource_type}
-    assert {event.resource_id for event in events} == {row.aggregate_id}
+    named = [event for event in events if event.topic != "queue_display"]
+    assert {event.resource_type for event in named} == {resource_type}
+    assert {event.resource_id for event in named} == {row.aggregate_id}
     assert {event.kind for event in events} == {event_type}
+
+
+@pytest.mark.parametrize(
+    ("event_type", "kind"),
+    [("queue.entry_called.v1", "QueueEntry"), ("service_session.started.v1", "ServiceSession")],
+)
+def test_display_topic_names_the_queue_never_the_entry(event_type: str, kind: str) -> None:
+    # Catches: a screen principal receiving entry or service-session ids it may not read.
+    row = _row(event_type, kind)
+    (display,) = [e for e in _TABLE.events_for(row) if e.topic == "queue_display"]
+    assert (display.resource_type, display.resource_id) == ("service_queue", row.queue_id)
+    assert str(row.aggregate_id) not in str(display.data())
+    unscoped = FeedRow(
+        event_id=uuid4(),
+        event_type=event_type,
+        aggregate_kind=kind,
+        aggregate_id=uuid4(),
+        change_xid=1,
+        occurred_at=_AT,
+        queue_id=None,
+        location_id=None,
+        business_date=None,
+        reservation_id=None,
+    )
+    assert "queue_display" not in {e.topic for e in _TABLE.events_for(unscoped)}
 
 
 @pytest.mark.parametrize(
@@ -133,6 +196,7 @@ def test_reschedule_does_not_narrow_the_business_date() -> None:
 def test_like_patterns_escape_wildcards_and_follow_topic_selection() -> None:
     assert _TABLE.patterns(frozenset({"requests"})) == ("request.%",)
     assert _TABLE.patterns(frozenset({"queue"})) == ("service\\_session.%", "queue.%")
+    assert _TABLE.patterns(frozenset({"queue_display"})) == ("service\\_session.%", "queue.%")
     assert set(_TABLE.patterns(frozenset({"day_board"}))) == {
         "reservation.%",
         "service\\_session.%",

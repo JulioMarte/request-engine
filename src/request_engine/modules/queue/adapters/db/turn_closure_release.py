@@ -31,6 +31,7 @@ from request_engine.modules.queue.adapters.db.turn_admission import (
 from request_engine.modules.queue.adapters.db.turn_day_start import queue_timezone
 from request_engine.modules.queue.adapters.db.turn_order import queue_service_day
 from request_engine.modules.queue.contracts.turn_notices import TurnClosure, TurnNotice
+from request_engine.modules.queue.domain.display import ticket_code
 from request_engine.modules.queue.domain.turn_sessions import sessions_on
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.outbox.postgres import append_outbox
@@ -187,6 +188,7 @@ async def _released_notices(session: AsyncSession, closure: TurnClosure) -> tupl
                            e.subject_party_id, e.ticket_number, e.service_date,
                            e.queue_session_id, qs.display_name AS session_display_name,
                            q.id AS queue_id, q.display_name AS queue_display_name,
+                           q.display_code,
                            l.display_name AS location_name,
                            request_engine.service_queue_timezone(q.organization_id, q.id) AS tz
                       FROM request_engine.queue_entry_releases r
@@ -231,6 +233,10 @@ async def _released_notices(session: AsyncSession, closure: TurnClosure) -> tupl
                     "service_date": day.isoformat(),
                     "queue_entry_id": str(row["queue_entry_id"]),
                     "ticket_number": int(row["ticket_number"]),
+                    "display_code": cast(str | None, row["display_code"]),
+                    "ticket_code": ticket_code(
+                        cast(str | None, row["display_code"]), int(row["ticket_number"])
+                    ),
                     "queue_session_id": str(session_id) if session_id else None,
                     "session_display_name": cast(str | None, row["session_display_name"]),
                     "closure_kind": cast(str, row["release_kind"]),

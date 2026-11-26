@@ -239,6 +239,38 @@ ADMINISTRATIVE_CONFIGURATION_HTTP_OPERATIONS = tuple(_read(*row) for row in _REA
             body={"authority_party_id": PROBE_UUID, "expected_revision": 1, "active": False},
         ),
     ),
+    # Waiting-room screen (0060): screen settings and the PII-free display read.
+    PublicHttpOperation(
+        "queue_display_settings_set",
+        "PUT",
+        "/v1/queues/{queue_id}/display-settings",
+        "queue.configure",
+        True,
+        True,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(
+            f"/v1/queues/{PROBE_UUID}/display-settings",
+            body={
+                "authority_party_id": PROBE_UUID,
+                "expected_revision": 1,
+                "resource_id": None,
+                "display_code": "B",
+                "room_label": "Consultorio 3",
+                "ticket_numbering": "per_day",
+                "display_names": "none",
+            },
+        ),
+    ),
+    PublicHttpOperation(
+        "queue_display_read",
+        "GET",
+        "/v1/queues/{queue_id}/display",
+        "queue.display_read",
+        False,
+        False,
+        TenantIsolationMode.NOT_FOUND,
+        HttpProbe(f"/v1/queues/{PROBE_UUID}/display"),
+    ),
     PublicHttpOperation(
         "request_definition_create",
         "POST",

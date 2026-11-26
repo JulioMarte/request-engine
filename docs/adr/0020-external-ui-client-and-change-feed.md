@@ -45,7 +45,11 @@ Two problems follow:
    through the normal owner reads, which re-apply authorization.
    - Topics are authorized with existing owner read capabilities
      (`day_board` → `appointments.day_board`, `queue` → `queue.staff_read`,
-     `requests` → `requests.read_inbox`); an unauthorized requested topic is `403`
+     `requests` → `requests.read_inbox`; since 2026-11-26 `queue_display` →
+     `queue.display_read` for waiting-room screens: the same queue and service-session
+     facts as `queue`, but every event names the queue only — `resource_type =
+     service_queue`, `resource_id = queue_id`, never an entry or session id — and facts
+     without a queue are not delivered on it); an unauthorized requested topic is `403`
      (fail closed), never silently dropped. Authority is re-checked at most every
      60 s and the stream ends when it is lost.
    - Producer: a statement-level `AFTER INSERT` trigger on the outbox issues

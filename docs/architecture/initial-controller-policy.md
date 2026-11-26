@@ -2,10 +2,12 @@
 
 > **Current scope (2026-10-24):** this document governs **tenant** initial-controller
 > policy only. It does not define the new platform-owner policy from ADR 0014.
-> Current application code selects `tenant-controller-v20` for new organizations
-> (Alembic migration `0054_tenant_controller_v20`: v19 plus the four complete-queue
-> grants, see "v20 complete arrival-order queue (migration 0054)" below). Existing roots
-> reach v20 only through dual-consent adoption (apply accepts v1-v19→v20). v19 (migration
+> Current application code selects `tenant-controller-v21` for new organizations
+> (Alembic migration `0061_tenant_controller_v21`: v20 plus the delegable waiting-room
+> screen read `queue.display_read`, see "v21 waiting-room screen read (migration 0061)"
+> below). Existing roots reach v21 only through dual-consent adoption (apply accepts
+> v1-v20→v21). v20 (migration `0054_tenant_controller_v20`) is v19 plus the four
+> complete-queue grants. v19 (migration
 > `0042_tenant_controller_v19`) is v18 plus the four `communications.preferences_*`
 > grants. v18 (migration `0037_tenant_controller_v18`) is v17 plus the five
 > `receivables.*` grants. v17 (migration
@@ -71,7 +73,7 @@ HTTP/adversarial proofs pass; deployment/publication evidence remains separate.
 
 ## Decision
 
-The application selects `tenant-controller-v20` only while creating a new native
+The application selects `tenant-controller-v21` only while creating a new native
 organization. A private transaction-local policy selection primitive validates
 that exact approved policy exists before the existing atomic root command runs.
 The root provisioning fact records the selected immutable policy key on INSERT;
@@ -638,3 +640,67 @@ backfill). **The migration adopts no business.** Proof:
 `tests/db/test_tenant_controller_v9_adoption.py` (v8…v19→v20),
 `tests/e2e/test_controller_policy_adoption_http.py` (v1-v19 sources) and
 `tests/architecture/test_owner_authority_coverage.py`.
+
+## v21 waiting-room screen read (migration 0061)
+
+Owner decision of 2026-11-26 (`request-engine-app/docs/planes/pantalla-de-sala-de-espera.md`
+§13.2): each business authorizes a waiting-room screen with an engine credential that
+holds **only** `queue.display_read`. The app creates that INTEGRATION Principal with the
+owner's own session and keeps the workload token server-side. The engine lets a HUMAN
+controller hand an integration only operational capabilities it holds as **delegable**
+(`replace_integration_authority_state`), so the owner must hold the display read
+delegable.
+
+`tenant-controller-v21` is immutable v20 plus exactly this delegable operational grant:
+
+| Capability | Why the owner holds it |
+| --- | --- |
+| `queue.display_read` | give it alone to the screen's integration credential (query; codes, room and counts, never personal data) |
+
+v21 has 140 policy grants; a fresh native root holds 148 active grants. Migration
+`0061_tenant_controller_v21` follows the 0054 pattern (adoption targets v6-v21, consent
+targets v21 from v1-v20 sources, apply admits v1-v20→v21, v21 self-adoption rejected, no
+backfill). **The migration adopts no business:** an organization created before it
+(v20 or older, e.g. the local dev stack) must adopt v21 through the existing dual-consent
+flow (`controller_policy_adoption_request_create` by the owner, then the platform
+approval) before its owner can provision a screen; until then `integration_manage_authority`
+answers `403 integration_governance_forbidden`. Proof:
+`tests/db/test_initial_controller_policy.py` (exact v21 delta),
+`tests/db/test_tenant_controller_v9_adoption.py` (v8…v20→v21),
+`tests/e2e/test_controller_policy_adoption_http.py` (v1-v20 sources),
+`tests/architecture/test_owner_authority_coverage.py` and
+`tests/e2e/test_queue_display_integration.py` (the owner provisions a display-only
+integration).
+
+### Provisioning a display-only integration (the app's calls)
+
+Every call is made with the owner's (HUMAN) bearer and `X-RE-Organization-ID`; commands
+carry `Idempotency-Key`. Integration governance refuses AGENT and INTEGRATION actors.
+
+1. `integration_provision` — `POST /v1/integrations`
+   `{"identity_authority_id": "<workload identity authority>", "credential_expires_at": "<RFC 3339 with offset>", "provenance_reference": "pantalla:<screen id>"}`
+   → `201 {principal_id, workload_identity_id, credential_id, binding_id, authority_revision, status: "pending", workload_token}`.
+   The token is returned once (a replay returns `workload_token: null`).
+2. `integration_manage_authority` — `PUT /v1/integrations/{principal_id}/authority`
+   `{"expected_authority_revision": <from 1>, "desired_capabilities": ["queue.display_read"], "provenance_reference": "..."}`
+   → `{authority_revision}`.
+3. `integration_activate_command` — `POST /v1/integrations/{principal_id}:activate`
+   `{"expected_revision": <from 2>, "provenance_reference": "..."}` → `{authority_revision}`.
+   (The deprecated `PUT …/status` with `target_status` still works.)
+4. The BFF reads `queue_display_read` — `GET /v1/queues/{queue_id}/display` with
+   `Authorization: Bearer <workload_token>` and `X-RE-Organization-ID`, and may subscribe
+   to `GET /v1/changes/stream?topics=queue_display`.
+5. Rotate before expiry: `integration_credential_rotate` —
+   `POST /v1/integrations/{principal_id}/credentials:rotate`
+   `{"expected_revision": <current authority_revision>, "credential_expires_at": "...", "provenance_reference": "..."}`
+   → `{credential_id, authority_revision, workload_token}`; the old token is rejected at once.
+6. Remove the screen: `integration_revoke_command` — `POST /v1/integrations/{principal_id}:revoke`
+   `{"expected_revision": <current>, "provenance_reference": "..."}`; the credential is
+   destroyed (`401 credential_invalid`). `integration_suspend_command` (`:suspend`) pauses
+   it reversibly (`403 identity_binding_suspended`) and `:activate` resumes it.
+7. Read state: `integration_read` / `integration_list` (`GET /v1/integrations[/{id}]`)
+   give `authority_revision`, `status`, `capabilities` and credential `expires_at`.
+
+The credential lifetime is the caller's choice (`credential_expires_at`); the engine
+does not renew it. The workload identity authority is the deployment's (the app already
+uses `INTEGRATION_WORKLOAD_AUTHORITY_ID` / `AGENT_WORKLOAD_AUTHORITY_ID` for receivables).

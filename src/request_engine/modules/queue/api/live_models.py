@@ -149,6 +149,13 @@ class StaffQueueEntryView(BaseModel):
             "starts). Null when the turn is not waiting or no pace is known yet."
         ),
     )
+    ticket_code: str | None = Field(
+        default=None,
+        description=(
+            "The code the waiting-room screen shows: the queue's letter(s) and ticket_number "
+            "(«B7»), or the bare number when the queue has no letter."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, item: StaffQueueEntry) -> "StaffQueueEntryView":

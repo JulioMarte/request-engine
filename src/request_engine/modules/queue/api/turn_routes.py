@@ -136,6 +136,16 @@ class QueueTicketView(BaseModel):
             "(queue policy approaching_lead_minutes)."
         ),
     )
+    ticket_code: str | None = Field(
+        default=None,
+        description=(
+            "The code the waiting-room screen shows: the queue's letter(s) and the number "
+            "(«B7»), or the bare number when the queue has no letter. Say this to the client."
+        ),
+    )
+    now_serving_code: str | None = Field(
+        default=None, description="«Van por el B6»: now_serving_number with the letter."
+    )
 
     @classmethod
     def from_contract(cls, item: QueueTicket) -> "QueueTicketView":
@@ -184,6 +194,8 @@ class QueueTicketView(BaseModel):
             reported_start_at=item.reported_start_at,
             approaching_ahead=item.approaching_ahead,
             approaching_lead_minutes=item.approaching_lead_minutes,
+            ticket_code=item.ticket_code,
+            now_serving_code=item.now_serving_code,
         )
 
 

@@ -102,6 +102,21 @@ capability `queue.configure`, owner Queue, `Idempotency-Key` required) closes
   `location_id`, `active`, `revision`). The change feed (ADR 0020) does not route
   ServiceQueue facts — its `queue.` route is QueueEntry-only — so live screens
   re-read after their own command response or on the next refresh.
+- Reopening is also refused while another active queue of the business shows the
+  queue's display code: `409 queue_display_code_taken`.
+
+### Waiting-room screen (2026-11-26, migrations 0060-0061)
+
+`PUT /v1/queues/{queue_id}/display-settings` (`queue_display_settings_set`,
+`queue.configure`, owner Queue, `Idempotency-Key`, expected queue revision,
+`operations.manage_supply` authority like set-active) replaces the queue's doctor
+(`resource_id`), `display_code`, `room_label`, `ticket_numbering` and `display_names`.
+`GET /v1/queues/{queue_id}/display` (`queue_display_read`, `queue.display_read`) is the
+PII-free projection a waiting-room screen shows; it is the only grant of the screen's
+INTEGRATION credential. `ticket_code` («B7») is added to the patient ticket, the staff
+list and the turn notices. Contract, field rules and limits:
+`docs/architecture/queue-turns.md` §«Waiting-room screen»; guarantees
+`INV-QUEUE-DISPLAY-001/002`.
 
 F3 keeps arrival and admission as separate facts:
 

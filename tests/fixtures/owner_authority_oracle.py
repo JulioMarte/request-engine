@@ -16,7 +16,8 @@ Shared by two independent proofs:
   ``tenant-controller-v17`` manifest equals ``V17_ADDED`` on top of v16 and the
   ``tenant-controller-v18`` manifest equals ``V18_ADDED`` on top of v17 and the
   ``tenant-controller-v19`` manifest equals ``V19_ADDED`` on top of v18 and the
-  ``tenant-controller-v20`` manifest equals ``V20_ADDED`` on top of v19.
+  ``tenant-controller-v20`` manifest equals ``V20_ADDED`` on top of v19 and the
+  ``tenant-controller-v21`` manifest equals ``V21_ADDED`` on top of v20.
 
 Written by hand from the owner decision of 2026-11-10 («el asistente trabaja como el
 personal»; restrictions are opt-in), never computed from the registry or migrations.
@@ -24,7 +25,7 @@ A new registry capability therefore fails the architecture proof until someone
 decides, here, whether the owner holds it.
 """
 
-CURRENT_OWNER_POLICY = "tenant-controller-v20"
+CURRENT_OWNER_POLICY = "tenant-controller-v21"
 
 # Root-control grants every root receives from provisioning itself, outside the policy.
 ROOT_CONTROL_GRANTS = frozenset(
@@ -254,6 +255,11 @@ V20_ADDED = frozenset(
     }
 )
 
+# v21 (migration 0061): owner decision 2026-11-26 (waiting-room screen): the PII-free
+# display read, held delegable so the owner can give it alone to the screen's
+# integration credential.
+V21_ADDED = frozenset({"queue.display_read"})
+
 CURRENT_OWNER_AUTHORITY = (
     V10_GRANTS
     | V11_ADDED
@@ -266,6 +272,7 @@ CURRENT_OWNER_AUTHORITY = (
     | V18_ADDED
     | V19_ADDED
     | V20_ADDED
+    | V21_ADDED
     | ROOT_CONTROL_GRANTS
 )
 

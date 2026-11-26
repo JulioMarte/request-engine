@@ -1461,3 +1461,38 @@ evidence = ["invariant"]
 guarantee = "INV-PATIENT-DATA-BY-CHAT-001"
 path = "tests/e2e/test_patient_data_by_chat_http.py"
 evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/db/test_queue_display_settings.py"
+evidence = ["invariant", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-001"
+path = "tests/db/test_queue_display_settings.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-001"
+path = "tests/e2e/test_queue_display_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/e2e/test_queue_display_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/e2e/test_queue_display_integration.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/modules/queue/test_display_domain.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/unit/test_change_feed_topics.py"
+evidence = ["invariant"]

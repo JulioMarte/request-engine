@@ -31,6 +31,7 @@ from request_engine.modules.queue.adapters.db.turn_estimate_source import (
 from request_engine.modules.queue.adapters.db.turn_order import ahead_of, load_turn_order
 from request_engine.modules.queue.contracts.turn_notices import TurnNotice
 from request_engine.modules.queue.contracts.turns import TurnsAhead
+from request_engine.modules.queue.domain.display import ticket_code
 from request_engine.modules.queue.domain.turn_policy import QueueTurnPolicy
 
 DELAYED = "queue_session_delayed"
@@ -117,6 +118,9 @@ def _row_context(base: dict[str, object], row: object, start: TurnDayStart) -> d
         "queue_entry_id": str(values["id"]),
         "expected_revision": int(cast(int, values["revision"])),
         "ticket_number": int(cast(int, values["ticket_number"])),
+        "ticket_code": ticket_code(
+            cast(str | None, base.get("display_code")), int(cast(int, values["ticket_number"]))
+        ),
         "present": False,
         "queue_session_id": str(session_id) if session_id else None,
         "session_display_name": values["session_display_name"],

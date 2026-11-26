@@ -198,6 +198,9 @@ _QUEUE = {
     "now_serving_number": _NINT,
     "queue_entry_id": _UUID,
     "ticket_number": _INT,
+    # Waiting-room screen: the queue's letter(s) and the code the room shows («B7»).
+    "display_code": _NSTR,
+    "ticket_code": _NSTR,
     "present": _BOOL,
     "ahead_total": _INT,
     "ahead_on_site": _INT,

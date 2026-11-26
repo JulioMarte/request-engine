@@ -108,7 +108,7 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     command_capability(
         "queue.configure",
         CapabilityExposure.OPERATOR,
-        "Create a service queue as part of tenant onboarding.",
+        "Create, close or reopen a service queue and set its waiting-room display settings.",
     ),
     command_capability(
         "queue.manage_intake",
@@ -132,6 +132,13 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "queue.staff_read",
         CapabilityExposure.OPERATOR,
         "Read the active staff live-queue projection.",
+    ),
+    # Waiting-room screen (2026-11-26): ticket codes, room and counts, never a full name,
+    # phone, document, reason or priority kind. Grantable to a display-only integration.
+    query_capability(
+        "queue.display_read",
+        CapabilityExposure.OPERATOR,
+        "Read the PII-free waiting-room display projection of one queue (codes, room, counts).",
     ),
     query_capability(
         "queue.staff_history_read",

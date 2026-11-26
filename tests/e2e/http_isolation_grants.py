@@ -13,6 +13,7 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         "queue.arrive",
         "queue.read_own",
         "queue.read_configuration",
+        "queue.display_read",
         "queue.configure_policy",
         "queue.status",
         "parties.register",

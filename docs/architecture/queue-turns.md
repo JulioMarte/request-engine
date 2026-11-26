@@ -197,9 +197,47 @@ turn's own session's. The staff list `queue_staff_read` (`GET /v1/queues/{id}/st
 `advance_days`; otherwise `422 queue_day_range_invalid`). Ticket reads add `queue_session_id`, `session_display_name`,
 `planned_start_at` and `reported_start_at`, and give «ahead» for later days too.
 
+## Waiting-room screen (2026-11-26, migrations `0060`, `0061`)
+
+Owner decision: `request-engine-app/docs/planes/pantalla-de-sala-de-espera.md` §13.4 (the
+app owns screens, pairing and promotions; the engine owns the queue facts and who may
+read them).
+
+| piece | operation (capability) | notes |
+|---|---|---|
+| screen settings | `queue_display_settings_set` — `PUT /v1/queues/{id}/display-settings` (`queue.configure`, `Idempotency-Key`, `expected_revision`, `authority_party_id` with `operations.manage_supply`) | full replacement of `resource_id` (an active Resource of the business; `422 tenant_reference_not_usable` otherwise), `display_code` (`^[A-Z]{1,2}$`, unique among the business's active queues: `409 queue_display_code_taken`), `room_label` (1-40), `ticket_numbering` (`per_session` default, `per_day`), `display_names` (`none` default, `short`); an identical request keeps the revision; fact `service_queue.display_settings_changed.v1` |
+| settings in reads | `queue_list` (`ServiceQueueView`) and `queue_service_queue_configuration_list` / `_read` | the five fields, additive |
+| display read | `queue_display_read` — `GET /v1/queues/{id}/display` (`queue.display_read`, operational query, tool audiences operator/system) | today only: `called` (max 5, most recent first), `next` (present, unheld waiting turns in `call_next` order, max 5), counts, `open`, `starts_at`, `delay`, doctor and location names; `short_name` only with `display_names = short`; another business's queue is `404 queue_not_found`; `Cache-Control: no-store` |
+| ticket code | `ticket_code` in `QueueTicketView` (with `now_serving_code`), in the staff list entries and in the turn-notice `render_context` (with `display_code`) | `display_code` + `ticket_number` («B7»), or the bare number |
+| per-day numbering | trigger `assign_queue_ticket_number` | with sessions and `per_day`, the turn takes the day counter, never below a number the day already gave (a mid-day switch never repeats a number); `per_session` and queues without sessions are unchanged |
+| live signal | change topic `queue_display` (`queue.display_read`) | the same queue/service-session facts as `queue`, named by queue only (`resource_type = service_queue`, `resource_id = queue_id`) |
+
+Display read, field by field:
+
+- `open`: the queue is active and today is not closed (location with hours but none
+  today, a queue with sessions none of which runs today, or a location/doctor closure
+  covering the session window). Intake control (`accepting`) is a different decision and
+  does not change `open`.
+- `starts_at`: planned start of the current-or-next session today (else the day's
+  opening); `delay.starts_at` is a later start the desk reported (`queue_session_delays`).
+- `waiting_count`: waiting turns of today already in the room; `in_service_count`:
+  serving; `served_count`: completed today.
+- `short_name`: first given name + first letter of the first surname + «.» (four or more
+  words: the third word; two or three: the second; particles skipped); a name with a
+  digit yields `null`. Computed in the engine (`queue/domain/display.py`); the patient's
+  name is selected only when the queue chose `short`.
+
+The screen's engine credential is an INTEGRATION Principal provisioned by a HUMAN owner
+with only `queue.display_read` (`tenant-controller-v21` makes it delegable for owners);
+see `docs/architecture/initial-controller-policy.md` §v21 for the exact calls.
+
 ## Not done / limits
 
-- Arrival windows (Q4), the room screen, the owner's weekly proposal (agent side of F10),
+- Waiting-room screen: a call does not record a station/window (phase 2 of the plan);
+  display-settings changes and delay reports are not on the change stream (the BFF
+  re-reads on its periodic refresh); one display read per queue (the app aggregates
+  several queues and businesses).
+- Arrival windows (Q4), the owner's weekly proposal (agent side of F10),
   a staff «move this turn to another day» command (the desk leaves and issues).
 - The walk-in reserve applies only with a `daily_cap` or a session `turn_cap` (the
   estimator's day capacity is not used for it yet).

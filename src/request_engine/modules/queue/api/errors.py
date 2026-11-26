@@ -8,6 +8,7 @@ from request_engine.modules.queue.application.errors import (
     ActiveQueueEntryNotFound,
     AlreadyInQueue,
     QueueConfigurationConflict,
+    QueueDisplayCodeTaken,
     QueueEntryNotArrivable,
     QueueEntryNotCancellable,
     QueueEntryNotFound,
@@ -186,6 +187,13 @@ def _service_queue_configuration_error(exc: QueueError) -> tuple[int, ErrorBody]
             message=str(exc),
             resolution=ErrorResolution.REFRESH_AND_RETRY,
             details={"queue_id": str(exc.queue_id), "active": exc.active},
+        )
+    if isinstance(exc, QueueDisplayCodeTaken):
+        return status.HTTP_409_CONFLICT, ErrorBody(
+            code="queue_display_code_taken",
+            message="another active queue of this business already shows this letter",
+            resolution=ErrorResolution.CHOOSE_ALTERNATIVE,
+            details={"queue_id": str(exc.queue_id), "display_code": exc.display_code},
         )
     if isinstance(exc, ServiceQueueHasActiveEntries):
         return status.HTTP_409_CONFLICT, ErrorBody(

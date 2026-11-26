@@ -18,6 +18,7 @@ from request_engine.modules.queue.contracts.live_queue import (
     StaffQueueHistoryPage,
     WorkloadClassification,
 )
+from request_engine.modules.queue.domain.display import ticket_code
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 
 
@@ -39,7 +40,7 @@ class PostgresLiveQueueReader:
             visible = (
                 await session.execute(
                     text(
-                        "SELECT 1 FROM request_engine.service_queues "
+                        "SELECT display_code FROM request_engine.service_queues "
                         "WHERE organization_id = :organization_id AND id = :queue_id"
                     ),
                     {"organization_id": organization_id, "queue_id": queue_id},
@@ -167,11 +168,17 @@ class PostgresLiveQueueReader:
                 policy=policy,
             )
         positions = {turn.entry_id: turn.position for turn in order}
+        display_code = cast(str | None, visible[0])
         return tuple(
             replace(
                 entry,
                 order_position=positions.get(entry.queue_entry_id),
                 estimated_call_at=estimates.get(entry.queue_entry_id),
+                ticket_code=(
+                    ticket_code(display_code, entry.ticket_number)
+                    if entry.ticket_number is not None
+                    else None
+                ),
             )
             for entry in (staff_entry_from_row(row) for row in rows)
         )

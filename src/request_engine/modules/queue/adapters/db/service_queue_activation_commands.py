@@ -23,6 +23,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.queue.adapters.db.queue_display_settings_commands import (
+    require_display_code_free,
+)
 from request_engine.modules.queue.application.commands.set_service_queue_active import (
     ServiceQueueActivationState,
     SetServiceQueueActiveCommand,
@@ -96,6 +99,13 @@ class PostgresServiceQueueActivationCommands:
                 raise ServiceQueueStateUnchanged(command.queue_id, command.active)
             if command.active:
                 await _require_active_location(session, command, current)
+                code = cast(str | None, current["display_code"])
+                if code is not None:
+                    # A closed queue keeps its letter; it reopens only if no active
+                    # queue took it meanwhile (service_queues_display_code_uq).
+                    await require_display_code_free(
+                        session, command.organization_id, command.queue_id, code
+                    )
             else:
                 await _require_drained(session, command)
             state = await _write_active(session, command)
@@ -137,7 +147,7 @@ async def _lock_queue(session: AsyncSession, organization_id: UUID, queue_id: UU
             await session.execute(
                 text(
                     """
-                    SELECT active, revision, location_id
+                    SELECT active, revision, location_id, display_code
                     FROM request_engine.service_queues
                     WHERE organization_id = :organization_id AND id = :queue_id
                     FOR UPDATE

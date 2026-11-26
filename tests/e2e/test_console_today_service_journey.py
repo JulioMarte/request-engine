@@ -5,7 +5,7 @@ set up the clinic -> register a customer -> book -> check in -> call next ->
 start service with the doctor offered for the queue's location -> finish.
 
 The owner is a real native identity of an organization provisioned with the
-current fresh-organization controller policy (tenant-controller-v20), so the
+current fresh-organization controller policy (tenant-controller-v21), so the
 grants and Party representations used are the ones a real owner holds.
 
 Oracles: queue entry and service session rows read with the admin connection,
@@ -30,7 +30,7 @@ from .native_provisioning_support import PgConnection
 from .reservation_day_support import move_reservation_to_later_today, today_window
 
 pytestmark = [pytest.mark.postgres, pytest.mark.e2e]
-_POLICY = "tenant-controller-v20"
+_POLICY = "tenant-controller-v21"
 _DAY = "2030-01-07"
 _HOURS = {f"day{day}_{part}": value for day in range(5) for part, value in (
     ("open", "on"), ("start", "08:00"), ("end", "17:00"))}  # fmt: skip
