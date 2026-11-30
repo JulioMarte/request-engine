@@ -143,6 +143,8 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_priority_set.v1",
         "queue.entry_recall_held.v1",
         "queue.entry_recall_released.v1",
+        # Owner decision 2026-11-30: «no vino» -> one same-day rebook offer.
+        "queue.entry_no_show.v1",
         "queue.entry_returned.v1",
         # ADR 0030: a reported later start and a turn released by a closed day.
         "queue.session_delayed.v1",

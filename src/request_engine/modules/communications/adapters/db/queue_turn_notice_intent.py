@@ -10,7 +10,8 @@ cap are exact:
   once per token instead (``queue-entry:{entry}:{purpose}:{token}:v1``);
 * at most ``max_auto_per_turn`` automatic notices per turn (``queue_day_cancelled`` and,
   ADR 0030, ``queue_turn_day_before``, ``queue_session_delayed`` and
-  ``queue_turn_released`` are told regardless and do not count);
+  ``queue_turn_released`` and ``queue_turn_no_show`` are told regardless and do not
+  count);
 * channels: an organization row for the purpose wins (``enabled = false`` creates
   nothing); otherwise WhatsApp only (a turn notice by email would arrive late and could
   undo Channels' rule of holding notices while a person has the chat), except a
@@ -52,7 +53,14 @@ DAY_CANCELLED = "queue_day_cancelled"
 # ADR 0030: told regardless of the per-turn cap and never eating it (a turn's day-before
 # question, an explicit delay or its release must not silence today's «es el próximo»).
 OUTSIDE_CAP = frozenset(
-    {DAY_CANCELLED, "queue_turn_day_before", "queue_session_delayed", "queue_turn_released"}
+    {
+        DAY_CANCELLED,
+        "queue_turn_day_before",
+        "queue_session_delayed",
+        "queue_turn_released",
+        # Owner decision 2026-11-30: the same-day rebook offer after «no vino» (once).
+        "queue_turn_no_show",
+    }
 )
 # Every verified contact point: losing a turn must reach the patient (as a cancelled day).
 ALL_CONTACTS = frozenset({DAY_CANCELLED, "queue_turn_released"})

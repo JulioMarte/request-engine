@@ -5,7 +5,9 @@
   ``queue.entry_cancelled.v1`` re-evaluate the whole queue (who is next, who is called,
   whose range moved);
 * the worker's queue-day stream calls ``notify_queue`` every minute for the notices that
-  depend on time.
+  depend on time;
+* ``queue.entry_no_show.v1`` -> at most one same-day ``queue_turn_no_show`` rebook offer
+  (owner decision 2026-11-30; Queue says whether it is due).
 
 Replays are safe: Communications dedupes per turn and purpose and enforces the per-turn
 cap under a per-turn lock; the range a notice tells is logged only once its task exists.
@@ -66,6 +68,16 @@ class TurnClosureSource(Protocol):
     async def release_for_closure(self, closure: TurnClosure) -> tuple[TurnNotice, ...]: ...
 
 
+class TurnNoShowSource(Protocol):
+    async def no_show_notice(
+        self, organization_id: UUID, queue_entry_id: UUID
+    ) -> TurnNotice | None: ...
+
+
+# Owner decision 2026-11-30: «no vino» -> one same-day rebook offer (queue_turn_no_show).
+NO_SHOW_EVENT_TYPE = "queue.entry_no_show.v1"
+
+
 class QueueTurnNoticeHandler:
     def __init__(
         self,
@@ -73,10 +85,29 @@ class QueueTurnNoticeHandler:
         intent: TurnNoticeIntent,
         *,
         closures: TurnClosureSource | None = None,
+        no_shows: TurnNoShowSource | None = None,
     ) -> None:
         self._source = source
         self._intent = intent
         self._closures = closures
+        self._no_shows = no_shows
+
+    async def handle_no_show(self, event: OutboxEvent) -> None:
+        """Tell the patient once, the same day, that another day can be found (or nothing:
+        a closed day, a later day, a turn no longer ``no_show``)."""
+
+        if event.schema_version != 1 or self._no_shows is None:
+            raise PermanentWorkError("unsupported_queue_no_show_event")
+        raw = event.payload.get("queue_entry_id")
+        if not isinstance(raw, str):
+            raise PermanentWorkError("queue_turn_event_shape_invalid")
+        try:
+            entry_id = UUID(raw)
+        except ValueError as exc:
+            raise PermanentWorkError("queue_turn_event_shape_invalid") from exc
+        notice = await self._no_shows.no_show_notice(event.organization_id, entry_id)
+        if notice is not None:
+            await self._intent.create_turn_notice(_request(notice))
 
     async def handle_closure(self, event: OutboxEvent) -> None:
         """Release the turns a closed day covers, then tell each released patient."""
@@ -131,6 +162,8 @@ class QueueTurnNoticeHandler:
         )
         if self._closures is not None:
             handlers.update(dict.fromkeys(CLOSURE_EVENT_TYPES, self.handle_closure))
+        if self._no_shows is not None:
+            handlers[NO_SHOW_EVENT_TYPE] = self.handle_no_show
         return handlers
 
 

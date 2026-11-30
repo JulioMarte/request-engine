@@ -1117,6 +1117,13 @@ required_evidence = ["invariant", "contract"]
 risk = ["availability", "provenance"]
 
 [[guarantees]]
+id = "INV-NO-SHOW-REBOOK-001"
+statement = "After «no vino» (a called turn the desk marked no_show, or an appointment recorded as a no-show) the patient gets at most one blame-free offer of another day (queue_turn_no_show / appointment_no_show, migration 0062, owner decision 2026-11-30): only the same local day, over WhatsApp unless the organization orders its channels, never while a closure of the Location or the professional covers the visit, never for a turn or appointment that is not a no-show, and never twice for the same visit across Outbox retries."
+severity = "medium"
+required_evidence = ["invariant", "contract"]
+risk = ["availability", "provenance"]
+
+[[guarantees]]
 id = "INV-QUEUE-DISPLAY-001"
 statement = "A queue's waiting-room screen settings (doctor resource_id, display_code, room_label, ticket_numbering, display_names; migration 0060) change only through queue_display_settings_set (queue.configure, Idempotency-Key, expected queue revision, operations.manage_supply authority): replay returns the first result, an identical request writes nothing and keeps the revision, the doctor is an active Resource of the same organization, and a display code (1-2 capital letters) is shown by at most one active queue of the organization (partial unique index; a closed queue keeps its letter and reopens only while no active queue shows it)."
 severity = "high"

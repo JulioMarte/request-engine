@@ -19,6 +19,7 @@ the hardcoded default ``whatsapp, sms, email``.
 from datetime import datetime, timedelta
 from typing import cast
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -207,6 +208,33 @@ class PostgresPatientNoticeIntent:
                 # One closure notifies many patients at once: spread them.
                 spread=DAY_CLOSED_SPREAD,
             )
+
+    async def notify_no_show(self, notice: ReservationNotice) -> None:
+        """One blame-free offer of another date the same day (owner decision 2026-11-30).
+
+        Booking already said it is due (no-show today, not inside a closure). One per
+        appointment (dedupe key), useful until the end of the appointment's local day,
+        WhatsApp only unless the organization row orders its channels (an email or SMS
+        hours later would not be the same-day conversation the assistant answers).
+        """
+
+        snapshot = notice.snapshot
+        if snapshot.status != "confirmed":
+            return
+        zone = ZoneInfo(_zone(notice.context.timezone))
+        day = snapshot.start_at.astimezone(zone).date()
+        await self._create(
+            notice,
+            purpose="appointment_no_show",
+            template_key="appointment_no_show",
+            dedupe_key=f"reservation:{snapshot.reservation_id}:no-show:v1",
+            render_context=notice_render_context(notice),
+            not_before=None,
+            expires_at=datetime.combine(day + timedelta(days=1), datetime.min.time(), zone),
+            spread=BUSINESS_CHANGE_SPREAD,
+            after_start=True,
+            default_policy={"channels": ["whatsapp"]},
+        )
 
     async def withdraw_closed_time_reminders(self, affected: tuple[ReservationNotice, ...]) -> None:
         """Cancel the not-yet-sent reminder / attendance tasks of covered appointments.
@@ -461,14 +489,22 @@ class PostgresPatientNoticeIntent:
         not_before: datetime | None,
         expires_at: datetime | None,
         spread: timedelta,
+        after_start: bool = False,
+        default_policy: dict[str, object] | None = None,
     ) -> None:
+        """``after_start``: the notice is about an appointment that already began (the
+        no-show offer); every other notice is useless once it starts. ``default_policy``
+        replaces the service's channel policy when no organization row exists."""
+
         snapshot = notice.snapshot
         async with tenant_transaction(self._session_factory, snapshot.organization_id) as session:
             db_now = cast(
                 datetime,
                 (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
             )
-            if snapshot.start_at <= db_now:
+            if not after_start and snapshot.start_at <= db_now:
+                return
+            if expires_at is not None and expires_at <= db_now:
                 return
             if await _dedupe_key_exists(session, snapshot.organization_id, dedupe_key):
                 return
@@ -476,7 +512,11 @@ class PostgresPatientNoticeIntent:
                 session,
                 organization_id=snapshot.organization_id,
                 purpose=purpose,
-                service_policy=snapshot.notification_plan.channel_policy,
+                service_policy=(
+                    default_policy
+                    if default_policy is not None
+                    else snapshot.notification_plan.channel_policy
+                ),
             )
             if channel_policy is None:
                 return

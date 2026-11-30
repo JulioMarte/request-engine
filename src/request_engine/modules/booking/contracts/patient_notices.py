@@ -98,6 +98,15 @@ class ReservationNoticeReader(Protocol):
         """
         ...
 
+    async def get_no_show_notice(
+        self, organization_id: UUID, reservation_id: UUID
+    ) -> ReservationNotice | None:
+        """The Reservation when a same-day rebook offer after its no-show is due (owner
+        decision 2026-11-30): still ``confirmed`` with attendance ``no_show``, its start is
+        today in its timezone, and it does not sit inside a closure in force (a closed day
+        is never followed by «no le vimos»). None otherwise."""
+        ...
+
     async def reservation_for_queue_entry(
         self, organization_id: UUID, queue_entry_id: UUID
     ) -> UUID | None: ...

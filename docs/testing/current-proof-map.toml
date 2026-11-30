@@ -1458,6 +1458,11 @@ path = "tests/db/test_queue_turn_guards.py"
 evidence = ["invariant"]
 
 [[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/e2e/test_no_show_rebook_notice_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
 guarantee = "INV-PATIENT-DATA-BY-CHAT-001"
 path = "tests/e2e/test_patient_data_by_chat_http.py"
 evidence = ["invariant", "adversarial", "contract"]

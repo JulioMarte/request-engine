@@ -5,7 +5,8 @@
   ``follow_up_after_days``;
 * ``reservation.no_show_recorded.v1`` -> restore the recall of the subject's previous
   attended visit that this Reservation had superseded (``reservation.cancelled.v1``
-  does the same from the lifecycle handler);
+  does the same from the lifecycle handler) and, the same day and outside a closed day,
+  tell the patient once (``appointment_no_show``, owner decision 2026-11-30);
 * ``catalog.location_closed.v1`` / ``booking.resource_unavailable.v1`` -> one
   ``reservation_changed`` (``reason = day_closed``) notice per subject for the confirmed
   future Reservations the closed range now covers (earliest one is the anchor). The
@@ -84,6 +85,11 @@ class PatientNoticeOutboxHandler:
         await restore_follow_up_after_release(
             self._composition, event.organization_id, event.aggregate_id, event.id
         )
+        # Owner decision 2026-11-30: one same-day offer of another date (Booking says
+        # whether it is due: still a no-show, today, not inside a closed day).
+        notice = await self._reader.get_no_show_notice(event.organization_id, event.aggregate_id)
+        if notice is not None:
+            await self._notices.notify_no_show(notice)
 
     async def handle_closure(self, event: OutboxEvent) -> None:
         kind = CLOSURE_EVENT_TYPES.get(event.event_type)
