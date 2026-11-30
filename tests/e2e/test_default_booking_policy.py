@@ -11,6 +11,8 @@ Plausible defects that must turn this red:
 * the default carrying ``sms`` (not carried by channels: one failed hop per message)
   or a separate reminder next to the attendance request (two messages the same day),
   or ``decline_action = cancel`` (a misread «no» cancelling an appointment);
+* the default missing the reminder 3 days before, or leaving freed times out of the
+  waitlist (slot recovery off: the assistant's waitlist would never receive an offer);
 * an explicit policy - even everything off - being replaced by the default;
 * a never-bookable product receiving appointment messages in its policy;
 * ``appointment_confirmation`` render_context not telling channels that the patient
@@ -63,14 +65,16 @@ EQUILIBRADO: dict[str, object] = {
     },
     "communications": {
         "confirmation": True,
-        "reminders_before_minutes": [],
+        # The reminder 3 days before (owner decision 2026-11-30).
+        "reminders_before_minutes": [4320],
         "channel_policy": {
             "channels": ["whatsapp", "email"],
             "reconcile_after_seconds": 300,
             "retry_after_seconds": 60,
         },
     },
-    "slot_recovery": {"enabled": False, "minimum_lead_minutes": 30},
+    # Freed times go to the waitlist when they start at least 2 hours later (2026-11-30).
+    "slot_recovery": {"enabled": True, "minimum_lead_minutes": 120},
 }
 ALL_OFF: dict[str, object] = {
     "slot_step_minutes": 30,
@@ -213,12 +217,14 @@ async def test_equilibrado_lifecycle_and_booking_origin_in_render_context(
     assert chat_confirmation[0]["channel_policy"]["channels"] == ["whatsapp", "email"]
 
     for reservation in (by_chat, by_staff):
-        # No separate reminder; one attendance request the day before that doubles as it
-        # (a planned step until its moment, N1), and no call: the default call delay
-        # (60 min after the question) is planned, voice stays off until switched on.
-        assert world.steps(reservation["id"], "appointment_reminder") == []
-        (request,) = world.steps(reservation["id"], "attendance_confirmation_request")
+        # One reminder 3 days before and one attendance request the day before that
+        # doubles as the day-before reminder (planned steps until their moment, N1), and
+        # no call: the default call delay (60 min after the question) is planned, voice
+        # stays off until switched on. The booking is years ahead, so both are planned.
         start = datetime.fromisoformat(reservation["start_at"])
+        (reminder,) = world.steps(reservation["id"], "appointment_reminder")
+        assert (start - reminder["due_at"]).total_seconds() == 4320 * 60
+        (request,) = world.steps(reservation["id"], "attendance_confirmation_request")
         assert request["expires_at"] == start
         assert (start - request["due_at"]).total_seconds() == 1440 * 60
         assert request["task_dedupe_key"] == (

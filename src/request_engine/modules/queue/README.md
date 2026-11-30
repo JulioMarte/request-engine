@@ -310,6 +310,17 @@ A `WaitlistEntry` represents future interest and never consumes booking capacity
 
 `SlotOffer` is one expiring offer to one WaitlistEntry.
 
+### Released-slot recovery
+
+A cancelled or moved Reservation whose service policy has `slot_recovery.enabled`
+opens a `SlotOpportunity` when the freed start is more than
+`slot_recovery.minimum_lead_minutes` away, and offers it to the next candidate
+(`adapters/db/released_slot_recovery.py`). Each offer holds the time for
+`SLOT_OFFER_TTL_SECONDS` = 30 minutes (owner decision 2026-11-30: it reaches the patient
+by WhatsApp; 5 minutes was too short), never past the slot start (`start - 1 s`). The
+default policy of a new bookable service turns recovery on with a 120-minute lead
+(Catalog `DEFAULT_RESERVATION_POLICY`); existing services keep what they had.
+
 ### Active SlotOffer uses a short CapacityHold
 
 Before notifying a candidate, Queue coordinates with Booking to acquire a short Hold for the opportunity. Only one active offered SlotOffer exists per SlotOpportunity.

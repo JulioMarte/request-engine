@@ -51,23 +51,33 @@ class ReservationPolicyInput:
     slot_recovery_minimum_lead_minutes: int = 30
 
 
-# «Equilibrado» (owner decision 2026-11-11): the booking policy of a new service when the
-# creator sent none. Messages only, informative without bombarding: the booking
-# confirmation right away, no separate reminder, and one attendance request the day
-# before (it doubles as the reminder: channels writes day, hour and place). Channels are
-# what apps/channels carries today, WhatsApp first and email second; SMS is not carried
-# yet (``channel_not_configured``) and calls stay off. An unanswered request changes
-# nothing (``no_response_action`` is ``keep``) and a «no» keeps the appointment
-# (``decline_action`` ``keep``) for staff to act on. An explicit policy, even all off,
-# is stored as sent; existing services are never rewritten by this default.
+# «Equilibrado» (owner decisions 2026-11-11 and 2026-11-30): the booking policy of a new
+# service when the creator sent none. Messages only, informative without bombarding: the
+# booking confirmation right away, one reminder 3 days before (Kaiser RCT, n=54,066:
+# reminders at 3 days and 1 day cut no-shows from 5.3 % to 4.4 %) and one attendance
+# request the day before (it doubles as the day-before reminder: channels writes day,
+# hour and place). A step whose instant already passed when the booking is reconciled is
+# skipped, so a booking made 1-2 days ahead gets no 3-day reminder. Channels are what
+# apps/channels carries today, WhatsApp first and email second; SMS is not carried yet
+# (``channel_not_configured``) and calls stay off. An unanswered request changes nothing
+# (``no_response_action`` is ``keep``) and a «no» keeps the appointment
+# (``decline_action`` ``keep``) for staff to act on. A freed time (cancelled or moved
+# appointment starting at least 2 hours later) is offered to the waitlist: the assistant
+# offers the waitlist to patients by default, so a service without recovery would break
+# that promise. An explicit policy, even all off, is stored as sent; existing services are
+# never rewritten by this default.
 DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES = 1440
+DEFAULT_REMINDERS_BEFORE_MINUTES = (4320,)
+DEFAULT_SLOT_RECOVERY_MINIMUM_LEAD_MINUTES = 120
 DEFAULT_RESERVATION_POLICY = ReservationPolicyInput(
     confirmation=True,
-    reminders_before_minutes=(),
+    reminders_before_minutes=DEFAULT_REMINDERS_BEFORE_MINUTES,
     channel_policy=ChannelPolicyInput(channels=("whatsapp", "email")),
     attendance_confirmation_required=True,
     attendance_request_before_minutes=DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES,
     decline_action="keep",
+    slot_recovery_enabled=True,
+    slot_recovery_minimum_lead_minutes=DEFAULT_SLOT_RECOVERY_MINIMUM_LEAD_MINUTES,
 )
 
 
