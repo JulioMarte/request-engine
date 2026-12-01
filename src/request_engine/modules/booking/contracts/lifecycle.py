@@ -26,7 +26,7 @@ class ReservationLifecycleSnapshot:
     revision: int
     no_show_after_minutes: int | None
     notification_plan: ReservationNotificationPlan
-    # IANA zone of the Reservation's Location, else the organization default, else UTC
+    # IANA zone of the Reservation's Location, else org default, else platform default
     # (communications uses it for patient quiet hours).
     timezone: str | None = None
     # When staff last moved the appointment to another patient (None = never). Reminder

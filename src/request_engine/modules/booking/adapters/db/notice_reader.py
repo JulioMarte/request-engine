@@ -30,6 +30,7 @@ from request_engine.modules.booking.contracts.patient_notices import (
 from request_engine.modules.booking.domain.errors import BookingConfigurationError
 from request_engine.modules.booking.domain.lifecycle_policy import reservation_lifecycle_policy
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ COALESCE((
 """
 
 # A patient notice of an organization with no timezone at all (neither its Location nor
-# the organization) is read in the platform's default clock, America/Santo_Domingo
+# the organization) is read in the platform's default clock (PLATFORM_DEFAULT_TIMEZONE)
 # (every organization today is in the Dominican Republic; audit 2026-12-01: the same
 # fallback as Queue's waitlist offers, instead of UTC).
 _NOTICE_SELECT = (
@@ -67,7 +68,9 @@ _NOTICE_SELECT = (
     + """,
        o.id AS offering_id, o.offering_key, o.display_name AS service_name,
        l.display_name AS location_name,
-       COALESCE(l.timezone, org.default_timezone, 'America/Santo_Domingo') AS timezone,
+       COALESCE(l.timezone, org.default_timezone, '"""
+    + PLATFORM_DEFAULT_TIMEZONE
+    + """') AS timezone,
 """
     + _RESOURCE_NAMES
     + """
@@ -469,13 +472,17 @@ _NO_SHOW_NOTICE_DUE = (
               WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
             (SELECT norg.default_timezone FROM request_engine.organizations norg
               WHERE norg.id = r.organization_id),
-            'America/Santo_Domingo'))::date
+            '"""
+    + PLATFORM_DEFAULT_TIMEZONE
+    + """'))::date
         = (clock_timestamp() AT TIME ZONE COALESCE(
             (SELECT nl.timezone FROM request_engine.locations nl
               WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
             (SELECT norg.default_timezone FROM request_engine.organizations norg
               WHERE norg.id = r.organization_id),
-            'America/Santo_Domingo'))::date
+            '"""
+    + PLATFORM_DEFAULT_TIMEZONE
+    + """'))::date
     AND NOT EXISTS (
         SELECT 1 FROM request_engine.queue_entries nq
          WHERE nq.organization_id = r.organization_id

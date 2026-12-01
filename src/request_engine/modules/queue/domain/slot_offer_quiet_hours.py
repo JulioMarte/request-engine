@@ -18,7 +18,7 @@ time too close to plan for, is worse than none. Each expiry or decline inside th
 follows the same rule, so the waitlist is never walked through at night.
 
 A slot whose Location and organization have no timezone is judged in the platform's
-default clock ``PLATFORM_DEFAULT_TIMEZONE`` (every organization today is in the
+default clock (``platform/default_timezone.py``; every organization today is in the
 Dominican Republic), never left without quiet hours.
 """
 
@@ -34,7 +34,6 @@ MINIMUM_OFFER_WINDOW = timedelta(seconds=30)
 ISSUE_MARGIN = timedelta(minutes=2)
 # Deferred offers are released at window end + [0, 45 min] (INV-SEND-SPREAD-001).
 RELEASE_SPREAD = timedelta(minutes=45)
-PLATFORM_DEFAULT_TIMEZONE = "America/Santo_Domingo"
 
 _SALT = b"request-engine:queue:slot-offer-quiet-release:v1:"
 

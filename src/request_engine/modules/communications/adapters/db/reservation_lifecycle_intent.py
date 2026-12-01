@@ -54,6 +54,7 @@ from request_engine.modules.communications.domain.errors import ChannelPurposeDi
 from request_engine.modules.communications.domain.notification_program import MAX_STEPS
 from request_engine.modules.communications.domain.send_spreading import REMINDER_EARLY_SPREAD
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 from request_engine.platform.scheduling.store import schedule_action
 
 __all__ = [
@@ -329,7 +330,7 @@ def _occurrence(
             snapshot.start_at, snapshot.subject_party_id, snapshot.subject_changed_at
         ),
         anchor_at=snapshot.start_at,
-        timezone=snapshot.timezone or "UTC",
+        timezone=snapshot.timezone or PLATFORM_DEFAULT_TIMEZONE,
         recipient_party_id=snapshot.subject_party_id,
         steps=steps,
         task_source_kind="Reservation",

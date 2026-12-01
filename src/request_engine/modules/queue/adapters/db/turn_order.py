@@ -155,7 +155,7 @@ def _order_params(
 
 
 async def queue_service_day(session: AsyncSession, organization_id: UUID, queue_id: UUID) -> date:
-    """Today in the queue's timezone (location, else organization default, else UTC)."""
+    """Today in the queue's timezone (location, else org default, else platform default)."""
 
     return cast(
         date,

@@ -68,13 +68,14 @@ from request_engine.modules.communications.domain.send_spreading import (
     spread_later,
 )
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 from request_engine.platform.scheduling.store import schedule_action
 
 _SCHEDULER = PostgresNotificationScheduler()
 
 
 def _zone(value: object) -> str:
-    return value if isinstance(value, str) and valid_timezone(value) else "UTC"
+    return value if isinstance(value, str) and valid_timezone(value) else PLATFORM_DEFAULT_TIMEZONE
 
 
 def notice_render_context(notice: ReservationNotice) -> dict[str, object]:

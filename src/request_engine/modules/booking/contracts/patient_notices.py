@@ -35,7 +35,7 @@ class ReservationNoticeContext:
     offering_key: str
     service_name: str
     location_name: str | None
-    # IANA zone of the Reservation's Location, else the organization default, else UTC.
+    # IANA zone of the Reservation's Location, else org default, else platform default.
     timezone: str
     # Display names of the Resources (professionals, rooms) the Reservation holds or,
     # once cancelled, last held.

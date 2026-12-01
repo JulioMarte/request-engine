@@ -20,9 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.queue.domain.slot_offer_quiet_hours import (
     MINIMUM_OFFER_WINDOW,
-    PLATFORM_DEFAULT_TIMEZONE,
     offer_after_window,
 )
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 from request_engine.platform.scheduling.store import schedule_action
 
 logger = logging.getLogger(__name__)

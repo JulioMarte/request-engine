@@ -57,7 +57,7 @@ class ReservationAlreadyServed(QueueError):
 class ReservationNotToday(QueueError):
     """The appointment is on another civil day than the turn (every arrival is today).
 
-    Dates are local to the queue's timezone (location, else organization, else UTC).
+    Dates are local to the queue's timezone (location, else organization, else platform default).
     """
 
     def __init__(self, reservation_id: UUID, reservation_date: date, service_date: date) -> None:

@@ -89,7 +89,7 @@ async def require_reservation_match(
     Every path that links a Reservation to a QueueEntry (``queue.check_in`` and
     ``queue.join``) goes through here. The day rule (live bug 2026-11-20: tomorrow's
     appointment entered today's line) compares the start of the appointment, read in the
-    queue's timezone (``service_queue_timezone``: location, else organization, else UTC),
+    queue's timezone (``service_queue_timezone``: location, else org, else platform default),
     with the turn's service day, which is today for every arrival: early or late the same
     day is accepted, any other day is ``ReservationNotToday``.
     """
