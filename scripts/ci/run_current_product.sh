@@ -361,7 +361,7 @@ uv run pytest \
 # window (deferred to its end or dropped) and the «no vino» offers expire inside it.
 uv run pytest \
   tests/integration/v3_reservation_lifecycle/test_waitlist_quiet_hours.py \
-  tests/db/test_quiet_hours.py \
+  tests/db/test_quiet_hours.py   tests/db/test_platform_default_timezone.py \
   -q -m postgres --tb=short --durations=20 \
   --junitxml="$ARTIFACT_DIR/patient-quiet-hours.xml"
 

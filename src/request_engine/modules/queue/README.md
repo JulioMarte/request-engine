@@ -159,7 +159,7 @@ Reservation-backed check-in validates confirmed same-tenant planning context and
 Appointment day (2026-11-20, live bug: tomorrow's appointment entered today's line):
 `queue.check_in` and `queue.join` with `reservation_id` require the appointment's start,
 read in the queue's timezone (`service_queue_timezone`: location, else organization,
-else UTC), to fall on the turn's service day, which is today for every arrival. Early
+else the platform default America/Santo_Domingo), to fall on the turn's service day, which is today for every arrival. Early
 or late the same day is accepted; any other day is `409 reservation_not_today`
 (`details`: `reservation_id`, `reservation_local_date`, `service_date`) with nothing
 written. The check lives in `require_reservation_match`, the single validation every
@@ -343,7 +343,14 @@ quiet-hours `expire`, so a send that still slips into the window is dropped, not
 Communications then emits `communication.notice_dropped_in_quiet_hours.v1` and the worker
 (`entrypoints/worker/slot_offer_notice_events.py`, port `contracts/unseen_slot_offer.py`)
 withdraws that offer at once: `cancelled`, hold released, and the candidate who never saw
-it stays first for the offer issued after the window.
+it stays first for the offer issued after the window. Accepted limit: if that fact is
+handled after the offer already expired or was declined (a worker hours late), the offer
+is left as it is and that candidate, who never saw it, stays behind the next one.
+At the window end (plus spread) the worker re-checks `now + offer window <= start -
+minimum lead`; a worker too late closes the opportunity `expired` (reason `quiet_hours`)
+instead of issuing an offer the patient cannot answer in time. There is no staff
+«offer to the next» operation: offers are issued only by the release worker, an expiry,
+a decline or this deferred action.
 
 ### Active SlotOffer uses a short CapacityHold
 

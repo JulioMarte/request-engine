@@ -147,7 +147,10 @@ ReminderPlan occurrence is skipped with `purpose_disabled` and the plan's next
 occurrence stays scheduled; with `slot_offer_available` disabled the release / offer
 chain issues no SlotOffer, hold or notice (`SlotOfferNotificationPort.
 slot_offer_notifications_enabled`) and leaves the SlotOpportunity open — re-enabling
-does not retroactively offer it. `count_disabled_purposes` (via
+does not retroactively offer it. When enabled, the `slot_offer_available` task is created
+with its `dispatch_task` (dedupe `communications:dispatch:{task}:v1`, due at once) in the
+offer's transaction, like every other notice intent (round-3 audit 2026-12-01: before,
+the offer held the time and the patient was never told). `count_disabled_purposes` (via
 `contracts/onboarding.py`) backs the `channel_purpose_disabled` readiness
 blocker of `GET /v1/onboarding/readiness`.
 
@@ -300,6 +303,10 @@ turn, outside the per-turn cap, WhatsApp only, never on a closed day, never when
 patient already has another active turn today or later or a confirmed appointment later
 (the appointment notice checks the same two things). A patient notice of an organization
 with no timezone at all is read in the platform default `America/Santo_Domingo`.
+
+«One per visit» is the rule: two different visits marked «no vino» the same day (two
+turns, or a turn and an unrelated appointment) are two messages, unless the second
+visit's own rule (another planned visit) stops it.
 
 Both «no vino» offers are re-checked right before the first send (`NoShowNoticeGuard`,
 Booking `PostgresNoShowNoticeGuard` and Queue `PostgresTurnNoShowGuard`, wired by
@@ -499,7 +506,7 @@ purpose policy. With the default `["whatsapp", "email"]`, a patient whose only v
 contact is a `phone` ContactPoint is not reached by appointment messages.
 
 render_context (all purposes): `reservation_id`, `location_id`, `location_name`,
-`timezone` (IANA: Location, else organization default, else UTC), `service_name`,
+`timezone` (IANA: Location, else organization default, else the platform default America/Santo_Domingo), `service_name`,
 `offering_id`, `offering_version_id`, `offering_key`, `resource_names`,
 `resource_name`, `location_address`, `patient_name` (notice words, above); plus
 `revision`, `start_at`, `end_at` for the three reservation notices; `reason`
@@ -540,7 +547,7 @@ the default applies: **enabled, 21:00-07:00** (revision 0, `configured=false`).
 differ; a window may cross midnight.
 
 **Which clock.** The task's `render_context.timezone`: patient notices carry the
-Location's IANA zone (else the organization default, else UTC) and since 0016 the
+Location's IANA zone (else the organization default, else the platform default America/Santo_Domingo) and since 0016 the
 Reservation lifecycle tasks (`appointment_confirmation`, `appointment_reminder`,
 `attendance_confirmation_request`) carry the same `timezone` key. Tasks without one
 (slot offers, operational recovery, third-party consent) use the setting's optional
