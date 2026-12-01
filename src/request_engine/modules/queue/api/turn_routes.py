@@ -141,7 +141,8 @@ class QueueTicketView(BaseModel):
         description=(
             "The rule of this turn's own queue (policy missed_turn) when the client is not "
             "there when called: keep_place = the turn keeps its place and goes in on "
-            "arrival; lose_place = the turn is lost. Read-only, for «llego tarde»."
+            "arrival; lose_place = the turn loses its place and is served by arrival time "
+            "when the client arrives (turn_order). Read-only, for «llego tarde»."
         ),
     )
     ticket_code: str | None = Field(
