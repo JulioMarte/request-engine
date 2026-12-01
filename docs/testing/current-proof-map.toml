@@ -1463,6 +1463,11 @@ path = "tests/e2e/test_no_show_rebook_notice_http.py"
 evidence = ["invariant", "contract"]
 
 [[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_waitlist_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-PATIENT-DATA-BY-CHAT-001"
 path = "tests/e2e/test_patient_data_by_chat_http.py"
 evidence = ["invariant", "adversarial", "contract"]

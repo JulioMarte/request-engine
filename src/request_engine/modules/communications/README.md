@@ -98,7 +98,8 @@ the engine creates is described once in `domain/purpose_catalog.py`: key, catego
 (`transactional` | `billing` | `reminders` | `promotional`), priority (lower = more
 urgent; informational until N2), default channel ladder, allowed channels, `replyable` +
 `reply_kind` (`reservation` | `payment` | `consent`: how apps/channels links a reply
-today), quiet-hours behavior (`shift`, `always_shift`, `expire` reserved and unused) and
+today), quiet-hours behavior (`shift`, `always_shift`, `expire`: dropped inside the window,
+used by `queue_turn_no_show`, `appointment_no_show` and `slot_offer_available`) and
 the JSON Schema of the task `render_context`. Derived from it: the organization
 channel-policy vocabulary (`ORGANIZATION_CHANNEL_PURPOSES`, `ChannelPolicyPurpose` kept as
 typed keys and checked at import), quiet hours (`PATIENT_PURPOSES`,
@@ -291,11 +292,26 @@ Owner plan `atencion-autonoma` phases 2 and 3. Contracts:
 | `reservation_changed` | `reservation_changed.day_closed` | `catalog.location_closed.v1` / `booking.resource_unavailable.v1`, one per confirmed future Reservation the closed range covers |
 | `reservation_cancelled` | `reservation_cancelled` | `reservation.cancelled.v1` with `initiated_by = business` |
 | `follow_up_due` | `follow_up_due` | `reservation.checked_in.v1` / `service_session.completed.v1` when the service has `follow_up_after_days` |
-| `appointment_no_show` | `appointment_no_show` | `reservation.no_show_recorded.v1`, only when Booking says the no-show is today and outside a closure in force; one per appointment (`reservation:{id}:no-show:v1`), WhatsApp unless an organization row orders channels, expires at the end of the appointment's local day (owner decision 2026-11-30) |
+| `appointment_no_show` | `appointment_no_show` | `reservation.no_show_recorded.v1`, only when Booking says the no-show is today, outside a closure in force, the appointment has no queue turn that was not cancelled (the turn tells it: one message per visit) and the patient holds no later confirmed appointment; one per appointment (`reservation:{id}:no-show:v1`), WhatsApp unless an organization row orders channels, expires at the end of the appointment's local day, never sent inside quiet hours (owner decision 2026-11-30; audit 2026-12-01) |
 
 The queue counterpart `queue_turn_no_show` (`queue.entry_no_show.v1`, reply kind
 `queue_turn`) goes through the turn-notice intent like the other queue notices: once per
-turn, outside the per-turn cap, WhatsApp only, never on a closed day.
+turn, outside the per-turn cap, WhatsApp only, never on a closed day, never when the
+patient already has another active turn today or later.
+
+Both «no vino» offers are re-checked right before the first send (`NoShowNoticeGuard`,
+Booking `PostgresNoShowNoticeGuard` and Queue `PostgresTurnNoShowGuard`, wired by
+`bootstrap/worker.py`): a visit no longer a no-show today (cancelled, moved, checked in),
+now covered by a closure, or followed by another planned visit is cancelled with skip
+reason `no_show_superseded`. Both are quiet-hours `expire`: a «no vino» marked after
+21:00 is never sent (audit 2026-12-01).
+
+**When an appointment gets its «no vino».** Only the automatic evaluation records an
+appointment no-show today: `evaluate_no_show` runs at start + `no_show_after_minutes`,
+so `appointment_no_show` fires only for services with an automatic no-show time
+configured. The default «Equilibrado» policy leaves it unset, and staff have no command
+to mark an appointment «no vino» yet: a button «no vino» for appointments is **pending
+the owner's decision** (audit 2026-12-01). Turns of the queue have it (`queue_mark_no_show`).
 
 **Who is the patient.** Booking records `initiated_by` in the lifecycle Outbox fact,
 in the same transaction as the change, from the authority that admitted the command
@@ -449,7 +465,7 @@ against 5.3 % with one), `attendance.confirmation_required = true` with
 `no_response_action = keep`, `channel_policy.channels = ["whatsapp", "email"]` (retry
 60 s, reconcile 300 s) and `slot_recovery = {enabled: true, minimum_lead_minutes: 120}`
 (a freed time starting at least 2 hours later is offered to the waitlist, 30 minutes per
-candidate; Queue README «Released-slot recovery»). Messages only: SMS is not carried by
+candidate, never inside quiet hours; Queue README «Released-slot recovery»). Messages only: SMS is not carried by
 apps/channels yet (`channel_not_configured`) and calls stay off. Semantics:
 
 - the confirmation is created when the booking fact is reconciled and dispatched right
@@ -537,7 +553,8 @@ organization channel-policy purposes only):
 | purpose | inside the window |
 |---|---|
 | `follow_up_due`, `reservation_changed`, `reservation_cancelled` | always moved to the window end |
-| every other patient purpose (confirmation, reminder, attendance request, slot offer, recovery, consent) | moved only when the window end is strictly before both `expires_at` and the appointment start (`render_context.start_at`); otherwise sent at the original time |
+| `queue_turn_no_show`, `appointment_no_show`, `slot_offer_available` (`expire`, migration 0063) | dropped: the task is cancelled with its pending dispatch actions, skip reason `quiet_hours_expired`, never sent (a same-day rebook offer after 21:00 is useless; Queue does not issue waitlist offers inside the window at all, Queue README) |
+| every other patient purpose (confirmation, reminder, attendance request, recovery, consent) | moved only when the window end is strictly before both `expires_at` and the appointment start (`render_context.start_at`); otherwise sent at the original time |
 
 A move schedules one new `dispatch_task` at the window end plus the task's anti-ban
 offset of 0-45 minutes (see below; the window end itself when that instant would not be
@@ -545,9 +562,9 @@ strictly before `expires_at` and the appointment start; dedupe key
 `communications:dispatch:{task}:quiet-hours:{window_end}:v1`, so a repeated prepare adds
 nothing) and the current attempt ends with skip reason `quiet_hours_deferred`; no
 delivery row is written. The decision is recorded on the task in
-`communication_tasks.quiet_hours_decision`: `deferred_to_window_end` or
+`communication_tasks.quiet_hours_decision`: `deferred_to_window_end`,
 `kept_for_deadline` (sent inside the window because waiting would pass the appointment
-or expiry). Reconciliation lookups of an in-flight delivery are never deferred.
+or expiry) or `expired_in_quiet_hours` (dropped). Reconciliation lookups of an in-flight delivery are never deferred.
 
 ## Anti-ban spreading of automated sends (INV-SEND-SPREAD-001)
 

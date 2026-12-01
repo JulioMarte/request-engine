@@ -132,6 +132,13 @@ A no-show is **not** a cancellation. It does not release capacity retroactively 
 
 Lifecycle automation reads only the Reservation's policy snapshot. It does not reinterpret the current mutable Offering policy after booking.
 
+An appointment is recorded as a no-show only by this automatic evaluation, so only
+services with `no_show_after_minutes` configured ever produce
+`reservation.no_show_recorded.v1` (and the patient's same-day rebook offer
+`appointment_no_show`). The default «Equilibrado» policy leaves it unset and there is no
+staff command to mark an appointment «no vino»: that button is pending the owner's
+decision (audit 2026-12-01).
+
 The lifecycle reconcile schedules one `evaluate_no_show` ScheduledAction per (Reservation,
 start) generation, dedupe key `booking:no-show:{reservation}:{start}:v1`, due at start +
 `no_show_after_minutes`. When that moment has already passed at the first scheduling, the

@@ -317,9 +317,25 @@ opens a `SlotOpportunity` when the freed start is more than
 `slot_recovery.minimum_lead_minutes` away, and offers it to the next candidate
 (`adapters/db/released_slot_recovery.py`). Each offer holds the time for
 `SLOT_OFFER_TTL_SECONDS` = 30 minutes (owner decision 2026-11-30: it reaches the patient
-by WhatsApp; 5 minutes was too short), never past the slot start (`start - 1 s`). The
-default policy of a new bookable service turns recovery on with a 120-minute lead
-(Catalog `DEFAULT_RESERVATION_POLICY`); existing services keep what they had.
+by WhatsApp; 5 minutes was too short), never past the slot start (`start - 1 s`, also
+for the next candidate after an expiry or a decline). The default policy of a new bookable
+service turns recovery on with a 120-minute lead (Catalog `DEFAULT_RESERVATION_POLICY`);
+existing services keep what they had. The opportunity stores that lead
+(`slot_opportunities.minimum_lead_minutes`, migration 0064).
+
+**Never inside the patient quiet hours** (audit 2026-12-01). Before issuing any offer
+(first candidate, or the next one after an expiry or decline) Queue asks Communications
+whether the database clock is inside the organization's quiet window, in the slot's local
+clock (Location timezone, else the organization's; `SlotOfferNotificationPort.
+slot_offer_quiet_window_end`). Inside it, no hold, offer or notice is created: one
+ScheduledAction `waitlist.offer_after_quiet_hours` v1 is scheduled for the window end, only
+when `window end + offer window <= slot start - minimum lead`
+(`domain/slot_offer_quiet_hours.py`); otherwise nothing is offered and the opportunity
+stays open. At the window end the worker (`SlotOfferExpiryScheduledHandler.
+handle_offer_after_quiet_hours`) fences on the action claim, locks the opportunity first
+(same lock order as every offer) and issues the offer, or nothing if the time was filled,
+closed or already offered. The notice carries the slot's `timezone` and its purpose is
+quiet-hours `expire`, so a send that still slips into the window is dropped, not sent.
 
 ### Active SlotOffer uses a short CapacityHold
 
