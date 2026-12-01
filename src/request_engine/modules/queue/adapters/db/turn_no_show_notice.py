@@ -9,11 +9,15 @@ Due only while all of these hold, read after ``queue.mark_no_show`` committed:
 * the turn is still ``no_show`` and was not closed by the end-of-day close (that one runs
   the next day: «the same day» is over);
 * its service day is today in the queue's timezone;
+* the patient has no other active turn (waiting, called or serving) today or later: a
+  next visit is already in line, «¿le buscamos otro día?» would be noise (audit
+  2026-12-01);
 * nothing says the office was closed: no release fact of a closed day for the turn and no
   active ``unavailable`` exception of the queue's Location or professional overlapping the
   time between the call and now (a closed day is never followed by «no le vimos»).
 
-A cancelled turn (team or patient) is never ``no_show``, so it is never told.
+A cancelled turn (team or patient) is never ``no_show``, so it is never told. The same
+conditions are re-checked when the message is about to be sent (``PostgresTurnNoShowGuard``).
 """
 
 from datetime import date, datetime, timedelta
@@ -22,6 +26,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.queue.contracts.turn_notices import TurnNotice
 from request_engine.modules.queue.domain.display import ticket_code
@@ -31,15 +36,12 @@ NO_SHOW = "queue_turn_no_show"
 # Told regardless of the per-turn cap (Communications' OUTSIDE_CAP); one per turn.
 _UNCAPPED_TURN_CAP = 10
 
-_DUE = text(
-    """
+_DUE_SELECT = """
     SELECT e.id, e.subject_party_id, e.ticket_number, e.service_date, e.queue_session_id,
            qs.display_name AS session_display_name,
            q.id AS queue_id, q.display_name AS queue_display_name, q.display_code,
            l.display_name AS location_name,
-           request_engine.service_queue_timezone(q.organization_id, q.id) AS tz,
-           (clock_timestamp() AT TIME ZONE
-               request_engine.service_queue_timezone(q.organization_id, q.id))::date AS today
+           request_engine.service_queue_timezone(q.organization_id, q.id) AS tz
       FROM request_engine.queue_entries e
       JOIN request_engine.service_queues q
         ON q.organization_id = e.organization_id AND q.id = e.service_queue_id
@@ -47,8 +49,21 @@ _DUE = text(
         ON l.organization_id = q.organization_id AND l.id = q.location_id
       LEFT JOIN request_engine.queue_sessions qs
         ON qs.organization_id = e.organization_id AND qs.id = e.queue_session_id
-     WHERE e.organization_id = :organization_id AND e.id = :entry_id
-       AND e.status = 'no_show' AND e.day_closed_at IS NULL
+     WHERE e.organization_id = :organization_id AND e.id = :entry_id AND"""
+
+# Due conditions on turn ``e`` of queue ``q`` (shared by the read that creates the notice
+# and the dispatch-time guard ``PostgresTurnNoShowGuard``, one definition).
+_DUE_WHERE = """
+       e.status = 'no_show' AND e.day_closed_at IS NULL
+       AND e.service_date = (clock_timestamp() AT TIME ZONE
+               request_engine.service_queue_timezone(q.organization_id, q.id))::date
+       AND NOT EXISTS (
+           SELECT 1 FROM request_engine.queue_entries other
+            WHERE other.organization_id = e.organization_id
+              AND other.subject_party_id = e.subject_party_id
+              AND other.id <> e.id
+              AND other.status IN ('waiting', 'called', 'serving')
+              AND other.service_date >= e.service_date)
        AND NOT EXISTS (
            SELECT 1 FROM request_engine.queue_entry_releases r
             WHERE r.organization_id = e.organization_id AND r.queue_entry_id = e.id)
@@ -65,7 +80,7 @@ _DUE = text(
               AND se.during && tstzrange(
                   COALESCE(e.called_at, clock_timestamp()), clock_timestamp(), '[]'))
     """
-)
+_DUE = text(_DUE_SELECT + _DUE_WHERE)
 
 
 class PostgresTurnNoShowNotice:
@@ -88,8 +103,6 @@ class PostgresTurnNoShowNotice:
         if row is None:
             return None
         day = cast(date, row["service_date"])
-        if day != cast(date, row["today"]):
-            return None
         timezone = cast(str, row["tz"])
         session_id = cast(UUID | None, row["queue_session_id"])
         ticket = int(row["ticket_number"])
@@ -119,3 +132,27 @@ class PostgresTurnNoShowNotice:
                 day + timedelta(days=1), datetime.min.time(), ZoneInfo(timezone)
             ),
         )
+
+
+class PostgresTurnNoShowGuard:
+    """Implements Communications' ``NoShowNoticeGuard`` port (structurally) for
+    ``queue_turn_no_show``: the dispatch-time re-check (same ``_DUE_WHERE``) inside the
+    dispatching Communications transaction; wired by bootstrap."""
+
+    async def no_show_notice_still_due(
+        self, transaction: object, *, organization_id: UUID, source_id: UUID
+    ) -> bool:
+        if not isinstance(transaction, AsyncSession):
+            raise TypeError("turn no-show guard transaction must be an AsyncSession")
+        return (
+            await transaction.execute(
+                text(
+                    "SELECT 1 FROM request_engine.queue_entries e "
+                    "JOIN request_engine.service_queues q "
+                    "ON q.organization_id = e.organization_id AND q.id = e.service_queue_id "
+                    "WHERE e.organization_id = :organization_id AND e.id = :entry_id AND"
+                    + _DUE_WHERE
+                ),
+                {"organization_id": organization_id, "entry_id": source_id},
+            )
+        ).first() is not None

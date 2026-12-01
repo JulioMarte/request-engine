@@ -104,7 +104,9 @@ class ReservationNoticeReader(Protocol):
         """The Reservation when a same-day rebook offer after its no-show is due (owner
         decision 2026-11-30): still ``confirmed`` with attendance ``no_show``, its start is
         today in its timezone, and it does not sit inside a closure in force (a closed day
-        is never followed by «no le vimos»). None otherwise."""
+        is never followed by «no le vimos»); no queue turn linked to it that was not
+        cancelled (the turn tells it: one message per visit) and no later confirmed
+        appointment of the patient (audit 2026-12-01). None otherwise."""
         ...
 
     async def reservation_for_queue_entry(

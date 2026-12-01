@@ -332,18 +332,10 @@ class PostgresReservationNoticeReader:
                         text(
                             _NOTICE_SELECT
                             + """
-                            JOIN request_engine.reservation_attendance ra
-                              ON ra.organization_id = r.organization_id
-                             AND ra.reservation_id = r.id
                             WHERE r.organization_id = :organization_id
                               AND r.id = :reservation_id
-                              AND r.status = 'confirmed' AND ra.status = 'no_show'
-                              AND (lower(r.during) AT TIME ZONE
-                                       COALESCE(l.timezone, org.default_timezone, 'UTC'))::date
-                                  = (clock_timestamp() AT TIME ZONE
-                                       COALESCE(l.timezone, org.default_timezone, 'UTC'))::date
-                              AND NOT """
-                            + _INSIDE_CLOSURE
+                              AND """
+                            + _NO_SHOW_NOTICE_DUE
                         ),
                         {"organization_id": organization_id, "reservation_id": reservation_id},
                     )
@@ -445,6 +437,83 @@ _INSIDE_CLOSURE = """
     )
 )
 """
+
+
+# The same-day rebook offer after an appointment no-show is due for Reservation alias
+# ``r`` (owner decision 2026-11-30; audit 2026-12-01). Shared by the read that creates
+# the notice and the dispatch-time guard, so both apply one definition:
+# * still ``confirmed`` with attendance ``no_show`` (not cancelled, not checked in);
+# * its start is today in its local clock (a move to another day ends it);
+# * not inside a closure in force (a closed day is never followed by «no le vimos»);
+# * no queue turn linked to it that was not cancelled: the turn owns that visit (waiting
+#   or called: the patient is still in line; ``no_show``: the turn's own
+#   ``queue_turn_no_show`` tells it; served: the patient came). One message per visit;
+# * the patient holds no other confirmed appointment that starts later (a later visit
+#   is already planned: «¿le buscamos otro día?» would be noise).
+_NO_SHOW_NOTICE_DUE = (
+    """
+(
+    r.status = 'confirmed'
+    AND EXISTS (
+        SELECT 1 FROM request_engine.reservation_attendance ns
+         WHERE ns.organization_id = r.organization_id
+           AND ns.reservation_id = r.id AND ns.status = 'no_show'
+    )
+    AND (lower(r.during) AT TIME ZONE COALESCE(
+            (SELECT nl.timezone FROM request_engine.locations nl
+              WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
+            (SELECT norg.default_timezone FROM request_engine.organizations norg
+              WHERE norg.id = r.organization_id),
+            'UTC'))::date
+        = (clock_timestamp() AT TIME ZONE COALESCE(
+            (SELECT nl.timezone FROM request_engine.locations nl
+              WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
+            (SELECT norg.default_timezone FROM request_engine.organizations norg
+              WHERE norg.id = r.organization_id),
+            'UTC'))::date
+    AND NOT EXISTS (
+        SELECT 1 FROM request_engine.queue_entries nq
+         WHERE nq.organization_id = r.organization_id
+           AND nq.reservation_id = r.id AND nq.status <> 'cancelled'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM request_engine.reservations nr
+          LEFT JOIN request_engine.reservation_attendance nra
+            ON nra.organization_id = nr.organization_id AND nra.reservation_id = nr.id
+         WHERE nr.organization_id = r.organization_id
+           AND nr.subject_party_id = r.subject_party_id
+           AND nr.id <> r.id AND nr.status = 'confirmed'
+           AND lower(nr.during) > clock_timestamp()
+           AND nra.status IS DISTINCT FROM 'no_show'
+    )
+    AND NOT """
+    + _INSIDE_CLOSURE
+    + """
+)
+"""
+)
+
+
+class PostgresNoShowNoticeGuard:
+    """Implements Communications' ``NoShowNoticeGuard`` port (structurally) for
+    ``appointment_no_show``: the dispatch-time re-check inside the dispatching
+    Communications transaction (``_NO_SHOW_NOTICE_DUE``); wired by bootstrap."""
+
+    async def no_show_notice_still_due(
+        self, transaction: object, *, organization_id: UUID, source_id: UUID
+    ) -> bool:
+        if not isinstance(transaction, AsyncSession):
+            raise TypeError("no-show notice guard transaction must be an AsyncSession")
+        return (
+            await transaction.execute(
+                text(
+                    "SELECT 1 FROM request_engine.reservations r "
+                    "WHERE r.organization_id = :organization_id AND r.id = :reservation_id "
+                    "AND " + _NO_SHOW_NOTICE_DUE
+                ),
+                {"organization_id": organization_id, "reservation_id": source_id},
+            )
+        ).first() is not None
 
 
 class PostgresAppointmentStepGuard:

@@ -24,7 +24,10 @@ from request_engine.entrypoints.worker.queue_turn_events import QueueTurnNoticeH
 from request_engine.entrypoints.worker.receivable_notice_events import (
     PaymentNoticeScheduledHandler,
 )
-from request_engine.modules.booking.adapters.db.notice_reader import PostgresFollowUpRecallGuard
+from request_engine.modules.booking.adapters.db.notice_reader import (
+    PostgresFollowUpRecallGuard,
+    PostgresNoShowNoticeGuard,
+)
 from request_engine.modules.booking.adapters.worker.no_show import NoShowScheduledHandler
 from request_engine.modules.communications.adapters.db.notification_scheduler import (
     NotificationStepFire,
@@ -45,6 +48,7 @@ from request_engine.modules.communications.contracts.delivery import Communicati
 from request_engine.modules.communications.contracts.notification_programs import (
     SubjectDueCheck,
 )
+from request_engine.modules.queue.adapters.db.turn_no_show_notice import PostgresTurnNoShowGuard
 from request_engine.modules.queue.adapters.worker.queue_day import QueueDayRuntime
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SlotOfferExpiryScheduledHandler,
@@ -140,6 +144,10 @@ def build_worker_process(
         scheduled_store,
         communication_providers,
         follow_up_guard=PostgresFollowUpRecallGuard(),
+        no_show_guards={
+            "appointment_no_show": PostgresNoShowNoticeGuard(),
+            "queue_turn_no_show": PostgresTurnNoShowGuard(),
+        },
     )
     recovery_assessment = build_recovery_assessment_handler(domain_session_factory)
     scheduled_router = build_scheduled_action_router(
