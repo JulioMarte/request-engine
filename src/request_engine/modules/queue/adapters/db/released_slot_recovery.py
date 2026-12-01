@@ -19,6 +19,12 @@ from request_engine.modules.queue.application.slot_offer_notifications import (
 from request_engine.modules.queue.contracts.waitlist import SlotOffer, SlotOpportunity
 from request_engine.platform.db.session import SessionFactory
 
+# How long one waitlist candidate holds a freed time (owner decision 2026-11-30): the
+# offer reaches the patient by WhatsApp, where 5 minutes was too short to read and answer.
+# Never past the slot start (start - 1 s), and the policy's minimum lead keeps late
+# releases out.
+SLOT_OFFER_TTL_SECONDS = 30 * 60
+
 
 class PostgresReleasedSlotRecovery:
     """Turn a committed Reservation release into the existing Phase 2B chain."""
@@ -29,7 +35,7 @@ class PostgresReleasedSlotRecovery:
         *,
         capacity: SlotOfferCapacityPort,
         notification: SlotOfferNotificationPort,
-        offer_ttl_seconds: int = 300,
+        offer_ttl_seconds: int = SLOT_OFFER_TTL_SECONDS,
     ) -> None:
         self._opportunities = PostgresWaitlistCommands(session_factory)
         self._offers = PostgresSlotOfferCommands(

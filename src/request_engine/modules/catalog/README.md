@@ -51,7 +51,8 @@ authority owner:
   its initial immutable OfferingVersion and requirements in one transaction.
   A bookable offering created without `reservation_policy` (omitted or `null`, as the
   panel, the owner bot by chat, onboarding and the dev seed send it) gets the
-  «Equilibrado» default `DEFAULT_RESERVATION_POLICY`
+  «Equilibrado» default `DEFAULT_RESERVATION_POLICY` (confirmation, reminder 3 days
+  before, attendance request the day before, slot recovery on with a 2-hour lead)
   (`application/commands/bootstrap_catalog.py`; semantics in the Communications
   README, "Default policy of a new service"); an explicit policy, even all off, is
   stored as sent, and a never-bookable product keeps every message off;

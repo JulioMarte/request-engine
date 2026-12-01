@@ -439,23 +439,28 @@ from immutable Reservation columns, so a replayed reconcile keeps the same dedup
 identity; a task recorded before these fields existed is kept as is (dedupe conflict
 treated as the same intent).
 
-**Default policy of a new service («Equilibrado», 2026-11-11).** A bookable service
-created without a booking policy (`catalog_manage_offerings` with `reservation_policy`
-omitted or `null`) gets: `communications.confirmation = true`, no
-`reminders_before_minutes`, `attendance.confirmation_required = true` with
+**Default policy of a new service («Equilibrado», 2026-11-11, 3-day reminder and slot
+recovery added 2026-11-30).** A bookable service created without a booking policy
+(`catalog_manage_offerings` with `reservation_policy` omitted or `null`) gets:
+`communications.confirmation = true`, `reminders_before_minutes = [4320]` (one reminder
+3 days before: Kaiser RCT, n=54,066, reminders at 3 days and 1 day gave 4.4 % no-shows
+against 5.3 % with one), `attendance.confirmation_required = true` with
 `attendance_request_before_minutes = 1440`, `decline_action = keep`,
 `no_response_action = keep`, `channel_policy.channels = ["whatsapp", "email"]` (retry
-60 s, reconcile 300 s). Messages only: SMS is not carried by apps/channels yet
-(`channel_not_configured`) and calls stay off. Semantics:
+60 s, reconcile 300 s) and `slot_recovery = {enabled: true, minimum_lead_minutes: 120}`
+(a freed time starting at least 2 hours later is offered to the waitlist, 30 minutes per
+candidate; Queue README «Released-slot recovery»). Messages only: SMS is not carried by
+apps/channels yet (`channel_not_configured`) and calls stay off. Semantics:
 
 - the confirmation is created when the booking fact is reconciled and dispatched right
   away; reminders and the attendance request are created only if their instant
   (`start_at - offset`) is still in the future when the booking (or reschedule) is
   reconciled. A booking made closer than the lead time gets **no** attendance request
-  (it is skipped, never sent late or immediately); the confirmation still goes;
+  (it is skipped, never sent late or immediately), and a booking made 1-2 days ahead
+  gets no 3-day reminder; the confirmation still goes;
 - a reminder and an attendance request at the same lead are two different tasks and
-  two messages; the default therefore has no separate reminder: the attendance request
-  doubles as the reminder (channels writes day, hour and place);
+  two messages; the default therefore has no separate day-before reminder: the
+  attendance request doubles as it (channels writes day, hour and place);
 - an unanswered attendance request changes nothing (`no_response_action` supports only
   `keep`); a «no» is recorded and keeps the appointment (`decline_action = keep`) for
   staff or the agent to act on; `decline_action = cancel` would cancel and release the

@@ -177,9 +177,10 @@ reservation_policy? (bootstrap booking policy)
 ```
 
 `reservation_policy` omitted or `null` on a bookable offering stores the «Equilibrado»
-default (2026-11-11: confirmation, attendance request 1440 minutes before, no separate
-reminder, channels `whatsapp` then `email`, decline keeps the appointment; see the
-Communications module README). An explicit object, even all off, is stored as sent.
+default (2026-11-11, updated 2026-11-30: confirmation, a reminder 4320 minutes before,
+attendance request 1440 minutes before, channels `whatsapp` then `email`, decline keeps
+the appointment, freed times offered to the waitlist when they start at least 120
+minutes later; see the Communications module README). An explicit object, even all off, is stored as sent.
 
 Creating later OfferingVersions is a separate concern and is not required for
 the empty-tenant acceptance journey.
