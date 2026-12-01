@@ -200,15 +200,22 @@ class PostgresSlotOfferCommands:
                         datetime,
                         (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
                     )
-                    offer = await self._issue_next_locked(
-                        session,
-                        organization_id=command.organization_id,
-                        principal_id=command.principal_id,
-                        opportunity=opportunity,
-                        requested_expires_at=db_now
-                        + timedelta(seconds=command.offer_window_seconds),
-                        idempotency_id=idempotency_id,
-                    )
+                    window = timedelta(seconds=command.offer_window_seconds)
+                    lead = timedelta(minutes=cast(int, opportunity["minimum_lead_minutes"]))
+                    if db_now + window > cast(datetime, opportunity["start_at"]) - lead:
+                        # A late worker: the rule checked at deferral no longer holds.
+                        await _close_for_quiet_hours(
+                            session, command.organization_id, cast(UUID, opportunity["id"])
+                        )
+                    else:
+                        offer = await self._issue_next_locked(
+                            session,
+                            organization_id=command.organization_id,
+                            principal_id=command.principal_id,
+                            opportunity=opportunity,
+                            requested_expires_at=db_now + window,
+                            idempotency_id=idempotency_id,
+                        )
             await complete_idempotency(
                 session,
                 idempotency_id,
@@ -728,19 +735,8 @@ class PostgresSlotOfferCommands:
             )
             if deferred_to is None:
                 # Not worth it after the window: nobody will ever be offered this time.
-                await _close_opportunity(
-                    session, organization_id, cast(UUID, opportunity["id"]), "expired"
-                )
-                await append_outbox(
-                    session,
-                    organization_id=organization_id,
-                    event_type="waitlist.slot_opportunity_closed.v1",
-                    aggregate_kind="SlotOpportunity",
-                    aggregate_id=cast(UUID, opportunity["id"]),
-                    payload={
-                        "slot_opportunity_id": str(opportunity["id"]),
-                        "reason": "quiet_hours",
-                    },
+                await _close_for_quiet_hours(
+                    session, organization_id, cast(UUID, opportunity["id"])
                 )
             return None
 
@@ -1145,6 +1141,22 @@ async def _close_opportunity(
             """
         ),
         {"organization_id": organization_id, "opportunity_id": opportunity_id, "status": status},
+    )
+
+
+async def _close_for_quiet_hours(
+    session: AsyncSession, organization_id: UUID, opportunity_id: UUID
+) -> None:
+    """The quiet-hours rule offers this time to nobody: close it, never left open."""
+
+    await _close_opportunity(session, organization_id, opportunity_id, "expired")
+    await append_outbox(
+        session,
+        organization_id=organization_id,
+        event_type="waitlist.slot_opportunity_closed.v1",
+        aggregate_kind="SlotOpportunity",
+        aggregate_id=opportunity_id,
+        payload={"slot_opportunity_id": str(opportunity_id), "reason": "quiet_hours"},
     )
 
 

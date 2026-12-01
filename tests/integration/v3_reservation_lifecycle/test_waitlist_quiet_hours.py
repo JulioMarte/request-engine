@@ -53,6 +53,15 @@ from request_engine.modules.communications.adapters.db.delivery_store import pre
 from request_engine.modules.communications.adapters.db.slot_offer_intent import (
     PostgresSlotOfferNotificationIntent,
 )
+from request_engine.modules.communications.adapters.worker.scheduled_delivery import (
+    CommunicationDeliveryScheduledHandler,
+)
+from request_engine.modules.communications.contracts.delivery import (
+    ProviderDeliveryResult,
+    ProviderDeliveryStatus,
+    ProviderLookupRequest,
+    ProviderSendRequest,
+)
 from request_engine.modules.queue.adapters.db.released_slot_recovery import (
     PostgresReleasedSlotRecovery,
 )
@@ -685,3 +694,162 @@ async def test_offer_whose_notice_was_dropped_at_night_is_withdrawn_and_kept_for
         _commands(session_factory)
     ).handle_offer_after_quiet_hours(lease)
     assert again is not None and again.waitlist_entry_id == first.waitlist_entry_id
+
+
+# --- Round-3 audit (2026-12-01) ---------------------------------------------------------
+
+
+class _Provider:
+    """The external WhatsApp provider boundary (excluded from scope): records sends."""
+
+    def __init__(self) -> None:
+        self.sent: list[ProviderSendRequest] = []
+
+    async def send(self, request: ProviderSendRequest) -> ProviderDeliveryResult:
+        self.sent.append(request)
+        return ProviderDeliveryResult(
+            status=ProviderDeliveryStatus.DELIVERED, provider_message_id=f"m-{len(self.sent)}"
+        )
+
+    async def lookup(self, request: ProviderLookupRequest) -> ProviderDeliveryResult:
+        raise AssertionError("unexpected lookup")
+
+
+def _whatsapp(conn: PgConnection, fixture: LifecycleFixture) -> None:
+    conn.execute(
+        "INSERT INTO request_engine.party_contact_points (organization_id, party_id, channel, "
+        "normalized_value, verified, active) VALUES (%s, %s, 'whatsapp', %s, true, true)",
+        (fixture.organization_id, fixture.waitlist_subject_id, f"+1809{uuid4().int % 10**7:07d}"),
+    )
+
+
+async def _run_offer_dispatch(
+    conn: PgConnection,
+    sessions: SessionFactory,
+    worker_sessions: SessionFactory,
+    offer_id: UUID,
+    provider: _Provider,
+) -> None:
+    """Claim the offer notice's own dispatch_task through the real scheduler claim and run
+    it through the production delivery handler (what the worker router calls)."""
+
+    task = conn.execute(
+        "SELECT id FROM request_engine.communication_tasks WHERE source_id = %s "
+        "AND purpose = 'slot_offer_available'",
+        (offer_id,),
+    ).fetchone()
+    assert task is not None
+    scheduler = PostgresScheduledActionWorker(worker_sessions)
+    leases = await scheduler.claim(limit=50)
+    lease = next(
+        item
+        for item in leases
+        if item.action_type == "dispatch_task" and item.subject_id == task[0]
+    )
+    await CommunicationDeliveryScheduledHandler(sessions, scheduler, {"fake": provider}).handle(
+        lease
+    )
+
+
+@pytest.mark.asyncio
+async def test_released_time_reaches_the_patient_through_the_worker(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+    worker_session_factory: SessionFactory,
+) -> None:
+    """Defect (round 3, HIGH): the offer notice was never scheduled for dispatch, so the
+    time was held 30 minutes and nobody got the WhatsApp."""
+
+    fixture = _fixture(
+        admin_conn,
+        policy=POLICY,
+        start_at=_slot_start(admin_conn, *SIX_HOURS),
+        add_waitlist=True,
+    )
+    _whatsapp(admin_conn, fixture)
+    _opportunity, offer = await _release(admin_conn, session_factory, fixture)
+    assert offer is not None
+    provider = _Provider()
+
+    await _run_offer_dispatch(
+        admin_conn, session_factory, worker_session_factory, offer.id, provider
+    )
+
+    assert len(provider.sent) == 1
+    delivered = admin_conn.execute(
+        "SELECT d.status, d.channel FROM request_engine.communication_deliveries d "
+        "JOIN request_engine.communication_tasks t ON t.id = d.communication_task_id "
+        "WHERE t.source_id = %s",
+        (offer.id,),
+    ).fetchall()
+    assert [tuple(row) for row in delivered] == [("delivered", "whatsapp")]
+
+
+@pytest.mark.asyncio
+async def test_late_dispatch_at_night_drops_through_the_worker_and_tells_queue(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+    worker_session_factory: SessionFactory,
+) -> None:
+    """The same production path inside the window: nothing sent, the drop fact written
+    for Queue to withdraw the offer."""
+
+    fixture = _fixture(
+        admin_conn,
+        policy=POLICY,
+        start_at=_slot_start(admin_conn, *SIX_HOURS),
+        add_waitlist=True,
+    )
+    _whatsapp(admin_conn, fixture)
+    _opportunity, offer = await _release(admin_conn, session_factory, fixture)
+    assert offer is not None
+    _night_now(admin_conn, fixture.organization_id)
+    provider = _Provider()
+
+    await _run_offer_dispatch(
+        admin_conn, session_factory, worker_session_factory, offer.id, provider
+    )
+
+    assert provider.sent == []
+    assert admin_conn.execute(
+        "SELECT count(*) FROM request_engine.outbox_messages o "
+        "JOIN request_engine.communication_tasks t ON t.id = o.aggregate_id "
+        "WHERE t.source_id = %s "
+        "AND o.event_type = 'communication.notice_dropped_in_quiet_hours.v1'",
+        (offer.id,),
+    ).fetchone() == (1,)
+
+
+@pytest.mark.asyncio
+async def test_late_worker_closes_the_time_instead_of_a_useless_offer(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+    worker_session_factory: SessionFactory,
+) -> None:
+    """The deferred action runs when the rule checked at deferral no longer holds (here
+    the stored lead now reaches past ``now``, as a worker hours late would see it). Defect:
+    an offer the patient cannot answer in time."""
+
+    fixture = _fixture(
+        admin_conn,
+        policy=POLICY,
+        start_at=_slot_start(admin_conn, *SIX_HOURS),
+        add_waitlist=True,
+    )
+    org = fixture.organization_id
+    _night_now(admin_conn, org)
+    opportunity, _ = await _release(admin_conn, session_factory, fixture)
+    _window_over(admin_conn, org)
+    admin_conn.execute(
+        "UPDATE request_engine.slot_opportunities SET minimum_lead_minutes = 600 WHERE id = %s",
+        (opportunity.id,),
+    )
+    lease = await _claim_deferred(admin_conn, worker_session_factory, org)
+
+    issued = await SlotOfferExpiryScheduledHandler(
+        _commands(session_factory)
+    ).handle_offer_after_quiet_hours(lease)
+
+    assert issued is None
+    assert _offers_and_notices(admin_conn, org) == (0, 0, 0)
+    assert _opportunity_status(admin_conn, opportunity.id) == "expired"

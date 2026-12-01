@@ -270,7 +270,11 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
 
     recovered = admin_conn.execute(
         """
-        SELECT o.id, o.status, so.id, so.status, h.status, ct.status, sa.status
+        SELECT o.id, o.status, so.id, so.status, h.status, ct.status, sa.status,
+               (SELECT count(*) FROM request_engine.scheduled_actions dispatch
+                 WHERE dispatch.organization_id = ct.organization_id
+                   AND dispatch.action_type = 'dispatch_task'
+                   AND dispatch.subject_id = ct.id AND dispatch.status = 'pending')
         FROM request_engine.slot_opportunities o
         JOIN request_engine.slot_offers so
           ON so.organization_id = o.organization_id
@@ -300,6 +304,7 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         hold_status,
         communication_status,
         expiry_action_status,
+        dispatch_actions,
     ) = recovered[0]
     assert opportunity_id is not None
     assert offer_id is not None
@@ -308,6 +313,8 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
     assert hold_status == "active"
     assert communication_status == "pending"
     assert expiry_action_status == "pending"
+    # The offer notice is actually dispatched (round-3 audit: it was never scheduled).
+    assert dispatch_actions == 1
 
     recovery_counts = admin_conn.execute(
         """

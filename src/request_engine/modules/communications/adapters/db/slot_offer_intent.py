@@ -6,6 +6,10 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.adapters.db.dispatch_actions import (
+    DISPATCH_ACTION_TYPE,
+    DISPATCH_ACTION_VERSION,
+)
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     ensure_purpose_enabled,
     read_purpose_row,
@@ -21,6 +25,7 @@ from request_engine.modules.communications.domain.quiet_hours import (
     valid_timezone,
     window_end_if_inside,
 )
+from request_engine.platform.scheduling.store import schedule_action
 
 
 class PostgresSlotOfferNotificationIntent:
@@ -141,6 +146,25 @@ class PostgresSlotOfferNotificationIntent:
             )
         ).scalar_one_or_none()
         if task_id is not None:
+            # Like every other notice intent: the dispatch work is scheduled in the same
+            # transaction as the task (round-3 audit 2026-12-01: without it the offer held
+            # the time 30 minutes and nobody was ever told).
+            await schedule_action(
+                session,
+                organization_id=organization_id,
+                owner_module="communications",
+                action_type=DISPATCH_ACTION_TYPE,
+                action_version=DISPATCH_ACTION_VERSION,
+                subject_kind="CommunicationTask",
+                subject_id=cast(UUID, task_id),
+                dedupe_key=f"communications:dispatch:{task_id}:v1",
+                execute_at=cast(
+                    datetime,
+                    (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+                ),
+                payload={"communication_task_id": str(task_id)},
+                max_attempts=8,
+            )
             return cast(UUID, task_id)
 
         existing = (

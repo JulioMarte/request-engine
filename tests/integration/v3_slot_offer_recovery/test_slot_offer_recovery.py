@@ -312,7 +312,11 @@ async def test_offer_creation_is_atomic_and_fifo(
     graph = admin_conn.execute(
         """
         SELECT so.status, h.status, h.expires_at = so.expires_at,
-               sa.status, ct.status, ct.purpose
+               sa.status, ct.status, ct.purpose,
+               (SELECT count(*) FROM request_engine.scheduled_actions dispatch
+                 WHERE dispatch.organization_id = ct.organization_id
+                   AND dispatch.action_type = 'dispatch_task'
+                   AND dispatch.subject_id = ct.id AND dispatch.status = 'pending')
         FROM request_engine.slot_offers so
         JOIN request_engine.capacity_holds h
           ON h.organization_id = so.organization_id
@@ -329,7 +333,8 @@ async def test_offer_creation_is_atomic_and_fifo(
         """,
         (fixture.organization_id, offer.id),
     ).fetchone()
-    assert graph == ("offered", "active", True, "pending", "pending", "slot_offer_available")
+    # The notice is scheduled for dispatch with the offer (round-3 audit 2026-12-01).
+    assert graph == ("offered", "active", True, "pending", "pending", "slot_offer_available", 1)
 
 
 @pytest.mark.asyncio

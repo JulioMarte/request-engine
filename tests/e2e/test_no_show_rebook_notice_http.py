@@ -685,3 +685,32 @@ async def test_still_valid_offer_passes_the_send_time_recheck(
         work = await prepare(e2e_session_factory, org, task_id)
         assert work.kind is DeliveryWorkKind.SEND, (purpose, work.skip_reason)
         assert task_id_and_status(e2e_admin_conn, source, purpose)[1] == "delivering"
+
+
+@pytest.mark.asyncio
+async def test_appointment_of_yesterday_night_marked_after_midnight_is_not_told(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Round-3 audit: an appointment at 23:50 whose «no vino» is recorded after midnight
+    (the next local day) gets no «¿le buscamos otro día?» - the same day is over, and the
+    send-time re-check agrees. Defect: «today» judged in UTC or from the record instant."""
+
+    sandbox, _actors = world(e2e_admin_conn, "no-show-after-midnight")
+    org = sandbox.organization_id
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    row = e2e_admin_conn.execute("SELECT clock_timestamp()").fetchone()
+    assert row is not None
+    zone = ZoneInfo("America/Santo_Domingo")
+    now = cast(datetime, row[0])
+    yesterday_night = datetime.combine(
+        now.astimezone(zone).date() - timedelta(days=1), time(23, 50), zone
+    )
+    ago = int((now - yesterday_night).total_seconds())
+    reservation = no_show_reservation(e2e_admin_conn, sandbox, juan, start=f"{ago} seconds")
+    event = await evaluated_no_show(e2e_admin_conn, e2e_session_factory, sandbox, reservation)
+    await patient_notice_handler(e2e_session_factory).handle_no_show(event)
+    assert tasks(e2e_admin_conn, reservation, "appointment_no_show") == []
+    async with tenant_transaction(e2e_session_factory, org) as session:
+        assert not await PostgresNoShowNoticeGuard().no_show_notice_still_due(
+            session, organization_id=org, source_id=reservation
+        )
