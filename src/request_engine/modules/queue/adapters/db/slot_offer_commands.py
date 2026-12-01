@@ -48,13 +48,19 @@ from request_engine.modules.queue.application.errors import (
 from request_engine.modules.queue.application.slot_offer_notifications import (
     SlotOfferNotificationPort,
 )
+from request_engine.modules.queue.contracts.unseen_slot_offer import (
+    WithdrawUnseenSlotOfferCommand,
+)
 from request_engine.modules.queue.contracts.waitlist import (
     AcceptedSlotOffer,
     SlotOffer,
     SlotOfferResolution,
     SlotOfferStatus,
 )
-from request_engine.modules.queue.domain.slot_offer_quiet_hours import MINIMUM_OFFER_WINDOW
+from request_engine.modules.queue.domain.slot_offer_quiet_hours import (
+    ISSUE_MARGIN,
+    MINIMUM_OFFER_WINDOW,
+)
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
@@ -209,6 +215,60 @@ class PostgresSlotOfferCommands:
                 {"offer": _offer_to_json(offer) if offer is not None else None},
             )
             return offer
+
+    async def withdraw_unseen_slot_offer(
+        self,
+        command: WithdrawUnseenSlotOfferCommand,
+    ) -> SlotOfferResolution | None:
+        """Communications dropped the offer's notice inside the quiet hours: nobody was
+        told. Same lock order as every offer (opportunity, then offer); an offer no longer
+        ``offered`` (answered, expired, withdrawn) is left as it is (None)."""
+
+        fingerprint = command_fingerprint(
+            "waitlist.withdraw_unseen_offer", {"slot_offer_id": command.slot_offer_id}
+        )
+        async with tenant_transaction(self._session_factory, command.organization_id) as session:
+            idempotency_id, replay = await acquire_idempotency(
+                session,
+                organization_id=command.organization_id,
+                principal_id=command.principal_id,
+                capability="waitlist.expire_offer",
+                idempotency_key=command.idempotency_key,
+                fingerprint=fingerprint,
+            )
+            if replay is not None:
+                raw = cast(dict[str, object] | None, replay.get("resolution"))
+                return _resolution_from_json(raw) if raw is not None else None
+            probe = await _read_offer(session, command.organization_id, command.slot_offer_id)
+            opportunity = await _lock_opportunity(
+                session,
+                command.organization_id,
+                cast(UUID, probe["slot_opportunity_id"]),
+            )
+            offer_row = await _lock_offer(session, command.organization_id, command.slot_offer_id)
+            resolution: SlotOfferResolution | None = None
+            if cast(str, offer_row["status"]) == "offered":
+                resolution = await self._resolve_locked_offer(
+                    session,
+                    organization_id=command.organization_id,
+                    principal_id=command.principal_id,
+                    opportunity=opportunity,
+                    offer_row=offer_row,
+                    terminal_status="cancelled",
+                    hold_terminal_status="released",
+                    idempotency_id=idempotency_id,
+                    authority_details=None,
+                )
+            await complete_idempotency(
+                session,
+                idempotency_id,
+                {
+                    "resolution": (
+                        _resolution_to_json(resolution) if resolution is not None else None
+                    )
+                },
+            )
+            return resolution
 
     async def accept_slot_offer(self, command: AcceptSlotOfferCommand) -> AcceptedSlotOffer:
         fingerprint = command_fingerprint(
@@ -647,11 +707,18 @@ class PostgresSlotOfferCommands:
         timezone = await slot_timezone(
             session, organization_id, cast(UUID | None, opportunity["location_id"])
         )
+        # Inside the window now, or about to enter it (ISSUE_MARGIN: the notice would be
+        # dispatched inside the window and dropped while the hold stayed alive).
         quiet_end = await self._notification.slot_offer_quiet_window_end(
             session, organization_id=organization_id, timezone=timezone, at=db_now
+        ) or await self._notification.slot_offer_quiet_window_end(
+            session,
+            organization_id=organization_id,
+            timezone=timezone,
+            at=db_now + ISSUE_MARGIN,
         )
         if quiet_end is not None:
-            await defer_offer_past_quiet_hours(
+            deferred_to = await defer_offer_past_quiet_hours(
                 session,
                 organization_id=organization_id,
                 principal_id=principal_id,
@@ -659,6 +726,22 @@ class PostgresSlotOfferCommands:
                 window_end=quiet_end,
                 window=offer_window(requested_expires_at, db_now),
             )
+            if deferred_to is None:
+                # Not worth it after the window: nobody will ever be offered this time.
+                await _close_opportunity(
+                    session, organization_id, cast(UUID, opportunity["id"]), "expired"
+                )
+                await append_outbox(
+                    session,
+                    organization_id=organization_id,
+                    event_type="waitlist.slot_opportunity_closed.v1",
+                    aggregate_kind="SlotOpportunity",
+                    aggregate_id=cast(UUID, opportunity["id"]),
+                    payload={
+                        "slot_opportunity_id": str(opportunity["id"]),
+                        "reason": "quiet_hours",
+                    },
+                )
             return None
 
         # The hold is written now: read the clock again after the quiet-hours reads, so a
@@ -975,6 +1058,9 @@ async def _select_candidate(
                           WHERE prior_offer.organization_id = w.organization_id
                             AND prior_offer.slot_opportunity_id = :slot_opportunity_id
                             AND prior_offer.waitlist_entry_id = w.id
+                            -- A withdrawn offer (its notice dropped in quiet hours) was
+                            -- never seen: that candidate keeps the first place.
+                            AND prior_offer.status <> 'cancelled'
                       )
                       AND NOT EXISTS (
                           SELECT 1

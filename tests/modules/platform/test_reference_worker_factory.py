@@ -151,6 +151,9 @@ def test_reference_factory_composes_reservation_lifecycle_handlers(
         "queue.entry_released.v1",
         # Payment reminders (0036): Communications withdraws pending payment notices.
         "receivable.notices_withdrawn.v1",
+        # Audit 2026-12-01: a waitlist offer whose notice was dropped in quiet hours is
+        # withdrawn by Queue.
+        "communication.notice_dropped_in_quiet_hours.v1",
     }
     # ADR 0030: a closed day tells the appointments AND releases the queue turns; neither
     # handler may replace the other.

@@ -2,9 +2,10 @@
 
 Runs inside the offering transaction, under the SlotOpportunity row lock (the root every
 offer, expiry, decline and acceptance locks first). Deferral appends one ScheduledAction
-(``waitlist.offer_after_quiet_hours``) for the window end, the same durable worker
-mechanism as the offer expiry; nothing else is written, so the opportunity stays ``open``
-and its capacity is not held through the night.
+(``waitlist.offer_after_quiet_hours``) for the window end plus the opportunity's release
+offset, the same durable worker mechanism as the offer expiry; the opportunity stays
+``open`` and its capacity is not held through the night. When the offer is not worth it,
+the caller closes the opportunity as ``expired`` (reason ``quiet_hours``).
 """
 
 import logging
@@ -19,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from request_engine.modules.queue.domain.slot_offer_quiet_hours import (
     MINIMUM_OFFER_WINDOW,
-    offer_at_window_end,
+    PLATFORM_DEFAULT_TIMEZONE,
+    offer_after_window,
 )
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -31,25 +33,31 @@ OFFER_AFTER_QUIET_HOURS_ACTION_VERSION = 1
 
 async def slot_timezone(
     session: AsyncSession, organization_id: UUID, location_id: UUID | None
-) -> str | None:
-    """The freed time's local clock: its Location's timezone, else the organization's."""
+) -> str:
+    """The freed time's local clock: its Location's timezone, else the organization's,
+    else the platform default (never a slot without a clock, so never without quiet
+    hours)."""
 
     return cast(
-        str | None,
+        str,
         (
             await session.execute(
                 text(
                     """
-                    SELECT COALESCE(l.timezone, o.default_timezone)
+                    SELECT COALESCE(l.timezone, o.default_timezone, :platform_default)
                       FROM request_engine.organizations o
                       LEFT JOIN request_engine.locations l
                         ON l.organization_id = o.id AND l.id = :location_id
                      WHERE o.id = :organization_id
                     """
                 ),
-                {"organization_id": organization_id, "location_id": location_id},
+                {
+                    "organization_id": organization_id,
+                    "location_id": location_id,
+                    "platform_default": PLATFORM_DEFAULT_TIMEZONE,
+                },
             )
-        ).scalar_one_or_none(),
+        ).scalar_one(),
     )
 
 
@@ -69,10 +77,12 @@ async def defer_offer_past_quiet_hours(
     window_end: datetime,
     window: timedelta,
 ) -> datetime | None:
-    """Schedule the offer for the window end when still worth it; the instant, or None."""
+    """Schedule the offer for the window end (plus its release offset) when still worth
+    it; the instant, or None (the caller closes the opportunity)."""
 
     opportunity_id = cast(UUID, opportunity["id"])
-    issue_at = offer_at_window_end(
+    issue_at = offer_after_window(
+        opportunity_id=opportunity_id,
         window_end=window_end,
         offer_window=window,
         slot_start=cast(datetime, opportunity["start_at"]),

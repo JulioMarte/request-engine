@@ -110,6 +110,13 @@ class FollowUpRecallGuard(Protocol):
         ...
 
 
+# Outbox fact when a patient notice of a quiet-hours ``expire`` purpose was dropped at
+# dispatch (never sent): payload ``communication_task_id``, ``purpose``, ``source_kind``,
+# ``source_id``. Queue withdraws a ``slot_offer_available`` offer nobody was told about
+# (audit 2026-12-01), so its hold does not stay alive through the night.
+NOTICE_DROPPED_IN_QUIET_HOURS_EVENT = "communication.notice_dropped_in_quiet_hours.v1"
+
+
 class NoShowNoticeGuard(Protocol):
     """Dispatch-time re-check of a «no vino» rebook offer (Communications-owned port,
     audit 2026-12-01): ``appointment_no_show`` (Booking implements it) and

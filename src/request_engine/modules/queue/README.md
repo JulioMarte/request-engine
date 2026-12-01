@@ -328,14 +328,22 @@ existing services keep what they had. The opportunity stores that lead
 whether the database clock is inside the organization's quiet window, in the slot's local
 clock (Location timezone, else the organization's; `SlotOfferNotificationPort.
 slot_offer_quiet_window_end`). Inside it, no hold, offer or notice is created: one
-ScheduledAction `waitlist.offer_after_quiet_hours` v1 is scheduled for the window end, only
-when `window end + offer window <= slot start - minimum lead`
-(`domain/slot_offer_quiet_hours.py`); otherwise nothing is offered and the opportunity
-stays open. At the window end the worker (`SlotOfferExpiryScheduledHandler.
+ScheduledAction `waitlist.offer_after_quiet_hours` v1 is scheduled for the window end plus
+a deterministic per-opportunity offset of 0-45 minutes (the quiet-hours release spread,
+INV-SEND-SPREAD-001), only when `that instant + offer window <= slot start - minimum
+lead` (`domain/slot_offer_quiet_hours.py`); otherwise the opportunity is closed as
+`expired` (`waitlist.slot_opportunity_closed.v1`, reason `quiet_hours`). The same applies
+when the window starts within 2 minutes (`ISSUE_MARGIN`: the notice would be dispatched
+inside it). A slot whose Location and organization have no timezone uses the platform
+default `America/Santo_Domingo`. At the window end the worker (`SlotOfferExpiryScheduledHandler.
 handle_offer_after_quiet_hours`) fences on the action claim, locks the opportunity first
 (same lock order as every offer) and issues the offer, or nothing if the time was filled,
 closed or already offered. The notice carries the slot's `timezone` and its purpose is
-quiet-hours `expire`, so a send that still slips into the window is dropped, not sent.
+quiet-hours `expire`, so a send that still slips into the window is dropped, not sent;
+Communications then emits `communication.notice_dropped_in_quiet_hours.v1` and the worker
+(`entrypoints/worker/slot_offer_notice_events.py`, port `contracts/unseen_slot_offer.py`)
+withdraws that offer at once: `cancelled`, hold released, and the candidate who never saw
+it stays first for the offer issued after the window.
 
 ### Active SlotOffer uses a short CapacityHold
 

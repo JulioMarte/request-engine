@@ -24,6 +24,9 @@ from request_engine.modules.communications.adapters.db.dispatch_actions import (
 from request_engine.modules.communications.adapters.db.quiet_hours_store import (
     current_quiet_hours,
 )
+from request_engine.modules.communications.contracts.patient_notices import (
+    NOTICE_DROPPED_IN_QUIET_HOURS_EVENT,
+)
 from request_engine.modules.communications.domain.quiet_hours import (
     PATIENT_PURPOSES,
     QuietHoursDecision,
@@ -31,6 +34,7 @@ from request_engine.modules.communications.domain.quiet_hours import (
     decide_quiet_hours,
     valid_timezone,
 )
+from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.scheduling.store import schedule_action
 
 
@@ -71,6 +75,20 @@ async def defer_for_quiet_hours(
         return None
     if outcome.decision is QuietHoursDecision.EXPIRED:
         await _drop(session, organization_id, task_id)
+        source_id = task["source_id"]
+        await append_outbox(
+            session,
+            organization_id=organization_id,
+            event_type=NOTICE_DROPPED_IN_QUIET_HOURS_EVENT,
+            aggregate_kind="CommunicationTask",
+            aggregate_id=task_id,
+            payload={
+                "communication_task_id": str(task_id),
+                "purpose": purpose,
+                "source_kind": task["source_kind"],
+                "source_id": str(source_id) if source_id is not None else None,
+            },
+        )
         return QuietHoursDecision.EXPIRED
     await schedule_action(
         session,

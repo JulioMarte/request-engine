@@ -43,6 +43,9 @@ from request_engine.entrypoints.worker.receivable_notice_events import (
     PaymentNoticeWithdrawHandler,
 )
 from request_engine.entrypoints.worker.reservation_lifecycle import PatientNoticeComposition
+from request_engine.entrypoints.worker.slot_offer_notice_events import (
+    SlotOfferNoticeDroppedHandler,
+)
 from request_engine.modules.booking.adapters.db.appointment_availability_reader import (
     PostgresAppointmentAvailabilityReader,
 )
@@ -324,6 +327,15 @@ def create_worker() -> WorkerProcess:
                 _closure_offer_work(domain_sessions, worker_principal_id)
             ).handlers(),
             **PaymentNoticeWithdrawHandler(PostgresPaymentNoticeIntent(domain_sessions)).handlers(),
+            # Audit 2026-12-01: an offer whose notice was dropped in quiet hours is withdrawn.
+            **SlotOfferNoticeDroppedHandler(
+                PostgresSlotOfferCommands(
+                    domain_sessions,
+                    capacity=CapacitySafeSlotOfferCapacity(),
+                    notification=PostgresSlotOfferNotificationIntent(),
+                ),
+                worker_principal_id=worker_principal_id,
+            ).handlers(),
         },
         notification_due_checks={
             RECEIVABLE_SOURCE_KIND: PostgresReceivableDueCheck(PostgresCommunicationPreferences()),
