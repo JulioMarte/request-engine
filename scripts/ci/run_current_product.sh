@@ -357,6 +357,14 @@ uv run pytest \
   -q -m postgres --tb=short --durations=20 \
   --junitxml="$ARTIFACT_DIR/booking-capacity-regression.xml"
 
+# Patient quiet hours (audit 2026-12-01): waitlist offers are never issued inside the
+# window (deferred to its end or dropped) and the «no vino» offers expire inside it.
+uv run pytest \
+  tests/integration/v3_reservation_lifecycle/test_waitlist_quiet_hours.py \
+  tests/db/test_quiet_hours.py \
+  -q -m postgres --tb=short --durations=20 \
+  --junitxml="$ARTIFACT_DIR/patient-quiet-hours.xml"
+
 # Platform secret-store portability is a current technical contract. OpenBao is
 # the self-hosted reference backend, but runtime code depends on the provider-
 # neutral PlatformSecretStore boundary and must preserve CAS/no-secret-replay
