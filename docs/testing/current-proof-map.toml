@@ -1468,6 +1468,31 @@ path = "tests/integration/v3_reservation_lifecycle/test_waitlist_quiet_hours.py"
 evidence = ["invariant"]
 
 [[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/db/test_platform_default_timezone.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_reservation_lifecycle.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_reservation_lifecycle_outbox_composition.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_slot_offer_recovery/test_slot_offer_recovery.py"
+evidence = ["invariant"]
+
+[[proofs]]
 guarantee = "INV-PATIENT-DATA-BY-CHAT-001"
 path = "tests/e2e/test_patient_data_by_chat_http.py"
 evidence = ["invariant", "adversarial", "contract"]

@@ -47,6 +47,7 @@ def hold_deadline(
     timezone: str,
     night: Night = DEFAULT_NIGHT,
     morning: timedelta = MORNING_HOURS,
+    fallback_timezone: str = "UTC",
 ) -> datetime:
     """The instant (UTC) until which a closure offer's alternatives stay held."""
 
@@ -55,10 +56,12 @@ def hold_deadline(
     raw = offered_at + timedelta(hours=hold_hours)
     if night.start == night.end:
         return raw.astimezone(UTC)
+    # An unknown zone falls back to the caller's default (the adapter passes the
+    # platform default clock, round-4 audit 2026-12-01).
     try:
         zone = ZoneInfo(timezone)
     except (ZoneInfoNotFoundError, ValueError):
-        zone = ZoneInfo("UTC")
+        zone = ZoneInfo(fallback_timezone)
     local = raw.astimezone(zone)
     crosses_midnight = night.start > night.end
     # The night that began yesterday or the one that begins today can cover ``raw``.

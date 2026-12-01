@@ -64,6 +64,7 @@ from request_engine.modules.booking.domain.closure_hold_deadline import (
 )
 from request_engine.modules.booking.domain.errors import BookingError
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 from request_engine.platform.scheduling.store import schedule_action
 from request_engine.platform.security.inbound_contact import InboundContact
 
@@ -99,6 +100,9 @@ class _ItemInfo:
     location_id: UUID | None
     primary_resource_id: UUID | None
     timezone: str
+    # False when neither the Location nor the organization names a zone (``timezone`` is
+    # then the platform default).
+    timezone_known: bool = True
 
 
 def option_payload(slot: AppointmentSlot) -> dict[str, object]:
@@ -414,7 +418,15 @@ class PostgresClosureOfferWork:
                                         AND l.id = res.location_id),
                                      (SELECT o.default_timezone FROM request_engine.organizations o
                                       WHERE o.id = res.organization_id),
-                                     'UTC') AS timezone
+                                     :platform_default_timezone) AS timezone,
+                                   EXISTS (
+                                     SELECT 1 FROM request_engine.locations l
+                                      WHERE l.organization_id = res.organization_id
+                                        AND l.id = res.location_id) OR EXISTS (
+                                     SELECT 1 FROM request_engine.organizations o
+                                      WHERE o.id = res.organization_id
+                                        AND o.default_timezone IS NOT NULL)
+                                     AS timezone_known
                             FROM request_engine.closure_offer_items i
                             JOIN request_engine.closure_offer_runs r
                               ON r.organization_id = i.organization_id AND r.id = i.run_id
@@ -424,7 +436,11 @@ class PostgresClosureOfferWork:
                             WHERE i.organization_id = :org AND i.id = :item
                             """
                         ),
-                        {"org": organization_id, "item": item_id},
+                        {
+                            "org": organization_id,
+                            "item": item_id,
+                            "platform_default_timezone": PLATFORM_DEFAULT_TIMEZONE,
+                        },
                     )
                 )
                 .mappings()
@@ -453,6 +469,7 @@ class PostgresClosureOfferWork:
             location_id=cast(UUID | None, row["location_id"]),
             primary_resource_id=cast(UUID | None, row["primary_resource_id"]),
             timezone=cast(str, row["timezone"]),
+            timezone_known=cast(bool, row["timezone_known"]),
         )
 
     async def _candidates(self, organization_id: UUID, info: _ItemInfo) -> list[AppointmentSlot]:
@@ -530,8 +547,9 @@ class PostgresClosureOfferWork:
         hold_until = hold_deadline(
             offered_at=now,
             hold_hours=info.hold_hours,
-            timezone=_local_timezone(info.timezone, night),
+            timezone=_local_timezone(info, night),
             night=Night(night.start, night.end) if night is not None else DEFAULT_NIGHT,
+            fallback_timezone=PLATFORM_DEFAULT_TIMEZONE,
         )
         held: list[tuple[AppointmentSlot, UUID]] = []
         for slot in candidates:
@@ -721,13 +739,13 @@ class PostgresClosureOfferWork:
         )
 
 
-def _local_timezone(item_timezone: str, night: NightHours | None) -> str:
-    """The appointment's Location (else the organization) clock; when neither is set
-    (the read falls back to UTC) the organization's own quiet-hours timezone."""
+def _local_timezone(info: _ItemInfo, night: NightHours | None) -> str:
+    """The appointment's Location (else the organization) clock; when neither is set the
+    organization's own quiet-hours timezone, else the platform default."""
 
-    if item_timezone == "UTC" and night is not None and night.timezone:
+    if not info.timezone_known and night is not None and night.timezone:
         return night.timezone
-    return item_timezone
+    return info.timezone
 
 
 async def _insert_hold(

@@ -49,6 +49,7 @@ from request_engine.entrypoints.http.admin_console.readiness_copy import (
 )
 from request_engine.entrypoints.http.admin_console.session import AdminSession
 from request_engine.entrypoints.http.admin_console.state import AdminConsoleState
+from request_engine.platform.default_timezone import PLATFORM_DEFAULT_TIMEZONE
 
 CHIEF_OF_STAFF_PURPOSE_PREFIX = "Chief of staff"
 _MAX_QUEUES = 6
@@ -185,7 +186,8 @@ def _zone(name: object) -> ZoneInfo | None:
 
 
 def business_zone(business: object) -> tuple[ZoneInfo, str]:
-    """The business clock: its default zone, else its first location's zone, else UTC."""
+    """The business clock: its default zone, else its first location's zone, else the
+    platform default (``PLATFORM_DEFAULT_TIMEZONE``, round-4 audit 2026-12-01)."""
 
     info = as_mapping(business)
     zone = _zone(info.get("default_timezone"))
@@ -195,7 +197,7 @@ def business_zone(business: object) -> tuple[ZoneInfo, str]:
         zone = _zone(as_mapping(location).get("timezone"))
         if zone is not None:
             return zone, str(as_mapping(location)["timezone"])
-    return ZoneInfo("UTC"), "UTC"
+    return ZoneInfo(PLATFORM_DEFAULT_TIMEZONE), PLATFORM_DEFAULT_TIMEZONE
 
 
 def _parse_instant(value: object) -> datetime | None:

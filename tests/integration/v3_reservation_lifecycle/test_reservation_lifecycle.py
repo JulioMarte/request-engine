@@ -638,6 +638,7 @@ async def test_cancelled_reservation_recovers_slot_once_and_reuses_phase2b_offer
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@pytest.mark.postgres
 async def test_slot_offer_window_never_runs_past_the_slot_start(
     admin_conn: PgConnection,
     session_factory: SessionFactory,
@@ -690,6 +691,7 @@ async def test_slot_offer_window_never_runs_past_the_slot_start(
 
 @pytest.mark.asyncio
 @pytest.mark.integration
+@pytest.mark.postgres
 @pytest.mark.parametrize(("days_ahead", "three_day_reminder"), [(4, True), (2, False)])
 async def test_equilibrado_three_day_reminder_only_when_its_moment_is_still_ahead(
     admin_conn: PgConnection,
