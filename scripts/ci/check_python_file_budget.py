@@ -380,7 +380,19 @@ def parse_ruff_c901(diagnostics: list[dict[str, Any]]) -> list[dict[str, object]
     return candidates
 
 
+RUFF_BATCH = 80
+
+
 def run_ruff_c901(paths: list[Path]) -> list[dict[str, object]]:
+    """C901 findings of `paths`, in batches: one command line with every changed file of a
+    large push is longer than Windows allows (WinError 206); the findings are the same."""
+    findings: list[dict[str, object]] = []
+    for start in range(0, len(paths), RUFF_BATCH):
+        findings.extend(_run_ruff_c901_batch(paths[start : start + RUFF_BATCH]))
+    return findings
+
+
+def _run_ruff_c901_batch(paths: list[Path]) -> list[dict[str, object]]:
     if not paths:
         return []
     result = subprocess.run(
