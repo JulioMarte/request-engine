@@ -25,7 +25,7 @@ admin connection seeds the tenant, a closure, the appointment and its recorded n
 (the triggering fact), and reads the authoritative task rows as the oracle.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -50,7 +50,10 @@ from request_engine.modules.booking.application.commands.evaluate_no_show import
     evaluate_no_show,
 )
 from request_engine.modules.booking.contracts.attendance import AttendanceOutcomeStatus
-from request_engine.modules.communications.adapters.db.delivery_store import prepare_dispatch
+from request_engine.modules.communications.adapters.db.delivery_store import (
+    DeliveryWorkKind,
+    prepare_dispatch,
+)
 from request_engine.modules.communications.adapters.db.patient_notice_intent import (
     PostgresPatientNoticeIntent,
 )
@@ -87,6 +90,17 @@ pytestmark = [
 ]
 
 DESK = STAFF | {"queue.mark_no_show"}
+
+
+@pytest.fixture(autouse=True)
+def not_around_local_midnight() -> None:
+    """Every case here is about «the same local day»: a visit set 20 minutes ago or a turn
+    admitted a moment ago belongs to yesterday right after midnight. Skip that band
+    (23:55-00:30 Santo Domingo, the sandbox's clock) instead of proving a different day."""
+
+    local = datetime.now(ZoneInfo("America/Santo_Domingo")).time()
+    if local >= time(23, 55) or local < time(0, 30):
+        pytest.skip("same-day proofs do not run around local midnight")
 
 
 def world(conn: PgConnection, prefix: str) -> tuple[TenantSandbox, dict[str, ActorContext]]:
@@ -603,3 +617,71 @@ async def test_offer_is_rechecked_when_it_is_about_to_be_sent(
         "WHERE t.id IN (%s, %s)",
         (turn_task, appointment_task),
     ).fetchone() == (0,)
+
+
+# --- Round-2 audit (2026-12-01) ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_no_turn_message_when_the_patient_already_has_a_later_appointment(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Defect: the queue side only looks at other turns, so a patient who already booked
+    an appointment for later is asked «¿le buscamos otro día?»."""
+
+    sandbox, actors = world(e2e_admin_conn, "no-show-turn-then-appointment")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        entry = await called_then_no_show(client, e2e_admin_conn, queue, juan)
+    no_show_reservation(e2e_admin_conn, sandbox, juan, start="-3 hours")
+    await handler(e2e_session_factory).handle_no_show(no_show_event(e2e_admin_conn, org, entry))
+    assert tasks(e2e_admin_conn, entry, "queue_turn_no_show") == []
+
+
+@pytest.mark.asyncio
+async def test_no_appointment_message_when_the_patient_is_in_line_today(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Defect: the appointment side only looks at other appointments, so a patient who
+    took a queue turn (not linked to the appointment) is asked to rebook."""
+
+    sandbox, actors = world(e2e_admin_conn, "no-show-appointment-then-turn")
+    juan = turn_party(e2e_admin_conn, sandbox.organization_id, "Juan", JUAN)
+    reservation = no_show_reservation(e2e_admin_conn, sandbox, juan)
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        await desk_check_in(client, sandbox.queue_id, juan)
+    event = await evaluated_no_show(e2e_admin_conn, e2e_session_factory, sandbox, reservation)
+    await patient_notice_handler(e2e_session_factory).handle_no_show(event)
+    assert tasks(e2e_admin_conn, reservation, "appointment_no_show") == []
+
+
+@pytest.mark.asyncio
+async def test_still_valid_offer_passes_the_send_time_recheck(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """The positive side of the send-time re-check: a still-valid «no vino» goes out
+    through the real guards (quiet hours off for this organization so the proof does not
+    depend on the hour). Defect: a guard that always refuses (no offer ever sent)."""
+
+    sandbox, actors = world(e2e_admin_conn, "no-show-guard-sends")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    e2e_admin_conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, revision) VALUES (%s, false, '21:00', '07:00', 1)",
+        (org,),
+    )
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    ana = turn_party(e2e_admin_conn, org, "Ana", ANA)
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        entry = await called_then_no_show(client, e2e_admin_conn, queue, juan)
+    await handler(e2e_session_factory).handle_no_show(no_show_event(e2e_admin_conn, org, entry))
+    reservation = no_show_reservation(e2e_admin_conn, sandbox, ana)
+    event = await evaluated_no_show(e2e_admin_conn, e2e_session_factory, sandbox, reservation)
+    await patient_notice_handler(e2e_session_factory).handle_no_show(event)
+
+    for source, purpose in ((entry, "queue_turn_no_show"), (reservation, "appointment_no_show")):
+        task_id, _ = task_id_and_status(e2e_admin_conn, source, purpose)
+        work = await prepare(e2e_session_factory, org, task_id)
+        assert work.kind is DeliveryWorkKind.SEND, (purpose, work.skip_reason)
+        assert task_id_and_status(e2e_admin_conn, source, purpose)[1] == "delivering"

@@ -57,13 +57,17 @@ COALESCE((
 ), ARRAY[]::text[]) AS resource_names
 """
 
+# A patient notice of an organization with no timezone at all (neither its Location nor
+# the organization) is read in the platform's default clock, America/Santo_Domingo
+# (every organization today is in the Dominican Republic; audit 2026-12-01: the same
+# fallback as Queue's waitlist offers, instead of UTC).
 _NOTICE_SELECT = (
     "SELECT "
     + LIFECYCLE_SNAPSHOT_COLUMNS
     + """,
        o.id AS offering_id, o.offering_key, o.display_name AS service_name,
        l.display_name AS location_name,
-       COALESCE(l.timezone, org.default_timezone, 'UTC') AS timezone,
+       COALESCE(l.timezone, org.default_timezone, 'America/Santo_Domingo') AS timezone,
 """
     + _RESOURCE_NAMES
     + """
@@ -448,8 +452,9 @@ _INSIDE_CLOSURE = """
 # * no queue turn linked to it that was not cancelled: the turn owns that visit (waiting
 #   or called: the patient is still in line; ``no_show``: the turn's own
 #   ``queue_turn_no_show`` tells it; served: the patient came). One message per visit;
-# * the patient holds no other confirmed appointment that starts later (a later visit
-#   is already planned: «¿le buscamos otro día?» would be noise).
+# * the patient holds no other confirmed appointment that starts later and no active
+#   queue turn (waiting, called or serving) today or later in any queue (a later visit
+#   is already planned: «¿le buscamos otro día?» would be noise; round-2 audit).
 _NO_SHOW_NOTICE_DUE = (
     """
 (
@@ -464,13 +469,13 @@ _NO_SHOW_NOTICE_DUE = (
               WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
             (SELECT norg.default_timezone FROM request_engine.organizations norg
               WHERE norg.id = r.organization_id),
-            'UTC'))::date
+            'America/Santo_Domingo'))::date
         = (clock_timestamp() AT TIME ZONE COALESCE(
             (SELECT nl.timezone FROM request_engine.locations nl
               WHERE nl.organization_id = r.organization_id AND nl.id = r.location_id),
             (SELECT norg.default_timezone FROM request_engine.organizations norg
               WHERE norg.id = r.organization_id),
-            'UTC'))::date
+            'America/Santo_Domingo'))::date
     AND NOT EXISTS (
         SELECT 1 FROM request_engine.queue_entries nq
          WHERE nq.organization_id = r.organization_id
@@ -485,6 +490,15 @@ _NO_SHOW_NOTICE_DUE = (
            AND nr.id <> r.id AND nr.status = 'confirmed'
            AND lower(nr.during) > clock_timestamp()
            AND nra.status IS DISTINCT FROM 'no_show'
+    )
+    AND NOT EXISTS (
+        SELECT 1 FROM request_engine.queue_entries nqa
+         WHERE nqa.organization_id = r.organization_id
+           AND nqa.subject_party_id = r.subject_party_id
+           AND nqa.status IN ('waiting', 'called', 'serving')
+           AND nqa.service_date >= (clock_timestamp() AT TIME ZONE
+                   request_engine.service_queue_timezone(nqa.organization_id,
+                                                         nqa.service_queue_id))::date
     )
     AND NOT """
     + _INSIDE_CLOSURE

@@ -297,7 +297,9 @@ Owner plan `atencion-autonoma` phases 2 and 3. Contracts:
 The queue counterpart `queue_turn_no_show` (`queue.entry_no_show.v1`, reply kind
 `queue_turn`) goes through the turn-notice intent like the other queue notices: once per
 turn, outside the per-turn cap, WhatsApp only, never on a closed day, never when the
-patient already has another active turn today or later.
+patient already has another active turn today or later or a confirmed appointment later
+(the appointment notice checks the same two things). A patient notice of an organization
+with no timezone at all is read in the platform default `America/Santo_Domingo`.
 
 Both «no vino» offers are re-checked right before the first send (`NoShowNoticeGuard`,
 Booking `PostgresNoShowNoticeGuard` and Queue `PostgresTurnNoShowGuard`, wired by
@@ -553,7 +555,7 @@ organization channel-policy purposes only):
 | purpose | inside the window |
 |---|---|
 | `follow_up_due`, `reservation_changed`, `reservation_cancelled` | always moved to the window end |
-| `queue_turn_no_show`, `appointment_no_show`, `slot_offer_available` (`expire`, migration 0063) | dropped: the task is cancelled with its pending dispatch actions, skip reason `quiet_hours_expired`, never sent (a same-day rebook offer after 21:00 is useless; Queue does not issue waitlist offers inside the window at all, Queue README) |
+| `queue_turn_no_show`, `appointment_no_show`, `slot_offer_available` (`expire`, migration 0063) | dropped: the task is cancelled with its pending dispatch actions, skip reason `quiet_hours_expired`, never sent, and the Outbox fact `communication.notice_dropped_in_quiet_hours.v1` is written (Queue withdraws a waitlist offer nobody was told about); a same-day rebook offer after 21:00 is useless, and Queue does not issue waitlist offers inside the window at all (Queue README) |
 | every other patient purpose (confirmation, reminder, attendance request, recovery, consent) | moved only when the window end is strictly before both `expires_at` and the appointment start (`render_context.start_at`); otherwise sent at the original time |
 
 A move schedules one new `dispatch_task` at the window end plus the task's anti-ban

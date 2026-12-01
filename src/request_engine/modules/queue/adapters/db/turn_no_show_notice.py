@@ -9,9 +9,9 @@ Due only while all of these hold, read after ``queue.mark_no_show`` committed:
 * the turn is still ``no_show`` and was not closed by the end-of-day close (that one runs
   the next day: «the same day» is over);
 * its service day is today in the queue's timezone;
-* the patient has no other active turn (waiting, called or serving) today or later: a
-  next visit is already in line, «¿le buscamos otro día?» would be noise (audit
-  2026-12-01);
+* the patient has no other active turn (waiting, called or serving) today or later and
+  no confirmed appointment that starts later: a next visit is already planned,
+  «¿le buscamos otro día?» would be noise (audit 2026-12-01, both modules in round 2);
 * nothing says the office was closed: no release fact of a closed day for the turn and no
   active ``unavailable`` exception of the queue's Location or professional overlapping the
   time between the call and now (a closed day is never followed by «no le vimos»).
@@ -64,6 +64,16 @@ _DUE_WHERE = """
               AND other.id <> e.id
               AND other.status IN ('waiting', 'called', 'serving')
               AND other.service_date >= e.service_date)
+       AND NOT EXISTS (
+           SELECT 1 FROM request_engine.reservations fr
+             LEFT JOIN request_engine.reservation_attendance fra
+               ON fra.organization_id = fr.organization_id AND fra.reservation_id = fr.id
+            WHERE fr.organization_id = e.organization_id
+              AND fr.subject_party_id = e.subject_party_id
+              AND fr.id IS DISTINCT FROM e.reservation_id
+              AND fr.status = 'confirmed'
+              AND lower(fr.during) > clock_timestamp()
+              AND fra.status IS DISTINCT FROM 'no_show')
        AND NOT EXISTS (
            SELECT 1 FROM request_engine.queue_entry_releases r
             WHERE r.organization_id = e.organization_id AND r.queue_entry_id = e.id)
