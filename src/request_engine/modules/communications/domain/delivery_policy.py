@@ -56,6 +56,9 @@ class ChannelPolicyPurpose(StrEnum):
     QUEUE_TURN_DAY_BEFORE = "queue_turn_day_before"
     QUEUE_SESSION_DELAYED = "queue_session_delayed"
     QUEUE_TURN_RELEASED = "queue_turn_released"
+    # Owner decision 2026-11-30 (migration 0062): one same-day rebook offer after «no vino».
+    QUEUE_TURN_NO_SHOW = "queue_turn_no_show"
+    APPOINTMENT_NO_SHOW = "appointment_no_show"
     # Payment reminders (migration 0036, design cobros §5).
     PAYMENT_DUE_SOON = "payment_due_soon"
     PAYMENT_DUE_TODAY = "payment_due_today"

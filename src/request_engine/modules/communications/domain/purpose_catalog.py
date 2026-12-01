@@ -515,6 +515,39 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
         ),
         default_channels=_WHATSAPP,
     ),
+    # Owner decision 2026-11-30: one blame-free message the same day after «no vino»,
+    # offering another day (never on a closed day, never twice for the same visit). The
+    # reply is linked to the turn / appointment so the assistant offers the days with room.
+    _spec(
+        "queue_turn_no_show",
+        _T,
+        45,
+        "The desk marked the called turn as «no vino»; one message the same day offers "
+        "another day (never on a closed day, once per turn).",
+        _schema(
+            {
+                **_QUEUE,
+                "queue_session_id": _NUUID,
+                "session_display_name": _NSTR,
+            },
+            (*_QUEUE_REQUIRED, "ticket_number", "service_date"),
+        ),
+        reply=ReplyKind.QUEUE_TURN,
+        default_channels=_WHATSAPP,
+    ),
+    _spec(
+        "appointment_no_show",
+        _T,
+        45,
+        "The appointment was recorded as a no-show; one message the same day offers another "
+        "date (never inside a closed day, once per appointment).",
+        _schema(
+            {**_PATIENT_NOTICE, "revision": _INT, "start_at": _INSTANT, "end_at": _INSTANT},
+            ("reservation_id", "start_at"),
+        ),
+        reply=_RES,
+        default_channels=_WHATSAPP,
+    ),
     _spec(
         "payment_due_soon",
         _B,

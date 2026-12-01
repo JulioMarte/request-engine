@@ -291,6 +291,11 @@ Owner plan `atencion-autonoma` phases 2 and 3. Contracts:
 | `reservation_changed` | `reservation_changed.day_closed` | `catalog.location_closed.v1` / `booking.resource_unavailable.v1`, one per confirmed future Reservation the closed range covers |
 | `reservation_cancelled` | `reservation_cancelled` | `reservation.cancelled.v1` with `initiated_by = business` |
 | `follow_up_due` | `follow_up_due` | `reservation.checked_in.v1` / `service_session.completed.v1` when the service has `follow_up_after_days` |
+| `appointment_no_show` | `appointment_no_show` | `reservation.no_show_recorded.v1`, only when Booking says the no-show is today and outside a closure in force; one per appointment (`reservation:{id}:no-show:v1`), WhatsApp unless an organization row orders channels, expires at the end of the appointment's local day (owner decision 2026-11-30) |
+
+The queue counterpart `queue_turn_no_show` (`queue.entry_no_show.v1`, reply kind
+`queue_turn`) goes through the turn-notice intent like the other queue notices: once per
+turn, outside the per-turn cap, WhatsApp only, never on a closed day.
 
 **Who is the patient.** Booking records `initiated_by` in the lifecycle Outbox fact,
 in the same transaction as the change, from the authority that admitted the command
@@ -552,7 +557,7 @@ dedupe keys stay stable and nothing is scheduled twice.
 | send | dispatch instant |
 |---|---|
 | quiet-hours release (any patient purpose) | window end + 0-45 min |
-| `reservation_changed.rescheduled`, `reservation_cancelled` (business) | creation + 0-2 min |
+| `reservation_changed.rescheduled`, `reservation_cancelled` (business), `appointment_no_show` | creation + 0-2 min |
 | `reservation_changed.day_closed` (one closure, many patients) | creation + 0-20 min |
 | `follow_up_due` | max(due, now) + 0-60 min |
 | `appointment_reminder`, `attendance_confirmation_request` | planned - 0-15 min, never before creation, never later than planned |

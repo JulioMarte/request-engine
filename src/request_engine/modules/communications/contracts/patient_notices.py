@@ -8,7 +8,10 @@ Purposes (closed vocabulary, organization channel policy per purpose):
 * ``reservation_cancelled`` - the business cancelled it (template
   ``reservation_cancelled``);
 * ``follow_up_due`` - the per-service follow-up recall fell due after an attended
-  visit (template ``follow_up_due``).
+  visit (template ``follow_up_due``);
+* ``appointment_no_show`` - the appointment was recorded as a no-show today: one
+  blame-free offer of another date, WhatsApp unless the organization orders otherwise
+  (template ``appointment_no_show``, owner decision 2026-11-30).
 
 Changes made by the patient side never reach this port: the caller filters by the
 lifecycle event's ``initiated_by`` before calling it.
@@ -65,6 +68,11 @@ class PatientNoticePort(Protocol):
         self, affected: tuple[ReservationNotice, ...], *, closure: ClosureNotice
     ) -> None:
         """One notice per subject for every Reservation the closure covers."""
+        ...
+
+    async def notify_no_show(self, notice: ReservationNotice) -> None:
+        """One same-day ``appointment_no_show`` rebook offer per appointment (owner
+        decision 2026-11-30). The caller passes only a notice Booking says is due."""
         ...
 
     async def withdraw_closed_time_reminders(self, affected: tuple[ReservationNotice, ...]) -> None:

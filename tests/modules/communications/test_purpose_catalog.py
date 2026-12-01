@@ -60,6 +60,9 @@ _PRE_N0_PURPOSES = {
     "queue_turn_day_before",
     "queue_session_delayed",
     "queue_turn_released",
+    # Owner decision 2026-11-30 (migration 0062): one same-day rebook offer after «no vino».
+    "queue_turn_no_show",
+    "appointment_no_show",
 }
 
 

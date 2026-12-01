@@ -322,6 +322,50 @@ class PostgresReservationNoticeReader:
             has_later_reservation=cast(bool, row["has_later_reservation"]),
         )
 
+    async def get_no_show_notice(
+        self, organization_id: UUID, reservation_id: UUID
+    ) -> ReservationNotice | None:
+        async with tenant_transaction(self._session_factory, organization_id) as session:
+            row = (
+                (
+                    await session.execute(
+                        text(
+                            _NOTICE_SELECT
+                            + """
+                            JOIN request_engine.reservation_attendance ra
+                              ON ra.organization_id = r.organization_id
+                             AND ra.reservation_id = r.id
+                            WHERE r.organization_id = :organization_id
+                              AND r.id = :reservation_id
+                              AND r.status = 'confirmed' AND ra.status = 'no_show'
+                              AND (lower(r.during) AT TIME ZONE
+                                       COALESCE(l.timezone, org.default_timezone, 'UTC'))::date
+                                  = (clock_timestamp() AT TIME ZONE
+                                       COALESCE(l.timezone, org.default_timezone, 'UTC'))::date
+                              AND NOT """
+                            + _INSIDE_CLOSURE
+                        ),
+                        {"organization_id": organization_id, "reservation_id": reservation_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            return None
+        try:
+            return _notice(organization_id, row)
+        except BookingConfigurationError:
+            logger.warning(
+                "no_show_notice_skipped",
+                extra={
+                    "organization_id": str(organization_id),
+                    "reservation_id": str(reservation_id),
+                    "code": "booking_policy_invalid",
+                },
+            )
+            return None
+
     async def reservation_for_queue_entry(
         self, organization_id: UUID, queue_entry_id: UUID
     ) -> UUID | None:
