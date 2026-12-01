@@ -72,6 +72,9 @@ class QueueTicket:
     # ... or when the likely call is this many minutes away, whichever comes first (policy
     # approaching_lead_minutes, 60 by default: «le escribo más o menos una hora antes»).
     approaching_lead_minutes: int = 60
+    # What happens to a turn not there when called (policy missed_turn, «keep_place» by
+    # default): the assistant tells «llego tarde» the rule of HIS queue (audit 2026-12-01).
+    missed_turn: str = "keep_place"
     # Waiting-room screen (2026-11-26): the queue's letter(s) and the code the room shows
     # («B7»; the bare number without a letter), also for «van por el B6».
     display_code: str | None = None

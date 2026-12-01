@@ -136,6 +136,14 @@ class QueueTicketView(BaseModel):
             "(queue policy approaching_lead_minutes)."
         ),
     )
+    missed_turn: Literal["keep_place", "lose_place"] = Field(
+        default="keep_place",
+        description=(
+            "The rule of this turn's own queue (policy missed_turn) when the client is not "
+            "there when called: keep_place = the turn keeps its place and goes in on "
+            "arrival; lose_place = the turn is lost. Read-only, for «llego tarde»."
+        ),
+    )
     ticket_code: str | None = Field(
         default=None,
         description=(
@@ -194,6 +202,7 @@ class QueueTicketView(BaseModel):
             reported_start_at=item.reported_start_at,
             approaching_ahead=item.approaching_ahead,
             approaching_lead_minutes=item.approaching_lead_minutes,
+            missed_turn=item.missed_turn,  # type: ignore[arg-type]
             ticket_code=item.ticket_code,
             now_serving_code=item.now_serving_code,
         )

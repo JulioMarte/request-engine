@@ -651,3 +651,42 @@ async def test_appointment_whose_hour_came_goes_first_and_arrival_is_attendance(
         "AND owner_module = 'booking' AND status = 'pending'",
         (reservation,),
     ).fetchone() == (0,)
+
+
+@pytest.mark.asyncio
+async def test_ticket_tells_the_client_his_own_queue_missed_turn_rule(
+    e2e_admin_conn: PgConnection, e2e_session_factory: SessionFactory
+) -> None:
+    """Audit 2026-12-01: «llego tarde» is answered with the rule of HIS queue. The
+    assistant cannot read the operator policy (queue.read_configuration), so the ticket it
+    reads (queue_tickets_list_mine) carries missed_turn. Defects: the field missing, a
+    hardcoded value, or another queue's rule."""
+
+    sandbox, actors = turn_world(e2e_admin_conn, "turns-missed-rule")
+    org, queue = sandbox.organization_id, sandbox.queue_id
+    juan = turn_party(e2e_admin_conn, org, "Juan", JUAN)
+    async with client_with_actors(e2e_session_factory, actors) as client:
+        await remote_join(client, queue, juan, JUAN)
+        # The assistant has no operator read of the policy itself.
+        denied = await client.get(f"/v1/queues/{queue}/policy", headers=turn_headers())
+        assert denied.status_code == 403
+        (ticket,) = await mine_tickets(client, JUAN)
+        assert ticket["missed_turn"] == "keep_place"  # the owner default
+
+        current = await client.get(
+            f"/v1/queues/{queue}/policy", headers=turn_headers(token="staff")
+        )
+        assert current.status_code == 200, current.text
+        body = {
+            key: value
+            for key, value in current.json().items()
+            if key not in {"revision", "queue_id", "configured"}
+        }
+        stored = await client.put(
+            f"/v1/queues/{queue}/policy",
+            json={**body, "missed_turn": "lose_place", "expected_revision": 0},
+            headers=turn_headers(token="staff", key=True),
+        )
+        assert stored.status_code == 200, stored.text
+        (ticket,) = await mine_tickets(client, JUAN)
+        assert ticket["missed_turn"] == "lose_place"

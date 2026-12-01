@@ -191,6 +191,7 @@ async def build_ticket(
         reported_start_at=start.reported_start_at if start.delayed else None,
         approaching_ahead=policy.approaching_ahead_present,
         approaching_lead_minutes=policy.approaching_lead_minutes,
+        missed_turn=policy.missed_turn.value,
         display_code=display_code,
         ticket_code=ticket_code(display_code, int(row["ticket_number"])),
         now_serving_code=ticket_code(display_code, serving) if serving is not None else None,

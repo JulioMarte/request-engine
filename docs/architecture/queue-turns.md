@@ -92,6 +92,12 @@ the professional never waits for someone at home.
 | `queue_entry_return_to_waiting` | POST `/v1/queue-entries/{id}/return-to-waiting` (a called patient not at the desk; `keep_place` / `next` / `end`, F7g) | `queue.return_to_waiting` |
 | `queue_leave` | POST `/v1/queues/{id}/entries/{entry}/leave` (header) | `queue.leave` |
 
+The ticket the client and the assistant read (`QueueTicketView`, from `queue_ticket_status`
+and `queue_tickets_list_mine`) also carries read-only rules of the turn's own queue:
+`approaching_ahead`, `approaching_lead_minutes` and `missed_turn` (`keep_place` |
+`lose_place`, audit 2026-12-01: the assistant tells «llego tarde» that rule without the
+operator-only `queue.read_configuration`). No new authority or operation.
+
 With `X-RE-Inbound-Contact` the subject must be the Party that currently possesses the
 sender's own number (`lock_inbound_contact_party_authority` accepts `queue.join` and
 `queue.manage` for the holder only, and since F7g `queue.recall_hold` /
