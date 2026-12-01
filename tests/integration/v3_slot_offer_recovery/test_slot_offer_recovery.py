@@ -116,6 +116,13 @@ def _fixture(conn: PgConnection) -> SlotRecoveryFixture:
         """,
         (organization_id, f"main-{suffix}"),
     )
+    # Waitlist offers wait for the end of the patient quiet hours (audit 2026-12-01); this
+    # world proves offer mechanics at any hour the suite runs, so its window is off.
+    conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, revision) VALUES (%s, false, '21:00', '07:00', 1)",
+        (organization_id,),
+    )
     offering_id = _uuid_row(
         conn,
         """

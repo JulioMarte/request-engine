@@ -415,8 +415,8 @@
       ],
       "replyable": false,
       "reply_kind": null,
-      "quiet_hours": "shift",
-      "description": "A waitlisted patient is offered a freed time.",
+      "quiet_hours": "expire",
+      "description": "A waitlisted patient is offered a freed time (never inside quiet hours: Queue issues it at the window end when still worth it).",
       "render_context_schema": {
         "type": "object",
         "additionalProperties": true,
@@ -446,6 +446,12 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }
@@ -2361,8 +2367,8 @@
       ],
       "replyable": true,
       "reply_kind": "queue_turn",
-      "quiet_hours": "shift",
-      "description": "The desk marked the called turn as «no vino»; one message the same day offers another day (never on a closed day, once per turn).",
+      "quiet_hours": "expire",
+      "description": "The desk marked the called turn as «no vino»; one message the same day offers another day (never on a closed day, never inside quiet hours, once per turn).",
       "render_context_schema": {
         "type": "object",
         "additionalProperties": true,
@@ -2493,8 +2499,8 @@
       ],
       "replyable": true,
       "reply_kind": "reservation",
-      "quiet_hours": "shift",
-      "description": "The appointment was recorded as a no-show; one message the same day offers another date (never inside a closed day, once per appointment).",
+      "quiet_hours": "expire",
+      "description": "The appointment was recorded as a no-show; one message the same day offers another date (never inside a closed day, never inside quiet hours, once per appointment).",
       "render_context_schema": {
         "type": "object",
         "additionalProperties": true,

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -52,8 +52,10 @@ from request_engine.modules.communications.contracts.delivery import (
 )
 from request_engine.modules.communications.contracts.patient_notices import (
     FollowUpRecallGuard,
+    NoShowNoticeGuard,
 )
 from request_engine.modules.communications.domain.delivery_policy import parse_delivery_policy
+from request_engine.modules.communications.domain.quiet_hours import QuietHoursDecision
 from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -156,6 +158,7 @@ async def prepare_dispatch(
     communication_task_id: UUID,
     configured_provider_keys: Collection[str] = (),
     follow_up_guard: FollowUpRecallGuard | None = None,
+    no_show_guards: Mapping[str, NoShowNoticeGuard] | None = None,
 ) -> PreparedDeliveryWork:
     """Resolve the next dispatch work item for a live communication task.
 
@@ -204,6 +207,23 @@ async def prepare_dispatch(
         # recall; cancel it instead.
         await cancel_pending_tasks(session, organization_id, (communication_task_id,))
         return _skip_work(communication_task_id, "follow_up_superseded")
+    no_show_guard = (no_show_guards or {}).get(cast(str, task["purpose"]))
+    if (
+        latest is None
+        and no_show_guard is not None
+        and task_status == "pending"
+        and task["source_id"] is not None
+        and not await no_show_guard.no_show_notice_still_due(
+            session,
+            organization_id=organization_id,
+            source_id=cast(UUID, task["source_id"]),
+        )
+    ):
+        # Audit 2026-12-01: the «no vino» offer is re-checked at send time; a visit no
+        # longer a no-show today, now inside a closure, or followed by another planned
+        # visit is never told «¿le buscamos otro día?».
+        await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+        return _skip_work(communication_task_id, "no_show_superseded")
     if latest is not None:
         latest_status = cast(str, latest["status"])
         if latest_status in {"attempting", "accepted", "ambiguous"}:
@@ -228,10 +248,13 @@ async def prepare_dispatch(
                 communication_task_id, cast(UUID, latest["id"]), "retry_already_scheduled"
             )
 
-    if await defer_for_quiet_hours(
+    quiet = await defer_for_quiet_hours(
         session, organization_id=organization_id, task=task, db_now=db_now
-    ):
+    )
+    if quiet is QuietHoursDecision.DEFERRED:
         return _skip_work(communication_task_id, "quiet_hours_deferred")
+    if quiet is QuietHoursDecision.EXPIRED:
+        return _skip_work(communication_task_id, "quiet_hours_expired")
 
     policy = await resolve_task_delivery_policy(session, organization_id=organization_id, task=task)
     # Recipient preferences (N2): a refused category cancels a task never attempted; a

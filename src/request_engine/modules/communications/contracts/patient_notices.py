@@ -110,6 +110,23 @@ class FollowUpRecallGuard(Protocol):
         ...
 
 
+class NoShowNoticeGuard(Protocol):
+    """Dispatch-time re-check of a «no vino» rebook offer (Communications-owned port,
+    audit 2026-12-01): ``appointment_no_show`` (Booking implements it) and
+    ``queue_turn_no_show`` (Queue implements it); bootstrap wires one per purpose.
+
+    Runs inside the dispatching Communications transaction before the first attempt.
+    """
+
+    async def no_show_notice_still_due(
+        self, transaction: object, *, organization_id: UUID, source_id: UUID
+    ) -> bool:
+        """False when the visit is no longer a no-show today (cancelled, moved, checked
+        in), a closure now covers it, or another visit is already planned: the offer is
+        cancelled instead of sent."""
+        ...
+
+
 class AppointmentStepGuard(Protocol):
     """Fire-time re-check of an appointment notification step (Communications-owned
     port, N1): Booking implements it (``PostgresAppointmentStepGuard``) and bootstrap

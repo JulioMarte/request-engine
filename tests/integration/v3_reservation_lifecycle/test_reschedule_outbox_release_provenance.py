@@ -257,6 +257,13 @@ async def test_delayed_reschedule_events_recover_their_own_historical_slots(
         """,
         (f"release-provenance-{suffix}", f"Release provenance {suffix}"),
     )
+    # Waitlist offers wait for the end of the patient quiet hours (audit 2026-12-01); this
+    # world proves offer mechanics at any hour the suite runs, so its window is off.
+    admin_conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, revision) VALUES (%s, false, '21:00', '07:00', 1)",
+        (organization_id,),
+    )
     principal_id = _uuid_row(
         admin_conn,
         """

@@ -383,3 +383,37 @@ async def test_switched_off_window_and_unknown_clock_do_not_defer(
     work = await _prepare(command_session_factory, off_world, task_id)
     assert work.kind is DeliveryWorkKind.SEND
     assert _decision_and_actions(admin_conn, task_id)[0] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("purpose", ["queue_turn_no_show", "appointment_no_show"])
+async def test_no_show_offer_inside_the_window_is_dropped_never_sent(
+    admin_conn: PgConnection, command_session_factory: SessionFactory, purpose: str
+) -> None:
+    """Audit 2026-12-01 (INV-NO-SHOW-REBOOK-001): a «no vino» offer whose send falls inside
+    the quiet window is cancelled, never sent and never moved to the next morning, even
+    with a deadline that the old ``shift`` rule kept it for (end of the local day).
+    Defect: a delivery attempt, a dispatch scheduled for the window end, or a task left
+    pending."""
+
+    world = _world(admin_conn)
+    await _window_around_now(admin_conn, command_session_factory, world)
+    now = _db_now(admin_conn)
+    task_id = _task(
+        admin_conn,
+        world,
+        purpose=purpose,
+        render_context={"timezone": SD, "start_at": (now - timedelta(hours=1)).isoformat()},
+        expires_at=now + timedelta(minutes=50),
+    )
+    work = await _prepare(command_session_factory, world, task_id)
+    assert (work.kind, work.skip_reason) == (DeliveryWorkKind.SKIP, "quiet_hours_expired")
+    assert _decision_and_actions(admin_conn, task_id) == ("expired_in_quiet_hours", [], 0)
+    status = admin_conn.execute(
+        "SELECT status FROM request_engine.communication_tasks WHERE id = %s", (task_id,)
+    ).fetchone()
+    assert status == ("cancelled",)
+    # A repeated prepare (a stale dispatch action) sends nothing either.
+    again = await _prepare(command_session_factory, world, task_id)
+    assert again.kind is DeliveryWorkKind.SKIP
+    assert _decision_and_actions(admin_conn, task_id)[2] == 0

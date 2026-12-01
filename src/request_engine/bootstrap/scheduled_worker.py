@@ -43,6 +43,10 @@ from request_engine.modules.operational_recovery.adapters.worker.scheduled_asses
     REASSESS_ACTION_VERSION,
     RecoveryAssessmentScheduledHandler,
 )
+from request_engine.modules.queue.adapters.db.slot_offer_quiet_hours import (
+    OFFER_AFTER_QUIET_HOURS_ACTION_TYPE,
+    OFFER_AFTER_QUIET_HOURS_ACTION_VERSION,
+)
 from request_engine.modules.queue.adapters.worker.slot_offer_expiry import (
     SLOT_OFFER_EXPIRY_ACTION_TYPE,
     SLOT_OFFER_EXPIRY_ACTION_VERSION,
@@ -79,6 +83,11 @@ def build_scheduled_action_router(
             SLOT_OFFER_EXPIRY_ACTION_TYPE,
             SLOT_OFFER_EXPIRY_ACTION_VERSION,
         ): slot_offer_expiry.handle,
+        (
+            "queue",
+            OFFER_AFTER_QUIET_HOURS_ACTION_TYPE,
+            OFFER_AFTER_QUIET_HOURS_ACTION_VERSION,
+        ): slot_offer_expiry.handle_offer_after_quiet_hours,
         ("communications", REMINDER_ACTION_TYPE, REMINDER_ACTION_VERSION): (
             reminder_occurrences.materialize
         ),

@@ -26,7 +26,8 @@ Fields describe TODAY's behavior (no behavior change in N0):
   (the queue turn, ADR 0030) or ``None``.
 * ``quiet_hours``: ``always_shift`` (always moved to the window end), ``shift`` (moved
   only when the window end is before ``expires_at`` and the appointment start, else
-  kept), ``expire`` (reserved: drop instead of shifting; no purpose uses it yet).
+  kept), ``expire`` (dropped inside the window, never sent: the same-day «no vino»
+  offers and the waitlist offer, migration 0063, audit 2026-12-01).
 * ``render_context``: JSON Schema of the variables the engine writes in the task's
   ``render_context`` (``additionalProperties`` stays open: older tasks may lack keys
   that were added later and producers may add keys; channels treats missing as null).
@@ -261,6 +262,7 @@ _T = PurposeCategory.TRANSACTIONAL
 _R = PurposeCategory.REMINDERS
 _B = PurposeCategory.BILLING
 _ALWAYS = QuietHoursBehavior.ALWAYS_SHIFT
+_EXPIRE = QuietHoursBehavior.EXPIRE
 _RES = ReplyKind.RESERVATION
 _LIFECYCLE_REQUIRED = ("reservation_id", "start_at", "end_at")
 _QUEUE_REQUIRED = ("queue_id", "queue_entry_id")
@@ -308,7 +310,8 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
         "slot_offer_available",
         _T,
         40,
-        "A waitlisted patient is offered a freed time.",
+        "A waitlisted patient is offered a freed time (never inside quiet hours: Queue "
+        "issues it at the window end when still worth it).",
         _schema(
             {
                 "slot_offer_id": _UUID,
@@ -316,9 +319,11 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
                 "start_at": _INSTANT,
                 "end_at": _INSTANT,
                 "expires_at": _INSTANT,
+                "timezone": _NSTR,
             },
             ("slot_offer_id", "start_at", "end_at", "expires_at"),
         ),
+        quiet=_EXPIRE,
     ),
     _spec(
         "operational_recovery_impact",
@@ -518,12 +523,13 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
     # Owner decision 2026-11-30: one blame-free message the same day after «no vino»,
     # offering another day (never on a closed day, never twice for the same visit). The
     # reply is linked to the turn / appointment so the assistant offers the days with room.
+    # Never inside quiet hours (``expire``, migration 0063): after 21:00 it is useless.
     _spec(
         "queue_turn_no_show",
         _T,
         45,
         "The desk marked the called turn as «no vino»; one message the same day offers "
-        "another day (never on a closed day, once per turn).",
+        "another day (never on a closed day, never inside quiet hours, once per turn).",
         _schema(
             {
                 **_QUEUE,
@@ -533,6 +539,7 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
             (*_QUEUE_REQUIRED, "ticket_number", "service_date"),
         ),
         reply=ReplyKind.QUEUE_TURN,
+        quiet=_EXPIRE,
         default_channels=_WHATSAPP,
     ),
     _spec(
@@ -540,12 +547,13 @@ PURPOSE_CATALOG: Final[tuple[PurposeSpec, ...]] = (
         _T,
         45,
         "The appointment was recorded as a no-show; one message the same day offers another "
-        "date (never inside a closed day, once per appointment).",
+        "date (never inside a closed day, never inside quiet hours, once per appointment).",
         _schema(
             {**_PATIENT_NOTICE, "revision": _INT, "start_at": _INSTANT, "end_at": _INSTANT},
             ("reservation_id", "start_at"),
         ),
         reply=_RES,
+        quiet=_EXPIRE,
         default_channels=_WHATSAPP,
     ),
     _spec(

@@ -76,8 +76,13 @@ def test_derived_sets_keep_the_behavior_they_had_before_the_catalog() -> None:
         "reservation_cancelled",
     }
     assert set(PAYMENT_PURPOSES) == {"payment_due_soon", "payment_due_today", "payment_overdue"}
-    # ``expire`` is reserved: no purpose may use it until dispatch implements it.
-    assert not EXPIRE_IN_QUIET_HOURS_PURPOSE_KEYS
+    # ``expire`` (dropped inside quiet hours, never sent; migration 0063, audit
+    # 2026-12-01): the same-day «no vino» offers and the waitlist offer, nothing else.
+    assert set(EXPIRE_IN_QUIET_HOURS_PURPOSE_KEYS) == {
+        "queue_turn_no_show",
+        "appointment_no_show",
+        "slot_offer_available",
+    }
 
 
 def test_committed_channels_contract_is_generated_from_the_catalog() -> None:

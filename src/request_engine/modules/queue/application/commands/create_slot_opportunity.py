@@ -17,6 +17,9 @@ class CreateSlotOpportunityCommand:
     idempotency_key: str
     location_id: UUID | None = None
     source_reservation_id: UUID | None = None
+    # The service's ``slot_recovery.minimum_lead_minutes``: a deferred offer (quiet
+    # hours) is issued only while its window still ends this long before the start.
+    minimum_lead_minutes: int = 0
 
 
 class CreateSlotOpportunityExecutor(Protocol):
@@ -34,4 +37,6 @@ async def create_slot_opportunity(
         raise ValueError("idempotency_key is required")
     if command.end_at <= command.start_at:
         raise ValueError("end_at must be after start_at")
+    if command.minimum_lead_minutes < 0:
+        raise ValueError("minimum_lead_minutes must not be negative")
     return await executor.create_slot_opportunity(command)

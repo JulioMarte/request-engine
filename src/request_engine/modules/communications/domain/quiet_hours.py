@@ -6,6 +6,9 @@ inside the window is moved to the window's end, subject to the purpose rule:
 
 * ``ALWAYS_SHIFT_PURPOSES`` (follow-up recall, business change / cancellation notices)
   are always moved;
+* ``EXPIRE_PURPOSES`` (the same-day «no vino» offers and the waitlist offer, audit
+  2026-12-01) are never sent inside the window: the send is dropped
+  (``expired_in_quiet_hours``) instead of moved or kept;
 * every other patient purpose is moved only when the window end is still strictly
   before both the task's ``expires_at`` and the appointment start; otherwise it is sent
   at its original time (a late reminder is worse than one at night) and the decision is
@@ -30,6 +33,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from request_engine.modules.communications.domain.purpose_catalog import (
     ALWAYS_SHIFT_PURPOSE_KEYS,
     CATALOG_PURPOSE_KEYS,
+    EXPIRE_IN_QUIET_HOURS_PURPOSE_KEYS,
 )
 from request_engine.modules.communications.domain.send_spreading import (
     QUIET_HOURS_RELEASE_SPREAD,
@@ -41,6 +45,7 @@ DEFAULT_QUIET_END = time(7, 0)
 
 # Both read from the notification purpose catalog (``quiet_hours`` field).
 ALWAYS_SHIFT_PURPOSES = ALWAYS_SHIFT_PURPOSE_KEYS
+EXPIRE_PURPOSES = EXPIRE_IN_QUIET_HOURS_PURPOSE_KEYS
 # Patient-facing purposes = every catalog purpose.
 PATIENT_PURPOSES = CATALOG_PURPOSE_KEYS
 
@@ -48,6 +53,7 @@ PATIENT_PURPOSES = CATALOG_PURPOSE_KEYS
 class QuietHoursDecision(StrEnum):
     DEFERRED = "deferred_to_window_end"
     KEPT_FOR_DEADLINE = "kept_for_deadline"
+    EXPIRED = "expired_in_quiet_hours"
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +71,8 @@ class QuietWindow:
 @dataclass(frozen=True, slots=True)
 class QuietHoursOutcome:
     decision: QuietHoursDecision
-    # When to send: the spread release instant (deferred) or ``now`` (kept).
+    # When to send: the spread release instant (deferred) or ``now`` (kept / expired:
+    # never sent).
     dispatch_at: datetime
     # End of the quiet window ``now`` falls in.
     window_end: datetime
@@ -118,6 +125,8 @@ def decide_quiet_hours(
     window_end = window_end_if_inside(now, window, timezone)
     if window_end is None:
         return None
+    if purpose in EXPIRE_PURPOSES:
+        return QuietHoursOutcome(QuietHoursDecision.EXPIRED, now, window_end)
     deadlines = [value for value in (expires_at, appointment_start) if value is not None]
     if purpose in ALWAYS_SHIFT_PURPOSES or all(window_end < deadline for deadline in deadlines):
         release_at = spread_later(

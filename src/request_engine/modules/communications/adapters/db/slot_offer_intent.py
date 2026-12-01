@@ -10,8 +10,16 @@ from request_engine.modules.communications.adapters.db.organization_channel_poli
     ensure_purpose_enabled,
     read_purpose_row,
 )
+from request_engine.modules.communications.adapters.db.quiet_hours_store import (
+    current_quiet_hours,
+)
 from request_engine.modules.communications.domain.delivery_policy import (
     patient_transactional_channel_policy,
+)
+from request_engine.modules.communications.domain.quiet_hours import (
+    QuietWindow,
+    valid_timezone,
+    window_end_if_inside,
 )
 
 
@@ -31,6 +39,27 @@ class PostgresSlotOfferNotificationIntent:
         )
         return row is None or row["enabled"] is True
 
+    async def slot_offer_quiet_window_end(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+        timezone: str | None,
+        at: datetime,
+    ) -> datetime | None:
+        """Same clock as the dispatch-time rule: the slot's timezone, else the one the
+        organization configured for its quiet hours; none known -> never guessed."""
+
+        setting = await current_quiet_hours(_session(transaction), organization_id)
+        if not setting.enabled:
+            return None
+        zone = timezone if timezone is not None and valid_timezone(timezone) else None
+        if zone is None and setting.timezone is not None and valid_timezone(setting.timezone):
+            zone = setting.timezone
+        if zone is None:
+            return None
+        return window_end_if_inside(at, QuietWindow(setting.local_start, setting.local_end), zone)
+
     async def create_slot_offer_notification(
         self,
         transaction: object,
@@ -42,6 +71,7 @@ class PostgresSlotOfferNotificationIntent:
         start_at: datetime,
         end_at: datetime,
         expires_at: datetime,
+        timezone: str | None = None,
     ) -> UUID:
         session = _session(transaction)
         await ensure_purpose_enabled(
@@ -58,6 +88,10 @@ class PostgresSlotOfferNotificationIntent:
             "end_at": end_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
+        if timezone is not None:
+            # The slot's local clock, so the dispatch-time quiet-hours rule (``expire``)
+            # judges the send by the same window Queue used to issue the offer.
+            render_context["timezone"] = timezone
         task_id = (
             await session.execute(
                 text(

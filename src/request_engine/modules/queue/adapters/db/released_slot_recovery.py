@@ -69,6 +69,7 @@ class PostgresReleasedSlotRecovery:
                 idempotency_key=f"reservation-release:{source_event_id}",
                 location_id=slot.location_id,
                 source_reservation_id=slot.reservation_id,
+                minimum_lead_minutes=slot.minimum_lead_minutes,
             ),
         )
         expires_at = min(

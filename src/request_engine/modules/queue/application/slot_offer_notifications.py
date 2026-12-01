@@ -23,6 +23,19 @@ class SlotOfferNotificationPort(Protocol):
         """
         ...
 
+    async def slot_offer_quiet_window_end(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+        timezone: str | None,
+        at: datetime,
+    ) -> datetime | None:
+        """The end of the organization's patient quiet window when ``at`` falls inside it
+        (``timezone`` is the slot's local clock), else None. An offer is never sent
+        inside the window (audit 2026-12-01): the caller defers or skips it."""
+        ...
+
     async def create_slot_offer_notification(
         self,
         transaction: object,
@@ -34,6 +47,7 @@ class SlotOfferNotificationPort(Protocol):
         start_at: datetime,
         end_at: datetime,
         expires_at: datetime,
+        timezone: str | None = None,
     ) -> UUID: ...
 
     async def cancel_slot_offer_notification(

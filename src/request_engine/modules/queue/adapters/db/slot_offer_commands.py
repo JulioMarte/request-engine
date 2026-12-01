@@ -15,6 +15,11 @@ from request_engine.modules.booking.contracts.slot_offer_capacity import (
     SlotOfferCapacityPort,
     SlotOfferCapacityUnavailable,
 )
+from request_engine.modules.queue.adapters.db.slot_offer_quiet_hours import (
+    defer_offer_past_quiet_hours,
+    offer_window,
+    slot_timezone,
+)
 from request_engine.modules.queue.adapters.db.subject_authority import require_subject_authority
 from request_engine.modules.queue.application.authority import MANAGE_WAITLIST_SCOPE
 from request_engine.modules.queue.application.commands.accept_slot_offer import (
@@ -28,6 +33,9 @@ from request_engine.modules.queue.application.commands.expire_slot_offer import 
 )
 from request_engine.modules.queue.application.commands.offer_next_waitlist_candidate import (
     OfferNextWaitlistCandidateCommand,
+)
+from request_engine.modules.queue.application.commands.offer_slot_after_quiet_hours import (
+    OfferSlotAfterQuietHoursCommand,
 )
 from request_engine.modules.queue.application.errors import (
     SlotOfferExpired,
@@ -46,6 +54,7 @@ from request_engine.modules.queue.contracts.waitlist import (
     SlotOfferResolution,
     SlotOfferStatus,
 )
+from request_engine.modules.queue.domain.slot_offer_quiet_hours import MINIMUM_OFFER_WINDOW
 from request_engine.platform.audit.postgres import append_audit
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.idempotency.postgres import (
@@ -128,6 +137,72 @@ class PostgresSlotOfferCommands:
                 requested_expires_at=command.offer_expires_at,
                 idempotency_id=idempotency_id,
             )
+            await complete_idempotency(
+                session,
+                idempotency_id,
+                {"offer": _offer_to_json(offer) if offer is not None else None},
+            )
+            return offer
+
+    async def offer_slot_after_quiet_hours(
+        self,
+        command: OfferSlotAfterQuietHoursCommand,
+    ) -> SlotOffer | None:
+        """The deferred offer at the end of the quiet window: fenced by the ScheduledAction
+        claim, then the same lock order as every offer (opportunity row first). A filled,
+        closed or already offered opportunity issues nothing new; if the window was moved
+        and ``now`` is again inside it, the rule defers (or drops) once more."""
+
+        fingerprint = command_fingerprint(
+            "waitlist.offer_after_quiet_hours",
+            {
+                "slot_opportunity_id": command.slot_opportunity_id,
+                "offer_window_seconds": command.offer_window_seconds,
+            },
+        )
+        async with tenant_transaction(self._session_factory, command.organization_id) as session:
+            if not await lock_action_claim(
+                session,
+                action_id=command.scheduled_action_id,
+                claim_token=command.scheduled_action_claim_token,
+            ):
+                raise LeaseLostWorkError("slot_offer_quiet_hours_authoritative_fence_lost")
+            idempotency_id, replay = await acquire_idempotency(
+                session,
+                organization_id=command.organization_id,
+                principal_id=command.principal_id,
+                capability="waitlist.offer_next_candidate",
+                idempotency_key=command.idempotency_key,
+                fingerprint=fingerprint,
+            )
+            if replay is not None:
+                raw = cast(dict[str, object] | None, replay.get("offer"))
+                return _offer_from_json(raw) if raw is not None else None
+
+            opportunity = await _lock_opportunity(
+                session, command.organization_id, command.slot_opportunity_id
+            )
+            offer: SlotOffer | None = None
+            if cast(str, opportunity["status"]) == "open":
+                existing = await _active_offer_for_opportunity(
+                    session, command.organization_id, command.slot_opportunity_id
+                )
+                if existing is not None:
+                    offer = _offer_from_row(existing)
+                else:
+                    db_now = cast(
+                        datetime,
+                        (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+                    )
+                    offer = await self._issue_next_locked(
+                        session,
+                        organization_id=command.organization_id,
+                        principal_id=command.principal_id,
+                        opportunity=opportunity,
+                        requested_expires_at=db_now
+                        + timedelta(seconds=command.offer_window_seconds),
+                        idempotency_id=idempotency_id,
+                    )
             await complete_idempotency(
                 session,
                 idempotency_id,
@@ -556,7 +631,9 @@ class PostgresSlotOfferCommands:
             (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
         )
         start_at = cast(datetime, opportunity["start_at"])
-        if start_at <= db_now:
+        # An offer never runs past the slot start: its last instant is start - 1 s.
+        last_instant = start_at - timedelta(seconds=1)
+        if last_instant <= db_now:
             await _close_opportunity(
                 session,
                 organization_id,
@@ -565,9 +642,39 @@ class PostgresSlotOfferCommands:
             )
             return None
 
-        effective_expires_at = min(requested_expires_at, start_at)
+        # Never inside the patient quiet hours (audit 2026-12-01): issue it at the window
+        # end when still worth it, else nothing (``domain/slot_offer_quiet_hours.py``).
+        timezone = await slot_timezone(
+            session, organization_id, cast(UUID | None, opportunity["location_id"])
+        )
+        quiet_end = await self._notification.slot_offer_quiet_window_end(
+            session, organization_id=organization_id, timezone=timezone, at=db_now
+        )
+        if quiet_end is not None:
+            await defer_offer_past_quiet_hours(
+                session,
+                organization_id=organization_id,
+                principal_id=principal_id,
+                opportunity=opportunity,
+                window_end=quiet_end,
+                window=offer_window(requested_expires_at, db_now),
+            )
+            return None
+
+        # The hold is written now: read the clock again after the quiet-hours reads, so a
+        # short requested window is judged against the instant the hold is created.
+        db_now = cast(
+            datetime,
+            (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+        )
+        if last_instant <= db_now:
+            await _close_opportunity(
+                session, organization_id, cast(UUID, opportunity["id"]), "expired"
+            )
+            return None
+        effective_expires_at = min(requested_expires_at, last_instant)
         if effective_expires_at <= db_now:
-            effective_expires_at = min(db_now + timedelta(seconds=30), start_at)
+            effective_expires_at = min(db_now + MINIMUM_OFFER_WINDOW, last_instant)
         skipped: set[UUID] = set()
 
         while True:
@@ -677,6 +784,7 @@ class PostgresSlotOfferCommands:
                 start_at=start_at,
                 end_at=cast(datetime, opportunity["end_at"]),
                 expires_at=offer.expires_at,
+                timezone=timezone,
             )
             await append_audit(
                 session,
@@ -723,7 +831,7 @@ async def _lock_opportunity(
                     SELECT id, offering_version_id, location_id,
                            lower(during) AS start_at,
                            upper(during) AS end_at,
-                           status, revision
+                           status, revision, minimum_lead_minutes
                     FROM request_engine.slot_opportunities
                     WHERE organization_id = :organization_id
                       AND id = :opportunity_id

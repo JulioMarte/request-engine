@@ -4,7 +4,9 @@ Called by ``prepare_dispatch`` inside its task-locked transaction, right before 
 SEND is prepared (first attempt, a retry or an escalation child alike), so every
 delivery path respects the window. Deferral schedules one new ``dispatch_task`` at the
 window end plus the task's deterministic anti-ban offset (``domain/send_spreading``)
-under a deterministic dedupe key and records the decision on the task.
+under a deterministic dedupe key and records the decision on the task. A purpose whose
+catalog behavior is ``expire`` is dropped instead: the task is cancelled with its pending
+dispatch actions and never sent inside the window (audit 2026-12-01).
 """
 
 from datetime import datetime
@@ -38,19 +40,20 @@ async def defer_for_quiet_hours(
     organization_id: UUID,
     task: RowMapping,
     db_now: datetime,
-) -> bool:
-    """True when the send was moved to the end of the quiet window."""
+) -> QuietHoursDecision | None:
+    """``DEFERRED`` when the send was moved to the end of the quiet window, ``EXPIRED``
+    when it was dropped (task cancelled), None when the send goes ahead now."""
 
     purpose = cast(str, task["purpose"])
     if purpose not in PATIENT_PURPOSES:
-        return False
+        return None
     setting = await current_quiet_hours(session, organization_id)
     if not setting.enabled:
-        return False
+        return None
     render_context = cast(dict[str, object], task["render_context"])
     timezone = _timezone(render_context.get("timezone")) or _timezone(setting.timezone)
     if timezone is None:
-        return False  # no known local clock for this patient: never guess one
+        return None  # no known local clock for this patient: never guess one
     task_id = cast(UUID, task["id"])
     outcome = decide_quiet_hours(
         task_id=task_id,
@@ -62,10 +65,13 @@ async def defer_for_quiet_hours(
         appointment_start=_instant(render_context.get("start_at")),
     )
     if outcome is None:
-        return False
+        return None
     await _record(session, organization_id, task_id, outcome.decision)
     if outcome.decision is QuietHoursDecision.KEPT_FOR_DEADLINE:
-        return False
+        return None
+    if outcome.decision is QuietHoursDecision.EXPIRED:
+        await _drop(session, organization_id, task_id)
+        return QuietHoursDecision.EXPIRED
     await schedule_action(
         session,
         organization_id=organization_id,
@@ -81,7 +87,38 @@ async def defer_for_quiet_hours(
         payload={"communication_task_id": str(task_id)},
         max_attempts=8,
     )
-    return True
+    return QuietHoursDecision.DEFERRED
+
+
+async def _drop(session: AsyncSession, organization_id: UUID, task_id: UUID) -> None:
+    """Cancel the task and its pending dispatch work. Reached only with no delivery in
+    flight (``prepare_dispatch`` returns a lookup or a completion before this rule)."""
+
+    await session.execute(
+        text(
+            """
+            UPDATE request_engine.communication_tasks
+            SET status = 'cancelled', revision = revision + 1
+            WHERE organization_id = :organization_id AND id = :task_id
+              AND status IN ('pending', 'delivering')
+            """
+        ),
+        {"organization_id": organization_id, "task_id": task_id},
+    )
+    await session.execute(
+        text(
+            """
+            UPDATE request_engine.scheduled_actions
+            SET status = 'cancelled', updated_at = clock_timestamp()
+            WHERE organization_id = :organization_id
+              AND owner_module = 'communications'
+              AND subject_kind = 'CommunicationTask'
+              AND subject_id = :task_id
+              AND status = 'pending'
+            """
+        ),
+        {"organization_id": organization_id, "task_id": task_id},
+    )
 
 
 async def _record(

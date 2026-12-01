@@ -161,3 +161,53 @@ def test_outside_window_and_non_patient_purposes_are_untouched() -> None:
 def test_degenerate_window_is_rejected() -> None:
     with pytest.raises(ValueError):
         QuietWindow(time(7, 0), time(7, 0))
+
+
+@pytest.mark.parametrize("purpose", ["queue_turn_no_show", "appointment_no_show"])
+def test_no_show_offer_marked_at_night_is_dropped_never_sent(purpose: str) -> None:
+    """Audit 2026-12-01: a «no vino» marked at 22:00 expires at local midnight, before the
+    window end; the old ``shift`` rule kept it and sent it at 22:00. Defect: any outcome
+    other than ``EXPIRED`` (sent now, or moved to the next morning, a day late)."""
+
+    midnight = _sd(8, 0)
+    outcome = decide_quiet_hours(
+        task_id=TASK,
+        purpose=purpose,
+        now=_sd(7, 22),
+        window=DEFAULT,
+        timezone=SD,
+        expires_at=midnight,
+        appointment_start=_sd(7, 20),
+    )
+    assert outcome is not None
+    assert outcome.decision is QuietHoursDecision.EXPIRED
+    assert outcome.window_end == _sd(8, 7)
+    # Before the window it goes as usual.
+    assert (
+        decide_quiet_hours(
+            task_id=TASK,
+            purpose=purpose,
+            now=_sd(7, 20, 30),
+            window=DEFAULT,
+            timezone=SD,
+            expires_at=midnight,
+            appointment_start=_sd(7, 20),
+        )
+        is None
+    )
+
+
+def test_waitlist_offer_is_dropped_inside_the_window_even_with_a_far_deadline() -> None:
+    """A waitlist offer whose send slipped into the window (late dispatch or retry) is
+    dropped, never sent at night and never shifted past the 30 minutes it holds."""
+
+    outcome = decide_quiet_hours(
+        task_id=TASK,
+        purpose="slot_offer_available",
+        now=_sd(7, 21, 5),
+        window=DEFAULT,
+        timezone=SD,
+        expires_at=_sd(7, 21, 30),
+        appointment_start=_sd(9, 10),
+    )
+    assert outcome is not None and outcome.decision is QuietHoursDecision.EXPIRED

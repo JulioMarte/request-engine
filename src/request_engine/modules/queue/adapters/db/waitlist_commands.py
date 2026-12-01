@@ -335,14 +335,16 @@ class PostgresWaitlistCommands:
                                 location_id,
                                 source_reservation_id,
                                 source_event_id,
-                                during
+                                during,
+                                minimum_lead_minutes
                             ) VALUES (
                                 :organization_id,
                                 :offering_version_id,
                                 :location_id,
                                 :source_reservation_id,
                                 :source_event_id,
-                                tstzrange(:start_at, :end_at, '[)')
+                                tstzrange(:start_at, :end_at, '[)'),
+                                :minimum_lead_minutes
                             )
                             ON CONFLICT (organization_id, source_event_id)
                             DO NOTHING
@@ -359,6 +361,7 @@ class PostgresWaitlistCommands:
                             "source_event_id": command.source_event_id,
                             "start_at": command.start_at,
                             "end_at": command.end_at,
+                            "minimum_lead_minutes": command.minimum_lead_minutes,
                         },
                     )
                 )

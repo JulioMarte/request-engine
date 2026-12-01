@@ -39,6 +39,9 @@ from request_engine.modules.booking.application.errors import (
 )
 from request_engine.modules.booking.contracts.appointments import AttendanceStatus
 from request_engine.modules.booking.contracts.attendance import AttendanceOutcomeStatus
+from request_engine.modules.catalog.application.commands.bootstrap_catalog import (
+    DEFAULT_RESERVATION_POLICY,
+)
 from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
     PostgresReservationLifecycleNotificationIntent,
 )
@@ -128,6 +131,13 @@ def _fixture(
         RETURNING id
         """,
         (organization_id, f"main-{suffix}"),
+    )
+    # Waitlist offers wait for the end of the patient quiet hours (audit 2026-12-01); this
+    # world proves offer mechanics at any hour the suite runs, so its window is off.
+    conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, revision) VALUES (%s, false, '21:00', '07:00', 1)",
+        (organization_id,),
     )
     offering_id = _uuid_row(
         conn,
@@ -694,17 +704,28 @@ async def test_equilibrado_three_day_reminder_only_when_its_moment_is_still_ahea
 
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     start_at = now + timedelta(minutes=(-now.minute) % 15, days=days_ahead)
+    # The policy a new service really gets: built from the production default, so a change
+    # of the default (for example dropping the 3-day reminder) turns this red; the expected
+    # instants below are written out literally.
+    default = DEFAULT_RESERVATION_POLICY
+    assert default.channel_policy is not None
     fixture = _fixture(
         admin_conn,
         policy={
             "attendance": {
-                "confirmation_required": True,
-                "attendance_request_before_minutes": 1440,
+                "confirmation_required": default.attendance_confirmation_required,
+                "attendance_request_before_minutes": default.attendance_request_before_minutes,
+                "decline_action": default.decline_action,
+                "no_show_after_minutes": default.no_show_after_minutes,
             },
             "communications": {
-                "confirmation": True,
-                "reminders_before_minutes": [4320],
-                "channel_policy": {"channels": ["whatsapp", "email"]},
+                "confirmation": default.confirmation,
+                "reminders_before_minutes": list(default.reminders_before_minutes),
+                "channel_policy": {"channels": list(default.channel_policy.channels)},
+            },
+            "slot_recovery": {
+                "enabled": default.slot_recovery_enabled,
+                "minimum_lead_minutes": default.slot_recovery_minimum_lead_minutes,
             },
         },
         start_at=start_at,
