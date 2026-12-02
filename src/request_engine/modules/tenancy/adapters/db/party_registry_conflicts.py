@@ -31,22 +31,22 @@ def _reports_constraint(exc: IntegrityError, constraint: str) -> bool:
     return f'"{constraint}"' in str(exc.orig)
 
 
-def _unique_violation(exc: IntegrityError, constraint: str) -> bool:
+def unique_violation(exc: IntegrityError, constraint: str) -> bool:
     return getattr(exc.orig, "sqlstate", None) == _UNIQUE_SQLSTATE and _reports_constraint(
         exc, constraint
     )
 
 
 def is_document_value_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _DOCUMENT_VALUE_UNIQUE)
+    return unique_violation(exc, _DOCUMENT_VALUE_UNIQUE)
 
 
 def is_document_kind_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _DOCUMENT_KIND_UNIQUE)
+    return unique_violation(exc, _DOCUMENT_KIND_UNIQUE)
 
 
 def is_contact_point_violation(exc: IntegrityError) -> bool:
-    return _unique_violation(exc, _CONTACT_POINT_UNIQUE)
+    return unique_violation(exc, _CONTACT_POINT_UNIQUE)
 
 
 _CONFLICTING_DOCUMENT_SQL = text(
@@ -95,6 +95,7 @@ async def raise_document_conflict(
                     "identity document value already registered for another party",
                     existing_party_id=cast(UUID, row["party_id"]),
                     existing_display_name=cast(str, row["display_name"]),
+                    conflict="value_held_by_other_party",
                 ) from None
     raise exc
 
@@ -110,6 +111,7 @@ async def raise_added_document_conflict(
         raise PartyDocumentConflict(
             "party already holds an active document for this kind and authority",
             existing_party_id=party_id,
+            conflict="party_has_other_document",
         ) from None
     await raise_document_conflict(session_factory, organization_id, (document,), exc)
 

@@ -13,6 +13,7 @@ from request_engine.modules.tenancy.domain.party_administrative_identifiers impo
     normalize_administrative_identifier_kind,
     normalize_administrative_identifier_value,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +30,8 @@ class AddPartyAdministrativeIdentifierCommand:
     normalized_value: str = ""
     platform: str | None = None
     technical_principal_id: UUID | None = None
+    # Same sender rule as parties.add_document (owner decision 2026-11-24).
+    holder_contact: InboundContact | None = None
 
 
 class AddPartyAdministrativeIdentifierHandler(Protocol):

@@ -283,7 +283,10 @@ async def test_typed_delivery_failures_preserve_safe_retry_advice_and_openapi(
     setattr(commands, action, method)
 
     async def actor(request: Request) -> ActorContext:
-        return ActorContext(uuid4(), uuid4(), frozenset({"staff.invite"}))
+        # Freshly authenticated: staff.invite requires recent authentication (ADR 0023).
+        return ActorContext(
+            uuid4(), uuid4(), frozenset({"staff.invite"}), authenticated_at=datetime.now(UTC)
+        )
 
     app = FastAPI()
     add_global_error_handlers(app)

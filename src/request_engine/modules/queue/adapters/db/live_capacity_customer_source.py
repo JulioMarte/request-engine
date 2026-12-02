@@ -1,9 +1,14 @@
+from datetime import date
 from typing import cast
 from uuid import UUID
 
 from sqlalchemy import text
 
 from request_engine.modules.queue.adapters.db.subject_authority import require_subject_authority
+from request_engine.modules.queue.adapters.db.turn_order import (
+    entries_ahead as count_entries_ahead,
+)
+from request_engine.modules.queue.adapters.db.turn_policy_store import load_turn_policy
 from request_engine.modules.queue.contracts.live_capacity import CustomerQueueProjectionTarget
 from request_engine.platform.db.read_snapshot import postgres_snapshot_session
 from request_engine.platform.db.read_snapshot_types import ReadSnapshot
@@ -33,13 +38,17 @@ async def read_customer_projection_target(
             await session.execute(
                 text(
                     """
-                    SELECT id, admitted_at, status
+                    SELECT id, admitted_at, status, service_date
                     FROM request_engine.queue_entries
                     WHERE organization_id = :organization_id
                       AND service_queue_id = :queue_id
                       AND subject_party_id = :subject_party_id
                       AND status IN ('waiting','called','serving')
-                    ORDER BY admitted_at DESC, id DESC
+                      AND service_date >= (
+                          clock_timestamp() AT TIME ZONE
+                          request_engine.service_queue_timezone(organization_id, :queue_id)
+                      )::date
+                    ORDER BY service_date, admitted_at, id
                     LIMIT 1
                     """
                 ),
@@ -57,27 +66,18 @@ async def read_customer_projection_target(
         return None
     status = cast(str, row["status"])
     if status == "waiting":
-        entries_ahead = cast(
-            int,
-            await session.scalar(
-                text(
-                    """
-                    SELECT count(*)
-                    FROM request_engine.queue_entries
-                    WHERE organization_id = :organization_id
-                      AND service_queue_id = :queue_id
-                      AND status = 'waiting'
-                      AND (admitted_at, id) < (:admitted_at, :entry_id)
-                    """
-                ),
-                {
-                    "organization_id": organization_id,
-                    "queue_id": queue_id,
-                    "admitted_at": row["admitted_at"],
-                    "entry_id": row["id"],
-                },
-            ),
-        )
+        # The same «ahead» as queue.status and the client ticket (B2): turn_order.
+        policy = (await load_turn_policy(session, organization_id, queue_id)).policy
+        entries_ahead = (
+            await count_entries_ahead(
+                session,
+                organization_id=organization_id,
+                queue_id=queue_id,
+                service_date=cast(date, row["service_date"]),
+                entry_id=cast(UUID, row["id"]),
+                policy=policy,
+            )
+        ).total
     else:
         entries_ahead = 0
     return CustomerQueueProjectionTarget(

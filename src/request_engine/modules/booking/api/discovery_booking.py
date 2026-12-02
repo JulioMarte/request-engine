@@ -18,6 +18,7 @@ from request_engine.platform.security.discovery_handoff_context import (
     reset_discovery_handoff_id,
     set_discovery_handoff_id,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 async def book_selected_option(
@@ -26,6 +27,7 @@ async def book_selected_option(
     actor: ActorContext,
     idempotency_key: str,
     option_codec: AppointmentOptionCodec,
+    inbound_contact: InboundContact | None = None,
     handoff_reader: DiscoveryHandoffReader,
     handler: BookAppointmentHandler,
 ) -> Reservation:
@@ -37,7 +39,9 @@ async def book_selected_option(
     )
     token = set_discovery_handoff_id(handoff_id) if handoff_id is not None else None
     try:
-        return await book_appointment(handler, _command(body, actor, idempotency_key, option))
+        return await book_appointment(
+            handler, _command(body, actor, idempotency_key, option, inbound_contact)
+        )
     finally:
         if token is not None:
             reset_discovery_handoff_id(token)
@@ -60,6 +64,7 @@ def _command(
     actor: ActorContext,
     idempotency_key: str,
     option: DecodedAppointmentOption,
+    inbound_contact: InboundContact | None,
 ) -> BookAppointmentCommand:
     return BookAppointmentCommand(
         organization_id=actor.organization_id,
@@ -72,6 +77,8 @@ def _command(
         origin_request_id=body.origin_request_id,
         idempotency_key=idempotency_key,
         allow_subject_override=actor.allows(SUBJECT_OVERRIDE_PERMISSION),
+        inbound_contact=inbound_contact,
+        visit_kind=body.visit_kind,
         expected_planned_duration_minutes=option.planned_duration_minutes,
         expected_amount=option.amount,
         expected_currency=option.currency,

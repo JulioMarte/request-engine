@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.parse
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -62,7 +63,21 @@ async def test_send_posts_handoff_payload_with_explicit_attempt_no() -> None:
         },
         "expires_at": "2026-09-01T12:00:00+00:00",
         "reconcile_after_seconds": 300,
+        "sender_hint": None,
+        "organization_id": "6f1c2d7e-0a4b-4c8e-9d3f-2b5a7e9c1d40",
+        "scope": "organization",
     }
+
+
+@pytest.mark.asyncio
+async def test_send_forwards_the_business_sender_hint_unchanged() -> None:
+    # N3: the opaque sender reference reaches apps/channels as the top-level key.
+    transport = fakes.FakeTransport(fakes.FakeResponse(202, {"provider_message_id": "m"}))
+    provider = WebhookDeliveryProvider(fakes.BASE_URL, transport=transport)
+    await provider.send(replace(fakes.send_request(), sender_hint="inbox:official-wa"))
+    raw_payload = transport.requests[0].data
+    assert isinstance(raw_payload, bytes)
+    assert json.loads(raw_payload)["sender_hint"] == "inbox:official-wa"
 
 
 @pytest.mark.asyncio
@@ -138,3 +153,58 @@ async def test_lookup_infrastructure_failure_propagates_for_lookup_retry() -> No
 
     with pytest.raises(urllib.error.HTTPError):
         await provider.lookup(fakes.lookup_request())
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:8080/engine/v1/deliveries", "http://127.0.0.1/x", "http://[::1]:9/x"],
+)
+def test_loopback_http_needs_the_explicit_development_allowance(url: str) -> None:
+    with pytest.raises(ValueError, match="https"):
+        WebhookDeliveryProvider(url)
+    WebhookDeliveryProvider(url, allow_insecure_loopback=True)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://channels.example.com/engine/v1/deliveries",
+        "http://10.0.0.5/x",
+        "http://user:pw@localhost/x",
+        "http://localhost.example.com/x",
+        "ftp://localhost/x",
+    ],
+)
+def test_the_development_allowance_never_admits_a_non_loopback_http_url(url: str) -> None:
+    with pytest.raises(ValueError, match="https"):
+        WebhookDeliveryProvider(url, allow_insecure_loopback=True)
+
+
+@pytest.mark.asyncio
+async def test_a_platform_delivery_carries_no_tenant_and_reports_a_channels_refusal() -> None:
+    # ADR 0027: auth.sign_in_code has no organization, contact point or CommunicationTask;
+    # channels answers a definite refusal as 2xx {"status": "failed"}.
+    transport = fakes.FakeTransport(
+        fakes.FakeResponse(200, {"status": "failed", "error_code": "no_platform_number"})
+    )
+    provider = WebhookDeliveryProvider(fakes.BASE_URL, transport=transport)
+    result = await provider.send(
+        replace(
+            fakes.send_request(),
+            channel="whatsapp",
+            destination="+18095550123",
+            contact_point_id=None,
+            organization_id=None,
+            scope="platform",
+            template_key="auth.sign_in_code",
+        )
+    )
+    raw_payload = transport.requests[0].data
+    assert isinstance(raw_payload, bytes)
+    payload = json.loads(raw_payload)
+    assert payload["scope"] == "platform"
+    assert payload["organization_id"] is None
+    assert payload["recipient"] == {"contact_point_id": None, "destination": "+18095550123"}
+    assert result.status is ProviderDeliveryStatus.ACCEPTED
+    assert result.result_data["remote_status"] == "failed"
+    assert result.result_data["remote_error_code"] == "no_platform_number"

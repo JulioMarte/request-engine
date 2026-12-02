@@ -1,6 +1,6 @@
 import json
-from collections.abc import Collection
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import cast
@@ -10,6 +10,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.adapters.db.delivery_settings_store import (
+    current_delivery_settings,
+)
 from request_engine.modules.communications.adapters.db.dispatch_actions import (
     DISPATCH_ACTION_TYPE as DISPATCH_ACTION_TYPE,
 )
@@ -23,6 +26,10 @@ from request_engine.modules.communications.adapters.db.escalation_triggers impor
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     resolve_task_delivery_policy,
 )
+from request_engine.modules.communications.adapters.db.preference_store import dispatch_refusal
+from request_engine.modules.communications.adapters.db.quiet_hours_dispatch import (
+    defer_for_quiet_hours,
+)
 from request_engine.modules.communications.adapters.db.reconcile_scheduling import (
     RECONCILE_ACTION_TYPE as RECONCILE_ACTION_TYPE,
 )
@@ -32,6 +39,7 @@ from request_engine.modules.communications.adapters.db.reconcile_scheduling impo
 from request_engine.modules.communications.adapters.db.reconcile_scheduling import (
     ensure_reconciliation,
 )
+from request_engine.modules.communications.adapters.db.task_store import cancel_pending_tasks
 from request_engine.modules.communications.application.errors import (
     CommunicationDeliveryNotFound,
     CommunicationTaskNotFound,
@@ -42,7 +50,12 @@ from request_engine.modules.communications.contracts.delivery import (
     ProviderLookupRequest,
     ProviderSendRequest,
 )
+from request_engine.modules.communications.contracts.patient_notices import (
+    FollowUpRecallGuard,
+    NoShowNoticeGuard,
+)
 from request_engine.modules.communications.domain.delivery_policy import parse_delivery_policy
+from request_engine.modules.communications.domain.quiet_hours import QuietHoursDecision
 from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.scheduling.store import schedule_action
 
@@ -144,6 +157,8 @@ async def prepare_dispatch(
     organization_id: UUID,
     communication_task_id: UUID,
     configured_provider_keys: Collection[str] = (),
+    follow_up_guard: FollowUpRecallGuard | None = None,
+    no_show_guards: Mapping[str, NoShowNoticeGuard] | None = None,
 ) -> PreparedDeliveryWork:
     """Resolve the next dispatch work item for a live communication task.
 
@@ -174,6 +189,41 @@ async def prepare_dispatch(
         return _skip_work(communication_task_id, "task_expired")
 
     latest = await _latest_delivery(session, organization_id, communication_task_id)
+    if (
+        latest is None
+        and follow_up_guard is not None
+        and task_status == "pending"
+        and task["purpose"] == "follow_up_due"
+        and task["source_kind"] == "Reservation"
+        and task["source_id"] is not None
+        and await follow_up_guard.return_visit_pending(
+            session,
+            organization_id=organization_id,
+            visit_reservation_id=cast(UUID, task["source_id"]),
+        )
+    ):
+        # A return visit was booked after the recall was planned (including a booking
+        # that committed between the follow-up read and its commit): never send a stale
+        # recall; cancel it instead.
+        await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+        return _skip_work(communication_task_id, "follow_up_superseded")
+    no_show_guard = (no_show_guards or {}).get(cast(str, task["purpose"]))
+    if (
+        latest is None
+        and no_show_guard is not None
+        and task_status == "pending"
+        and task["source_id"] is not None
+        and not await no_show_guard.no_show_notice_still_due(
+            session,
+            organization_id=organization_id,
+            source_id=cast(UUID, task["source_id"]),
+        )
+    ):
+        # Audit 2026-12-01: the «no vino» offer is re-checked at send time; a visit no
+        # longer a no-show today, now inside a closure, or followed by another planned
+        # visit is never told «¿le buscamos otro día?».
+        await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+        return _skip_work(communication_task_id, "no_show_superseded")
     if latest is not None:
         latest_status = cast(str, latest["status"])
         if latest_status in {"attempting", "accepted", "ambiguous"}:
@@ -198,7 +248,27 @@ async def prepare_dispatch(
                 communication_task_id, cast(UUID, latest["id"]), "retry_already_scheduled"
             )
 
+    quiet = await defer_for_quiet_hours(
+        session, organization_id=organization_id, task=task, db_now=db_now
+    )
+    if quiet is QuietHoursDecision.DEFERRED:
+        return _skip_work(communication_task_id, "quiet_hours_deferred")
+    if quiet is QuietHoursDecision.EXPIRED:
+        return _skip_work(communication_task_id, "quiet_hours_expired")
+
     policy = await resolve_task_delivery_policy(session, organization_id=organization_id, task=task)
+    # Recipient preferences (N2): a refused category cancels a task never attempted; a
+    # refused channel leaves the ladder (transactional purposes are never affected).
+    refusal, refused = await dispatch_refusal(
+        session, organization_id, task, [route.channel for route in policy.routes]
+    )
+    allowed = tuple(route for route in policy.routes if route.channel not in refused)
+    if refusal is not None or not allowed:
+        if latest is None and task_status == "pending":
+            await cancel_pending_tasks(session, organization_id, (communication_task_id,))
+            return _skip_work(communication_task_id, "recipient_opted_out")
+    elif refused:
+        policy = replace(policy, routes=allowed)
     resolved = await resolve_route_or_escalate_unreachable(
         session,
         organization_id=organization_id,
@@ -301,6 +371,11 @@ async def prepare_dispatch(
             attempt_no=attempt_no,
             expires_at=expires_at,
             reconcile_after_seconds=policy.reconcile_after_seconds,
+            organization_id=organization_id,
+            sender_hint=cast(str | None, task["sender_hint"])
+            or (await current_delivery_settings(session, organization_id)).settings.sender_for(
+                cast(str, task["purpose"])
+            ),
         ),
     )
 

@@ -54,6 +54,10 @@ from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorEnvelope
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver, require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 IdempotencyKey = Annotated[
     str,
@@ -90,8 +94,10 @@ def create_router(
         body: SubmitRequestBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> SubmittedRequestView:
         require_capability(actor, "requests.submit")
+        sender = admit_inbound_contact(inbound_contact, actor)
         resolved = await resolve_request_definition(
             definition_resolver,
             organization_id=actor.organization_id,
@@ -121,6 +127,7 @@ def create_router(
                 ),
                 idempotency_key=idempotency_key,
                 allow_party_override=actor.allows("requests.party_override"),
+                inbound_contact=sender,
             ),
         )
         return SubmittedRequestView(
@@ -233,6 +240,14 @@ def create_router(
         submit_request,
         capability="requests.submit",
         methods=["POST"],
+        operation_id="requests_submit",
+        tool_name="requests_submit",
+        tool_audiences=("operator",),
+        summary="Submit a business Request",
+        description=(
+            "Submit a durable business Request against an active Request definition "
+            "version, with a payload that matches that version's schema."
+        ),
         response_model=SubmittedRequestView,
         status_code=status.HTTP_201_CREATED,
         responses={
@@ -257,6 +272,11 @@ def create_router(
         read_request,
         capability="requests.read",
         methods=["GET"],
+        operation_id="requests_read",
+        tool_name="requests_read",
+        tool_audiences=("operator",),
+        summary="Read a business Request",
+        description="Read the current state of one submitted business Request.",
         response_model=RequestView,
         responses={
             404: {"model": ErrorEnvelope, "description": "Request not found"},

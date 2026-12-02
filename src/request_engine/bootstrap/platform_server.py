@@ -4,7 +4,7 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
@@ -12,6 +12,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from request_engine.bootstrap.account_invitation_delivery import build_account_invitation_mailer
 from request_engine.bootstrap.appointment_signing import (
     AppointmentSigningSecretStoreSettings,
     build_appointment_signing_secret_store,
@@ -24,7 +25,7 @@ from request_engine.bootstrap.recovery_delivery import (
     build_recovery_secret_delivery,
     has_recovery_secret_store_configuration,
 )
-from request_engine.bootstrap.settings import PlatformControlSettings
+from request_engine.bootstrap.settings import PlatformControlSettings, webauthn_policy
 from request_engine.entrypoints.http.platform_control_app import create_platform_control_app
 from request_engine.modules.platform_configuration.adapters.db.runtime import (
     PostgresActivePlatformConfigurationSource,
@@ -47,15 +48,16 @@ from request_engine.modules.tenancy.api import NATIVE_INITIAL_CONTROLLER_POLICY
 from request_engine.platform.db.execution_budget import PostgresExecutionBudget
 from request_engine.platform.db.session import create_postgres_engine, create_session_factory
 from request_engine.platform.observability.p7_metrics import P7OperationalMetrics
-from request_engine.platform.security.webauthn import WebAuthnPolicy
 
 _READ = (
     "request_platform.read_principal_authority(uuid)",
     "request_platform.read_platform_provisioners(uuid,uuid,integer)",
     "request_platform.read_platform_owners(uuid,uuid,integer)",
     "request_platform.read_platform_owner_invitations(uuid,uuid,integer)",
+    "request_platform.read_account_invitations(uuid,uuid,integer)",
     "request_platform.read_identity_recovery_cases(uuid,uuid,integer)",
     "request_platform.read_native_identities(uuid,uuid,integer)",
+    "request_platform.read_native_identity_profiles(uuid,uuid,integer)",
     "request_platform.read_platform_organizations(uuid,uuid,integer)",
     "request_platform.list_controller_policy_adoptions(uuid,integer,uuid)",
     "request_platform.read_platform_configuration_revisions(text)",
@@ -92,6 +94,13 @@ _OWNER = (
     "request_platform.enroll_platform_owner_invitation(bytea,uuid,uuid,text,text)",
     "request_platform.activate_platform_owner_invitation(uuid,uuid,uuid,text,text)",
     "request_platform.revoke_platform_owner_invitation(uuid,text,text,text)",
+)
+_ACCOUNT_INVITATION = (
+    "request_platform.create_account_invitation("
+    "uuid,bytea,text,text,text,integer,timestamp with time zone,text,text,text,text)",
+    "request_platform.consume_webauthn_action_proof(uuid,bytea,text,bytea,text)",
+    "request_platform.record_account_invitation_delivery(uuid,text)",
+    "request_platform.revoke_account_invitation(uuid,bigint,text,text,text)",
 )
 _SETUP = (
     "request_platform.read_platform_instance()",
@@ -187,6 +196,7 @@ async def _verify_login(engine: AsyncEngine, group: str | None) -> None:
                 *_LIFECYCLE,
                 *_RECOVERY,
                 *_OWNER,
+                *_ACCOUNT_INVITATION,
                 *_CONTROLLER_POLICY_ADOPTION,
                 *_SETUP,
                 *_PLATFORM_CONFIGURATION,
@@ -284,6 +294,9 @@ def create_app() -> FastAPI:
         operational_metrics=operational_metrics,
     )
     native_recovery_messenger = outbound_fence.recovery(managed_native_recovery_messenger)
+    account_invitation_mailer = outbound_fence.recovery(
+        build_account_invitation_mailer(recovery_settings, resolver=managed_smtp_resolver)
+    )
     assert native_recovery_messenger is not None
     delivery = outbound_fence.secret_delivery(
         build_recovery_secret_delivery(
@@ -301,6 +314,12 @@ def create_app() -> FastAPI:
         native_authority_id=settings.native_identity_authority_id,
         recovery_delivery=delivery,
         native_recovery_messenger=native_recovery_messenger,
+        native_recovery_cooldown=timedelta(hours=settings.native_recovery_cooldown_hours),
+        native_sign_in_code_key=(
+            None
+            if settings.native_sign_in_code_key is None
+            else settings.native_sign_in_code_key.get_secret_value().encode()
+        ),
         platform_secret_store=platform_secret_store,
         appointment_signing_secret_store=appointment_signing_secret_store,
         smtp_validator=outbound_fence.smtp_validator(SmtplibConfigurationValidator()),
@@ -314,16 +333,9 @@ def create_app() -> FastAPI:
             restore_drill="verified" if recovery_certification is not None else "unknown",
             oidc="optional",
         ),
-        webauthn_policy=WebAuthnPolicy(
-            rp_id=settings.webauthn_rp_id,
-            rp_name=settings.webauthn_rp_name,
-            allowed_origins=frozenset(
-                origin.strip()
-                for origin in settings.webauthn_allowed_origins.split(",")
-                if origin.strip()
-            ),
-        ),
+        webauthn_policy=webauthn_policy(settings),
         webauthn_decoy_key=settings.webauthn_decoy_key.get_secret_value().encode(),
+        account_invitation_mailer=account_invitation_mailer,
     )
     original_lifespan = app.router.lifespan_context
 

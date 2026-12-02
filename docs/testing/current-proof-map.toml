@@ -228,6 +228,21 @@ path = "tests/integration/v3_worker_runtime/test_delivery_outcome_event_fencing.
 evidence = ["invariant", "adversarial"]
 
 [[proofs]]
+guarantee = "INV-DELIVERY-OUTCOME-001"
+path = "tests/e2e/test_provider_callback_delivery_loop.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-PROVIDER-CALLBACK-AUTH-001"
+path = "tests/e2e/test_provider_callback_delivery_loop.py"
+evidence = ["invariant", "adversarial", "contract", "security"]
+
+[[proofs]]
+guarantee = "INV-PROVIDER-CALLBACK-AUTH-001"
+path = "tests/modules/platform/test_provider_callback_authentication.py"
+evidence = ["adversarial", "contract", "security"]
+
+[[proofs]]
 guarantee = "INV-CONTACT-VERIFICATION-001"
 path = "tests/integration/s0b_party_registry/test_contact_point_verification_guard.py"
 evidence = ["invariant", "adversarial", "security"]
@@ -290,6 +305,16 @@ evidence = ["invariant", "security"]
 [[proofs]]
 guarantee = "INV-AGENT-RISK-001"
 path = "tests/e2e/test_native_agent_lifecycle.py"
+evidence = ["contract", "invariant", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-MCP-PROJECTION-001"
+path = "tests/e2e/test_mcp_gateway_http.py"
+evidence = ["contract", "invariant", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-AGENT-POLICY-001"
+path = "tests/e2e/test_mcp_gateway_http.py"
 evidence = ["contract", "invariant", "adversarial", "security"]
 
 [[proofs]]
@@ -471,11 +496,6 @@ evidence = ["invariant", "adversarial", "security", "concurrency"]
 guarantee = "INV-IDEMPOTENCY-001"
 path = "tests/integration/f1_operational_profile/test_configuration_command_authority_matrix.py"
 evidence = ["invariant", "adversarial", "security"]
-
-[[proofs]]
-guarantee = "INV-NATIVE-WEBAUTHN-DISCOVERABLE-LOGIN-001"
-path = "tests/db/test_webauthn_populated_upgrade.py"
-evidence = ["invariant", "adversarial", "security", "provenance"]
 
 [[proofs]]
 guarantee = "INV-WEBAUTHN-CHALLENGE-RETENTION-001"
@@ -770,3 +790,744 @@ evidence = ["contract"]
 guarantee = "INV-HTTP-AUTH-ADMISSION-001"
 path = "tests/db/test_shared_http_auth_admission.py"
 evidence = ["invariant", "adversarial", "security", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/unit/platform/security/test_privileged_authentication.py"
+evidence = ["invariant", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/db/test_native_password_proof_finalization.py"
+evidence = ["invariant", "adversarial", "security", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/e2e/test_native_session_reauth_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/unit/admin_console/test_password_reauthentication.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/db/test_native_reauth_freshness.py"
+evidence = ["invariant", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-ADMIN-PASSWORD-REAUTHENTICATION-001"
+path = "tests/e2e/test_instance_setup_http.py"
+evidence = ["contract", "security"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-PROPOSAL-001"
+path = "tests/db/test_staff_invitation_proposals.py"
+evidence = ["invariant", "adversarial", "concurrency", "security"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-PROPOSAL-001"
+path = "tests/e2e/test_staff_invitation_proposals_http.py"
+evidence = ["contract", "invariant", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-PROPOSAL-001"
+path = "tests/unit/test_staff_invitation_proposal_http.py"
+evidence = ["contract", "security"]
+
+[[proofs]]
+guarantee = "INV-STAFF-REPRESENTATION-001"
+path = "tests/db/test_staff_representation_delegation.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-STAFF-REPRESENTATION-001"
+path = "tests/e2e/test_staff_representation_delegation_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-AGENT-REPRESENTATION-001"
+path = "tests/e2e/test_agent_configuration_representation_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-AGENT-RISK-001"
+path = "tests/e2e/test_agent_configuration_representation_http.py"
+evidence = ["adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-LINK-001"
+path = "tests/db/test_staff_invitation_links.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-STAFF-ACTION-PROOF-001"
+path = "tests/db/test_webauthn_action_proofs.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-STAFF-ACTION-PROOF-001"
+path = "tests/e2e/test_staff_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-PLATFORM-ACTION-PROOF-001"
+path = "tests/db/test_platform_action_proofs.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-PLATFORM-ACTION-PROOF-001"
+path = "tests/e2e/test_platform_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-ORIGIN-RP-001"
+path = "tests/unit/platform/security/test_webauthn_origins.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-ORIGIN-RP-001"
+path = "tests/e2e/test_platform_action_proof_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/db/test_webauthn_self_service.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/e2e/test_native_passkey_self_service_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-WEBAUTHN-SELF-SERVICE-001"
+path = "tests/unit/platform/security/test_passkey_self_service.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/e2e/test_native_passkey_first_enrollment_http.py"
+evidence = ["contract", "adversarial", "concurrency", "security"]
+
+[[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/db/test_passkey_first_enrollment.py"
+evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-PASSKEY-FIRST-ENROLLMENT-001"
+path = "tests/unit/platform/security/test_native_passkey_enrollment.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-EMAIL-PASSKEY-001"
+path = "tests/e2e/test_native_email_passkey_recovery_http.py"
+evidence = ["invariant", "contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-COOLDOWN-001"
+path = "tests/e2e/test_native_email_passkey_recovery_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-RECOVERY-COOLDOWN-001"
+path = "tests/db/test_passkey_first_enrollment.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/db/test_staff_invitation_roles.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/db/test_staff_capability_ceiling.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-STAFF-INVITATION-ROLE-001"
+path = "tests/modules/tenancy/test_staff_capability_list_bodies.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-APPOINTMENT-NOTES-001"
+path = "tests/e2e/test_appointment_notes.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-APPOINTMENT-NOTES-001"
+path = "tests/modules/booking/test_appointment_notes_domain.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-CATALOG-CONFIG-EDITS-001"
+path = "tests/e2e/test_configuration_edits_catalog.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-RESOURCE-CONFIG-EDITS-001"
+path = "tests/e2e/test_configuration_edits_booking.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-SERVICE-QUEUE-CLOSE-001"
+path = "tests/e2e/test_configuration_edits_queue.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-SERVICE-QUEUE-CLOSE-001"
+path = "tests/modules/queue/test_service_queue_set_active.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-SERVED-VISIT-001"
+path = "tests/e2e/test_served_visit_guards.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-OUTBOX-001"
+path = "tests/e2e/test_change_feed_queue_triage_signals.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-SELF-SERVICE-ACCOUNT-001"
+path = "tests/db/test_self_service_business_accounts.py"
+evidence = ["invariant", "adversarial", "concurrency", "security"]
+
+[[proofs]]
+guarantee = "INV-SELF-SERVICE-ACCOUNT-001"
+path = "tests/e2e/test_self_service_business_http.py"
+evidence = ["contract", "invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-SELF-SERVICE-ACCOUNT-001"
+path = "tests/unit/test_self_service_business_http.py"
+evidence = ["contract", "security"]
+
+[[proofs]]
+guarantee = "INV-CONTACT-POSSESSION-001"
+path = "tests/db/test_party_third_party_authority.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-CONTACT-POSSESSION-001"
+path = "tests/e2e/test_third_party_authority_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-PARTY-REPRESENTATION-001"
+path = "tests/db/test_party_third_party_authority.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-PARTY-REPRESENTATION-001"
+path = "tests/e2e/test_third_party_authority_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-PARTY-RELATIONSHIP-001"
+path = "tests/db/test_party_third_party_authority.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-THIRD-PARTY-CONSENT-001"
+path = "tests/e2e/test_third_party_authority_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-SLOT-FILTER-001"
+path = "tests/e2e/test_appointment_slot_filters.py"
+evidence = ["invariant", "contract"]
+
+
+[[proofs]]
+guarantee = "INV-CATALOG-PRODUCT-OFFERING-001"
+path = "tests/e2e/test_catalog_product_offerings.py"
+evidence = ["contract", "invariant"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/db/test_holder_secretary_authority.py"
+evidence = ["invariant", "adversarial", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-RESERVATION-BOOKED-BY-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-RESERVATIONS-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-THIRD-PARTY-CONSENT-001"
+path = "tests/e2e/test_holder_secretary_http.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-AUTHORITY-001"
+path = "tests/e2e/test_request_quote_definition.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-REQUEST-AUTHORITY-001"
+path = "tests/e2e/test_request_quote_definition.py"
+evidence = ["contract", "adversarial", "invariant"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-WAITLIST-AUTHORITY-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-SUMMARY-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-RESERVATIONS-001"
+path = "tests/e2e/test_holder_waitlist_http.py"
+evidence = ["adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/e2e/test_patient_notices_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/e2e/test_patient_reason_notices.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-NOTICE-001"
+path = "tests/modules/catalog/test_patient_reason_input.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-PURPOSE-DISABLED-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-PURPOSE-DISABLED-001"
+path = "tests/integration/v3_first_vertical/test_communications_reminders.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUIET-HOURS-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUIET-HOURS-001"
+path = "tests/modules/communications/test_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-BOOKING-ORIGIN-CONTEXT-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-APPOINTMENT-NOTICE-WORDS-001"
+path = "tests/e2e/test_default_booking_policy.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/e2e/test_send_spreading.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-SEND-SPREAD-001"
+path = "tests/modules/communications/test_send_spreading.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-HOLDER-RESERVATIONS-001"
+path = "tests/e2e/test_patient_notices_http.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-WORKER-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-SUBJECT-PROFILE-001"
+path = "tests/e2e/test_subject_platform_profile_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-PARTY-INTAKE-LINK-001"
+path = "tests/e2e/test_party_intake_links_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-CHANNEL-POSSESSION-001"
+path = "tests/e2e/test_contact_possession_hardening_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-RESERVATION-SUBJECT-CHANGE-001"
+path = "tests/e2e/test_reservation_subject_change_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-RESERVATION-VISIT-KIND-CHANGE-001"
+path = "tests/e2e/test_appointment_visit_kind_change_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-CLOSURE-OFFER-001"
+path = "tests/e2e/test_closure_offers_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-CLOSURE-OFFER-001"
+path = "tests/modules/booking/test_closure_hold_deadline.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-001"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-002"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-003"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-004"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-004"
+path = "tests/e2e/test_queue_turn_notices_http.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-004"
+path = "tests/db/test_queue_turn_guards.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-005"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ATTENDANCE-001"
+path = "tests/e2e/test_queue_turns_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ATTENDANCE-001"
+path = "tests/e2e/test_f3_check_in_separation.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-NOTICE-001"
+path = "tests/e2e/test_queue_turn_notices_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ORDER-001"
+path = "tests/modules/queue/test_turn_ordering.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ORDER-001"
+path = "tests/e2e/test_queue_order_facts_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ORDER-001"
+path = "tests/integration/v3_first_vertical/test_queue_order_race.py"
+evidence = ["invariant", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ORDER-002"
+path = "tests/e2e/test_queue_order_facts_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ORDER-003"
+path = "tests/e2e/test_queue_order_facts_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-NOTICE-002"
+path = "tests/e2e/test_queue_order_facts_http.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ESTIMATE-001"
+path = "tests/modules/queue/test_turn_estimate.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-ESTIMATE-001"
+path = "tests/e2e/test_queue_turn_notices_http.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-TURN-001"
+path = "tests/db/test_queue_turn_guards.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-STAFF-DELEGATION-001"
+path = "tests/e2e/test_staff_delegation_via_agent_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-RECEIVABLE-001"
+path = "tests/e2e/test_receivables_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PURPOSE-001"
+path = "tests/db/test_notification_purpose_catalog.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/db/test_notification_program_scheduler.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/e2e/test_patient_notice_hardening.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/e2e/test_patient_notices_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-NOTIFICATION-PROGRAM-001"
+path = "tests/modules/communications/test_reply_signal_and_delivery_settings.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-PREFERENCE-001"
+path = "tests/e2e/test_communication_preferences_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-COMMUNICATION-PREFERENCE-001"
+path = "tests/db/test_notification_program_scheduler.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-RECEIVABLE-PLAN-001"
+path = "tests/e2e/test_receivable_plans_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-RECEIVABLE-PLAN-001"
+path = "tests/unit/test_receivable_recurrence.py"
+evidence = ["contract"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-001"
+path = "tests/e2e/test_native_sign_in_code_http.py"
+evidence = ["contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-001"
+path = "tests/db/test_sign_in_code_persistence.py"
+evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-001"
+path = "tests/unit/platform/security/test_native_sign_in_code.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-SESSION-001"
+path = "tests/e2e/test_native_sign_in_code_http.py"
+evidence = ["invariant", "contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-SESSION-001"
+path = "tests/db/test_sign_in_code_persistence.py"
+evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-PASSKEY-COOLDOWN-001"
+path = "tests/e2e/test_native_sign_in_code_http.py"
+evidence = ["invariant", "contract", "adversarial", "security"]
+
+[[proofs]]
+guarantee = "INV-SIGN-IN-CODE-PASSKEY-COOLDOWN-001"
+path = "tests/db/test_sign_in_code_persistence.py"
+evidence = ["invariant", "security"]
+
+[[proofs]]
+guarantee = "INV-NATIVE-PASSWORD-SET-001"
+path = "tests/e2e/test_native_password_set_http.py"
+evidence = ["invariant", "contract", "adversarial", "security", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-NATIVE-LOGIN-EMAIL-001"
+path = "tests/e2e/test_native_login_email_http.py"
+evidence = ["invariant", "contract", "adversarial", "security", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-BOOKING-ATTENDANCE-MODE-001"
+path = "tests/e2e/test_offering_attendance_mode_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/e2e/test_queue_sessions_days_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/db/test_queue_turn_guards.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/modules/queue/test_turn_sessions.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/integration/v3_first_vertical/test_queue_session_cap_race.py"
+evidence = ["concurrency"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-FUTURE-001"
+path = "tests/e2e/test_queue_sessions_days_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-FUTURE-001"
+path = "tests/integration/v3_first_vertical/test_queue_session_cap_race.py"
+evidence = ["concurrency", "invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-REPRESENTATION-001"
+path = "tests/e2e/test_queue_sessions_days_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-RELEASE-001"
+path = "tests/e2e/test_queue_sessions_days_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-RELEASE-001"
+path = "tests/db/test_queue_turn_guards.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/e2e/test_no_show_rebook_notice_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_waitlist_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/db/test_quiet_hours.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-NO-SHOW-REBOOK-001"
+path = "tests/db/test_platform_default_timezone.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_reservation_lifecycle.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_reservation_lifecycle/test_reservation_lifecycle_outbox_composition.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-DEFAULT-BOOKING-POLICY-001"
+path = "tests/integration/v3_slot_offer_recovery/test_slot_offer_recovery.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-PATIENT-DATA-BY-CHAT-001"
+path = "tests/e2e/test_patient_data_by_chat_http.py"
+evidence = ["invariant", "adversarial", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-SESSION-001"
+path = "tests/db/test_queue_display_settings.py"
+evidence = ["invariant", "concurrency"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-001"
+path = "tests/db/test_queue_display_settings.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-001"
+path = "tests/e2e/test_queue_display_http.py"
+evidence = ["invariant", "contract"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/e2e/test_queue_display_http.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/e2e/test_queue_display_integration.py"
+evidence = ["invariant", "adversarial"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/modules/queue/test_display_domain.py"
+evidence = ["invariant"]
+
+[[proofs]]
+guarantee = "INV-QUEUE-DISPLAY-002"
+path = "tests/unit/test_change_feed_topics.py"
+evidence = ["invariant"]

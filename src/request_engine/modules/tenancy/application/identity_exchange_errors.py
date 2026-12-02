@@ -33,3 +33,15 @@ class IdentityExchangeAlreadyAdopted(IdentityExchangeError):
     def __init__(self, existing_party_id: UUID) -> None:
         self.existing_party_id = existing_party_id
         super().__init__("portable identity is already adopted by this organization")
+
+
+class SubjectChannelAdapterRequired(IdentityExchangeError):
+    """subject_channel_consent is asserted only by a trusted channel adapter, never a person."""
+
+
+class SubjectProfileUnavailable(IdentityExchangeError):
+    """No reusable platform profile for this sender here (one outcome for every reason)."""
+
+
+class SubjectHolderRequired(IdentityExchangeError):
+    """Saving a profile needs the sender to hold an own number in this business."""

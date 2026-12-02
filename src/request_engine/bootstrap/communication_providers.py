@@ -22,6 +22,12 @@ from request_engine.modules.platform_configuration.contracts.runtime import (
 from request_engine.platform.db.session import SessionFactory
 
 WEBHOOK_PROVIDER_CONNECTION_KEY = "primary"
+# Every (provider_key, connection_key) with a registered ProviderEvent handler
+# is exactly the set the HTTP callback authenticator may accept: a callback for
+# a connection without a handler is never admitted.
+PROVIDER_CALLBACK_CONNECTIONS: frozenset[ProviderEventKey] = frozenset(
+    {(webhook.WEBHOOK_PROVIDER_KEY, WEBHOOK_PROVIDER_CONNECTION_KEY)}
+)
 
 
 def build_communication_delivery_providers(
@@ -29,8 +35,14 @@ def build_communication_delivery_providers(
     webhook_base_url: str | None = None,
     webhook_auth_header: tuple[str, str] | None = None,
     managed_webhook_resolver: ActiveWebhookConfigurationResolver | None = None,
+    webhook_allow_insecure_loopback: bool = False,
 ) -> Mapping[str, CommunicationDeliveryProvider]:
-    """Compose Communications transports with managed-over-bootstrap precedence."""
+    """Compose Communications transports with managed-over-bootstrap precedence.
+
+    ``webhook_allow_insecure_loopback`` (development only, off by default) lets the
+    bootstrap webhook URL be ``http://localhost|127.0.0.1|[::1]``; every other http URL
+    is still refused and API-managed webhook configuration keeps requiring https.
+    """
 
     if webhook_auth_header is not None and not webhook_base_url:
         raise ValueError("webhook auth header requires a bootstrap webhook URL")
@@ -39,6 +51,7 @@ def build_communication_delivery_providers(
         webhook.WebhookDeliveryProvider(
             webhook_base_url,
             auth_header=webhook_auth_header,
+            allow_insecure_loopback=webhook_allow_insecure_loopback,
         )
         if webhook_base_url
         else None
@@ -65,9 +78,5 @@ def build_communication_provider_event_handlers(
     being silently dropped.
     """
 
-    return {
-        (
-            webhook.WEBHOOK_PROVIDER_KEY,
-            WEBHOOK_PROVIDER_CONNECTION_KEY,
-        ): DeliveryOutcomeEventHandler(session_factory),
-    }
+    handler = DeliveryOutcomeEventHandler(session_factory)
+    return dict.fromkeys(PROVIDER_CALLBACK_CONNECTIONS, handler)

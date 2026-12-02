@@ -9,6 +9,7 @@ from request_engine.modules.queue.contracts.triage import (
     RecallHoldKind,
     SkipReason,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +33,9 @@ class RecallHoldCommand:
     until_at: datetime | None = None
     event_key: str | None = None
     reason: str | None = None
+    # F7g: with the sender attested (X-RE-Inbound-Contact) the command runs in holder
+    # mode - only the holder's own turn, only a brief step-out or until they write.
+    inbound_contact: InboundContact | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +56,7 @@ class ReleaseRecallHoldCommand:
     hold_id: UUID
     expected_revision: int
     idempotency_key: str
+    inbound_contact: InboundContact | None = None
 
 
 class QueueTriageExecutor(Protocol):

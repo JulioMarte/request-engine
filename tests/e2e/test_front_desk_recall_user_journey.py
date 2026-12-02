@@ -12,8 +12,8 @@ from .front_desk_recall_support import (
     StaffRecallPayload,
     TriageResultPayload,
     book_and_check_in,
-    day_params,
     front_desk_actor,
+    today_params,
 )
 from .operational_support import PgConnection
 from .tenant_sandbox import auth, client_with_actors, seed_tenant_sandbox
@@ -29,9 +29,9 @@ async def test_human_front_desk_hold_refresh_release_journey(
     async with client_with_actors(
         e2e_session_factory, {sandbox.token: front_desk_actor(sandbox)}
     ) as client:
-        reservation, entry = await book_and_check_in(client, sandbox)
+        reservation, entry = await book_and_check_in(client, sandbox, e2e_admin_conn)
         before = await client.get(
-            "/v1/appointments/day-board", params=day_params(sandbox), headers=auth(sandbox)
+            "/v1/appointments/day-board", params=today_params(sandbox), headers=auth(sandbox)
         )
         before_items = cast(list[DayBoardPayload], before.json())
         assert before.status_code == 200 and before_items[0]["recall_eligible"] is True
@@ -53,7 +53,7 @@ async def test_human_front_desk_hold_refresh_release_journey(
         assert hold is not None
         staff = await client.get(f"/v1/queues/{sandbox.queue_id}/staff", headers=auth(sandbox))
         board = await client.get(
-            "/v1/appointments/day-board", params=day_params(sandbox), headers=auth(sandbox)
+            "/v1/appointments/day-board", params=today_params(sandbox), headers=auth(sandbox)
         )
         staff_items = cast(list[StaffRecallPayload], staff.json())
         board_items = cast(list[DayBoardPayload], board.json())
@@ -71,7 +71,7 @@ async def test_human_front_desk_hold_refresh_release_journey(
         )
         assert released.status_code == 200
         refreshed = await client.get(
-            "/v1/appointments/day-board", params=day_params(sandbox), headers=auth(sandbox)
+            "/v1/appointments/day-board", params=today_params(sandbox), headers=auth(sandbox)
         )
         refreshed_items = cast(list[DayBoardPayload], refreshed.json())
         assert refreshed_items[0]["recall_eligible"] is True
@@ -93,7 +93,7 @@ async def test_bot_retry_stale_ui_and_capability_rejection_are_fail_closed(
     )
     actors = {sandbox.token: front_desk_actor(sandbox), read_only_token: read_only}
     async with client_with_actors(e2e_session_factory, actors) as client:
-        _, entry = await book_and_check_in(client, sandbox)
+        _, entry = await book_and_check_in(client, sandbox, e2e_admin_conn)
         key = f"bot-hold-{uuid4().hex}"
         url = f"/v1/queue-entries/{entry['id']}/recall-hold"
         body: dict[str, str | int] = {

@@ -59,6 +59,7 @@ def add_party_contact_point_routes(
                     idempotency_key=idempotency_key,
                     platform=actor.platform,
                     technical_principal_id=actor.technical_principal_id,
+                    listed_for_another=body.listed_for_another,
                 ),
             )
         except ValueError as error:

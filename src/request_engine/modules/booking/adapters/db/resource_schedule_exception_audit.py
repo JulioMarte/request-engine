@@ -14,10 +14,12 @@ async def append_resource_exception_audit(
     exception_id: UUID,
     resource_id: UUID,
     exception_kind: str,
+    active: bool,
     idempotency_id: UUID,
     authority: OperationalAuthorityGrant,
     previous_revision: int,
     new_revision: int,
+    patient_reason: str | None = None,
 ) -> None:
     await append_audit(
         session,
@@ -31,6 +33,8 @@ async def append_resource_exception_audit(
             "authority": authority.audit_details(),
             "resource_id": str(resource_id),
             "exception_kind": exception_kind,
+            "active": active,
+            "patient_reason": patient_reason,
             "previous_resource_availability_revision": previous_revision,
             "new_resource_availability_revision": new_revision,
         },

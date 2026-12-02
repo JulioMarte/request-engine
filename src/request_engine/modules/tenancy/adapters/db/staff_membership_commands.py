@@ -27,16 +27,21 @@ from request_engine.modules.tenancy.application.errors import (
     StaffMembershipNotFound,
     StaffMembershipRevisionConflict,
 )
+from request_engine.modules.tenancy.application.staff_action_proofs import (
+    manage_authority_binding,
+)
 from request_engine.modules.tenancy.application.staff_authority import (
     validate_staff_capabilities,
 )
 from request_engine.platform.audit.postgres import append_audit
+from request_engine.platform.db.action_proofs import consume_action_proof
 from request_engine.platform.db.session import SessionFactory, actor_transaction
 from request_engine.platform.idempotency.postgres import (
     acquire_idempotency,
     command_fingerprint,
     complete_idempotency,
 )
+from request_engine.platform.security.action_proof import ActionProofReceipt
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 
 _INVITE_CAPABILITY = "staff.invite"
@@ -335,6 +340,21 @@ class PostgresStaffMembershipCommands:
                 _raise_staff_db_error(exc)
             if replay is not None:
                 return _replay_revision(replay, "authority_revision")
+            receipt: ActionProofReceipt | None = None
+            if command.action_proof is not None:
+                # ADR 0023: consume the passkey approval in this same transaction, bound
+                # to the binding recomputed from this command's own validated input.
+                receipt = await consume_action_proof(
+                    session,
+                    command.action_proof,
+                    manage_authority_binding(
+                        actor,
+                        membership_id=command.membership_id,
+                        expected_authority_revision=command.expected_authority_revision,
+                        desired_capabilities=desired,
+                    ),
+                    command="staff_manage_authority",
+                )
             try:
                 result = await session.execute(
                     text(
@@ -374,6 +394,10 @@ class PostgresStaffMembershipCommands:
                     subject_kind=IdentitySubjectKind.STAFF_MEMBERSHIP,
                     revision_before=command.expected_authority_revision,
                     revision_after=authority_revision,
+                    action_proof_id=None if receipt is None else receipt.proof_id,
+                    action_proof_credential_hash=(
+                        None if receipt is None else receipt.credential_hash
+                    ),
                 ),
             )
             return authority_revision

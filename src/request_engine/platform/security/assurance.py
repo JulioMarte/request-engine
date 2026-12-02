@@ -15,6 +15,8 @@ share one policy vocabulary. Classification is fail-closed:
 - WebAuthn only becomes ``PHISHING_RESISTANT`` when user verification was
   actually accepted, never merely because the method is present;
 - two or more independent non-recovery factors -> ``MFA``;
+- only an out-of-band sign-in code -> ``OUT_OF_BAND`` (ADR 0027), which satisfies nothing
+  but itself;
 - anything else -> ``SINGLE_FACTOR``.
 """
 
@@ -40,6 +42,9 @@ class AuthenticationMethod(Enum):
     WEBAUTHN = "webauthn"
     TOTP = "totp"
     RECOVERY_CODE = "recovery_code"
+    # ADR 0027: a one-time code delivered out of band (WhatsApp). Never an independent
+    # factor: it proves control of a phone number, which can be taken over.
+    SIGN_IN_CODE = "sign_in_code"
 
 
 class AuthenticationAssurance(Enum):
@@ -47,6 +52,9 @@ class AuthenticationAssurance(Enum):
     MFA = "mfa"
     PHISHING_RESISTANT = "phishing_resistant"
     RECOVERY = "recovery"
+    # ADR 0027: only an out-of-band code was proven. Satisfies no step-up requirement and
+    # never counts as a recent proof for authority-changing operations.
+    OUT_OF_BAND = "out_of_band"
 
 
 class InvalidAuthenticationEvidence(ValueError):
@@ -139,6 +147,8 @@ def classify_assurance(evidence: AuthenticationEvidence) -> AuthenticationAssura
         return AuthenticationAssurance.PHISHING_RESISTANT
     if len(methods & _INDEPENDENT_FACTORS) >= 2:
         return AuthenticationAssurance.MFA
+    if AuthenticationMethod.SIGN_IN_CODE in methods and not methods & _INDEPENDENT_FACTORS:
+        return AuthenticationAssurance.OUT_OF_BAND
     return AuthenticationAssurance.SINGLE_FACTOR
 
 
@@ -154,6 +164,8 @@ def assurance_satisfies(
 
     if required is AuthenticationAssurance.RECOVERY:
         return actual is AuthenticationAssurance.RECOVERY
+    if AuthenticationAssurance.OUT_OF_BAND in (actual, required):
+        return actual is required
     if actual is AuthenticationAssurance.RECOVERY:
         return required is AuthenticationAssurance.SINGLE_FACTOR
     return _ASSURANCE_RANK[actual] >= _ASSURANCE_RANK[required]

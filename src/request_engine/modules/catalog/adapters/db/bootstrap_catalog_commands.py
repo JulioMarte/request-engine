@@ -128,23 +128,27 @@ class PostgresCatalogBootstrapCommands:
 
     async def create_offering(self, command: CreateOfferingCommand) -> OfferingBootstrapState:
         booking_policy = _booking_policy(command)
-        fingerprint = command_fingerprint(
-            "catalog.create_offering",
-            {
-                "authority_party_id": command.authority_party_id,
-                "offering_key": command.offering_key.strip(),
-                "display_name": command.display_name.strip(),
-                "description": command.description,
-                "duration_minutes": command.duration_minutes,
-                "bookable": command.bookable,
-                "requestable": command.requestable,
-                "booking_policy": booking_policy,
-                "requirements": [
-                    {"capability_id": item.capability_id, "quantity": item.quantity}
-                    for item in command.requirements
-                ],
-            },
-        )
+        unit_label = None if command.unit_label is None else command.unit_label.strip()
+        public_data: dict[str, object] = {} if unit_label is None else {"unit_label": unit_label}
+        fingerprint_body: dict[str, object] = {
+            "authority_party_id": command.authority_party_id,
+            "offering_key": command.offering_key.strip(),
+            "display_name": command.display_name.strip(),
+            "description": command.description,
+            "duration_minutes": command.duration_minutes,
+            "bookable": command.bookable,
+            "requestable": command.requestable,
+            "booking_policy": booking_policy,
+            "requirements": [
+                {"capability_id": item.capability_id, "quantity": item.quantity}
+                for item in command.requirements
+            ],
+        }
+        # Only present labels enter the fingerprint, so pre-existing callers keep
+        # byte-identical fingerprints (and idempotent replays) across this change.
+        if unit_label is not None:
+            fingerprint_body["unit_label"] = unit_label
+        fingerprint = command_fingerprint("catalog.create_offering", fingerprint_body)
         try:
             async with tenant_transaction(
                 self._session_factory, command.organization_id
@@ -201,7 +205,7 @@ class PostgresCatalogBootstrapCommands:
                                 ) VALUES (
                                     :organization_id, :offering_id, 1, :duration_minutes,
                                     :bookable, :requestable, CAST(:booking_policy AS jsonb),
-                                    '{}'::jsonb
+                                    CAST(:public_data AS jsonb)
                                 ) RETURNING id
                                 """
                             ),
@@ -212,6 +216,7 @@ class PostgresCatalogBootstrapCommands:
                                 "bookable": command.bookable,
                                 "requestable": command.requestable,
                                 "booking_policy": json.dumps(booking_policy, separators=(",", ":")),
+                                "public_data": json.dumps(public_data, separators=(",", ":")),
                             },
                         )
                     ).scalar_one(),

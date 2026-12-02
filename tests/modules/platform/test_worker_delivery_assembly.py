@@ -23,6 +23,10 @@ class _ScheduledHandler:
     async def handle(self, lease: object) -> None:
         del lease
 
+    # The slot-offer handler also runs the offer deferred past quiet hours (2026-12-01).
+    async def handle_offer_after_quiet_hours(self, lease: object) -> None:
+        del lease
+
 
 class _LifecycleHandler:
     def handlers(self) -> dict[str, object]:

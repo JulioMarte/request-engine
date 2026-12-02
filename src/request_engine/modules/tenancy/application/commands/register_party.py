@@ -67,7 +67,9 @@ async def register_party(
                 f" (normalized {normalized})"
             )
         seen_contacts.add(key)
-        contact_points.append(PartyContactPointInput(contact.channel, normalized))
+        contact_points.append(
+            PartyContactPointInput(contact.channel, normalized, contact.listed_for_another)
+        )
     documents: list[PartyDocumentInput] = []
     seen_documents: set[tuple[str, str]] = set()
     for document in command.documents:

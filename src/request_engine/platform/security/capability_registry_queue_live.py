@@ -14,6 +14,11 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "List active service queues.",
         legacy_aliases=frozenset({"queue.read"}),
     ),
+    query_capability(
+        "queue.read_configuration",
+        CapabilityExposure.OPERATOR,
+        "Read bounded service queue configuration and revisions.",
+    ),
     command_capability(
         "queue.join",
         CapabilityExposure.PUBLIC,
@@ -37,6 +42,56 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="queue.manage",
         override_capability="queue.subject_override",
+        # The subject's own exit from a queue it joined (queue.join is low_impact_write).
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    query_capability(
+        "queue.read_own",
+        CapabilityExposure.PUBLIC,
+        "List the active turns of the channel-attested holder (number, ahead, range).",
+    ),
+    command_capability(
+        "queue.arrive",
+        CapabilityExposure.PUBLIC,
+        "Record that the client of a remote turn arrived («ya llegué»), keeping its place.",
+        revision=RevisionPolicy.REQUIRED,
+        party_scope="queue.manage",
+        override_capability="queue.subject_override",
+        # Reversible in effect (the client can leave); low impact: it only makes the turn
+        # callable and marks the appointment's attendance.
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    command_capability(
+        "queue.configure_policy",
+        CapabilityExposure.OPERATOR,
+        "Replace a queue's turn policy (ordering, remote turns, caps, notice thresholds).",
+        revision=RevisionPolicy.REQUIRED,
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    # ADR 0030 (the complete arrival-order queue): every one has a risk class, so the
+    # assistant can do what the secretary does when the owner hands it on.
+    command_capability(
+        "queue.configure_sessions",
+        CapabilityExposure.OPERATOR,
+        "Create, change or deactivate a queue's sessions (tandas: weekdays, start, cap).",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "queue.report_delay",
+        CapabilityExposure.OPERATOR,
+        "Record that a queue's session of a day starts later (the professional is late).",
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    command_capability(
+        "queue.issue_turn",
+        CapabilityExposure.OPERATOR,
+        "Give a numbered turn to a patient Party for today or a later day (desk, phone).",
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
+    ),
+    query_capability(
+        "queue.read_metrics",
+        CapabilityExposure.OPERATOR,
+        "Read per-session queue metrics (served, pace, absences, refused requests).",
     ),
     command_capability(
         "queue.call_next",
@@ -53,7 +108,7 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     command_capability(
         "queue.configure",
         CapabilityExposure.OPERATOR,
-        "Create a service queue as part of tenant onboarding.",
+        "Create, close or reopen a service queue and set its waiting-room display settings.",
     ),
     command_capability(
         "queue.manage_intake",
@@ -77,6 +132,13 @@ LIVE_QUEUE_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "queue.staff_read",
         CapabilityExposure.OPERATOR,
         "Read the active staff live-queue projection.",
+    ),
+    # Waiting-room screen (2026-11-26): ticket codes, room and counts, never a full name,
+    # phone, document, reason or priority kind. Grantable to a display-only integration.
+    query_capability(
+        "queue.display_read",
+        CapabilityExposure.OPERATOR,
+        "Read the PII-free waiting-room display projection of one queue (codes, room, counts).",
     ),
     query_capability(
         "queue.staff_history_read",

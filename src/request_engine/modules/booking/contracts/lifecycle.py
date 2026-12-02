@@ -26,6 +26,34 @@ class ReservationLifecycleSnapshot:
     revision: int
     no_show_after_minutes: int | None
     notification_plan: ReservationNotificationPlan
+    # IANA zone of the Reservation's Location, else org default, else platform default
+    # (communications uses it for patient quiet hours).
+    timezone: str | None = None
+    # When staff last moved the appointment to another patient (None = never). Reminder
+    # intents of a changed subject are keyed by it so they follow the new patient.
+    subject_changed_at: datetime | None = None
+    # How the appointment was booked, from the Reservation's immutable booking contact:
+    # "inbound_contact" when the booking command carried an admitted
+    # ``X-RE-Inbound-Contact`` (that contact is ``booked_by_contact_*``, canonical form
+    # as a ContactPoint's normalized value), else "business" (staff panel, owner or
+    # agent tool without the header, waitlist offer acceptance, integrations; the
+    # engine does not persist which).
+    booked_via: str = "business"
+    booked_by_contact_channel: str | None = None
+    booked_by_contact_value: str | None = None
+    # Display words for patient notices, read when the snapshot is taken (a later rename
+    # does not reach already written notices). Never internal notes or health data.
+    # Offering display name.
+    service_name: str | None = None
+    # Display name of the one Resource the Reservation holds, only when it holds exactly
+    # one active exclusive Resource (the professional); else None.
+    resource_name: str | None = None
+    # The Reservation's Location display name and its address as one human line
+    # (address_line1, address_line2, locality, administrative_area); None when absent.
+    location_name: str | None = None
+    location_address: str | None = None
+    # Display name of the subject Party (who the appointment is for).
+    patient_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

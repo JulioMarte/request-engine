@@ -5,6 +5,11 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.booking.contracts.appointments import Reservation, ResourceChoice
+from request_engine.modules.catalog.contracts.patient_reasons import (
+    PatientReasonCode,
+    is_patient_reason,
+)
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +28,9 @@ class RescheduleReservationCommand:
     expected_location_operational_revision: int
     expected_configuration_fingerprint: str
     allow_subject_override: bool = False
+    inbound_contact: InboundContact | None = None
+    # Code the patient may be told (business reschedule only).
+    patient_reason: PatientReasonCode | None = None
 
 
 class RescheduleReservationHandler(Protocol):
@@ -39,6 +47,8 @@ async def reschedule_reservation(
         raise ValueError("idempotency_key is required")
     if command.expected_revision <= 0:
         raise ValueError("expected_revision must be positive")
+    if command.patient_reason is not None and not is_patient_reason(command.patient_reason):
+        raise ValueError("patient_reason is not a known code")
     if not command.resources:
         raise ValueError("at least one ResourceChoice is required")
     if command.expected_planned_duration_minutes <= 0:

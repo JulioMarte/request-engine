@@ -16,10 +16,16 @@ from request_engine.platform.security.identity_resolution import (
 )
 from request_engine.platform.security.native_auth import (
     NativeAuthenticationError,
+    PasskeyUnknown,
     PasswordPolicyViolation,
 )
 from request_engine.platform.security.native_http import TenantContextInvalid
 from request_engine.platform.security.native_human_auth import NativeIdentityAlreadyExists
+from request_engine.platform.security.native_login_email import (
+    LoginEmailInvalid,
+    LoginEmailNotAllowed,
+    LoginEmailUnavailable,
+)
 from request_engine.platform.security.oidc_auth import OidcAuthenticationRequired
 from request_engine.platform.security.workload_auth import WorkloadAuthenticationError
 
@@ -47,6 +53,38 @@ def native_identity_input_error_response(
     )
 
 
+def login_email_error_response(
+    exc: LoginEmailInvalid | LoginEmailUnavailable | LoginEmailNotAllowed,
+) -> JSONResponse:
+    """ADR 0029: the optional login email; nothing was written when this is returned."""
+    if isinstance(exc, LoginEmailUnavailable):
+        status_code, code, message, resolution = (
+            status.HTTP_409_CONFLICT,
+            "login_email_unavailable",
+            "that email is already used to sign in to another account",
+            ErrorResolution.FIX_REQUEST,
+        )
+    elif isinstance(exc, LoginEmailNotAllowed):
+        status_code, code, message, resolution = (
+            status.HTTP_403_FORBIDDEN,
+            "login_email_not_allowed",
+            "platform owner accounts cannot have a login email",
+            ErrorResolution.NONE,
+        )
+    else:
+        status_code, code, message, resolution = (
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "login_email_invalid",
+            "login email must look like name@domain.tld (at most 254 characters, no spaces)",
+            ErrorResolution.FIX_REQUEST,
+        )
+    return render_error_response(
+        status_code,
+        ErrorBody(code=code, message=message, resolution=resolution, retryable=False),
+        headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+    )
+
+
 def native_enrollment_unavailable_response() -> JSONResponse:
     """Do not reveal whether the configured authority is absent, disabled or of another kind."""
     return render_error_response(
@@ -64,6 +102,19 @@ def native_enrollment_unavailable_response() -> JSONResponse:
 async def native_authentication_error_handler(_: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, NativeAuthenticationError):
         raise exc
+    if isinstance(exc, PasskeyUnknown):
+        # Valid challenge, credential not here (ADR 0025 addendum): the page asks the password
+        # manager to drop that passkey (WebAuthn Signal API). Still 401, still no session.
+        return render_error_response(
+            status.HTTP_401_UNAUTHORIZED,
+            ErrorBody(
+                code="passkey_unknown",
+                message="this passkey is not registered for any account here",
+                resolution=ErrorResolution.REAUTHENTICATE,
+                retryable=False,
+            ),
+            headers={"Cache-Control": "no-store", "Pragma": "no-cache"},
+        )
     return render_error_response(
         status.HTTP_401_UNAUTHORIZED,
         ErrorBody(

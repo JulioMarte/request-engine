@@ -11,6 +11,9 @@ from request_engine.modules.tenancy.application.identity_exchange_errors import 
     IdentityExchangeOperatorRequired,
     IdentityExchangeProfileInvalid,
     IdentityExchangeUnavailable,
+    SubjectChannelAdapterRequired,
+    SubjectHolderRequired,
+    SubjectProfileUnavailable,
 )
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 
@@ -42,6 +45,28 @@ async def _exchange_error(_: Request, exc: Exception) -> JSONResponse:
             "identity_exchange_unavailable",
             str(exc),
             ErrorResolution.OPERATOR_INTERVENTION,
+        )
+    if isinstance(exc, SubjectChannelAdapterRequired):
+        return _response(
+            status.HTTP_403_FORBIDDEN,
+            "identity_exchange_channel_adapter_required",
+            str(exc),
+            ErrorResolution.FIX_REQUEST,
+        )
+    if isinstance(exc, SubjectHolderRequired):
+        return _response(
+            status.HTTP_403_FORBIDDEN,
+            "holder_contact_required",
+            str(exc),
+            ErrorResolution.REQUEST_AUTHORITY,
+        )
+    if isinstance(exc, SubjectProfileUnavailable):
+        # One code and one message for every reason (none, revoked, stale, already here).
+        return _response(
+            status.HTTP_409_CONFLICT,
+            "platform_profile_unavailable",
+            "no reusable platform profile",
+            ErrorResolution.CHOOSE_ALTERNATIVE,
         )
     if isinstance(exc, IdentityExchangeOperatorRequired):
         return _response(

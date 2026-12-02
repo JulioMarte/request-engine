@@ -3,6 +3,11 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from request_engine.modules.catalog.contracts.patient_reasons import (
+    PatientReasonCode,
+    is_patient_reason,
+)
+
 ResourceScheduleExceptionKind = Literal["available", "unavailable"]
 
 
@@ -15,6 +20,9 @@ class ResourceScheduleExceptionState:
     exception_kind: ResourceScheduleExceptionKind
     reason: str | None
     resource_availability_revision: int
+    active: bool = True
+    # Code the patient may be told (closed vocabulary); never the free-text reason.
+    patient_reason: PatientReasonCode | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +38,8 @@ class SetResourceScheduleExceptionCommand:
     idempotency_key: str
     exception_id: UUID | None = None
     reason: str | None = None
+    active: bool = True
+    patient_reason: PatientReasonCode | None = None
 
 
 class SetResourceScheduleExceptionHandler(Protocol):
@@ -56,4 +66,9 @@ async def set_resource_schedule_exception(
         raise ValueError("end_at must be after start_at")
     if command.reason is not None and not command.reason.strip():
         raise ValueError("reason cannot be blank")
+    if command.patient_reason is not None:
+        if not is_patient_reason(command.patient_reason):
+            raise ValueError("patient_reason is not a known code")
+        if not command.active or command.exception_kind != "unavailable":
+            raise ValueError("patient_reason applies only to an active unavailable exception")
     return await handler.set_resource_schedule_exception(command)

@@ -4,6 +4,7 @@ from request_engine.platform.security.capability_types import (
     command_capability,
     query_capability,
 )
+from request_engine.platform.security.operation_risk import OperationRiskClass
 
 CATALOG_SUPPLY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     query_capability(
@@ -18,5 +19,10 @@ CATALOG_SUPPLY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
             "Manage tenant Catalog configuration, including Locations, service/capability "
             "configuration, Offerings, operational hours, contacts, holidays and booking terms."
         ),
+        # REVERSIBLE_WRITE: every change is tenant configuration that a later command can
+        # restore. Booking-term prices are configuration of what will be quoted, not money
+        # movement (no charge, refund or payout happens here), so this is not FINANCIAL.
+        # Writes still require an exact operations.manage_* Representation per command.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
 )

@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import FastAPI
 
 import request_engine.modules.booking.api as booking_api
@@ -22,7 +24,10 @@ from request_engine.modules.booking.api.recovery import build_recovery_booking_p
 from request_engine.modules.catalog.api import install_http as install_catalog_http
 from request_engine.modules.catalog.api.copilot import build_copilot_catalog_reader
 from request_engine.modules.communications.api import (
+    build_communication_preferences,
+    build_notification_scheduler,
     build_staff_invitation_delivery_recorder,
+    build_third_party_consent_notification,
 )
 from request_engine.modules.communications.api import (
     install_http as install_communications_http,
@@ -41,10 +46,18 @@ from request_engine.modules.queue.api.copilot import build_copilot_queue_runtime
 from request_engine.modules.queue.api.live_capacity import (
     build_live_capacity_source as build_queue_live_capacity_source,
 )
+from request_engine.modules.receivables.api import install_http as install_receivables_http
 from request_engine.modules.requests.api import install_http as install_requests_http
+from request_engine.modules.requests.api import install_third_party_consent_http
 from request_engine.platform.db.session import SessionFactory
 from request_engine.platform.secrets.delivery import RecoverySecretStaging
 from request_engine.platform.security.http import ActorResolver
+from request_engine.platform.security.native_passkey_enrollment import (
+    NativePasskeyEnrollmentService,
+)
+from request_engine.platform.security.native_recovery_addresses import (
+    NativeRecoveryAddressService,
+)
 from request_engine.platform.security.oidc_link import OidcLinkVerifier
 from request_engine.platform.security.subject_http import HttpSubjectResolver
 
@@ -57,10 +70,14 @@ def install_business_modules(
     slot_offer_ports: queue_api.QueueSlotOfferHttpPorts | None,
     subject_resolver: HttpSubjectResolver | None = None,
     staff_invitation_delivery: RecoverySecretStaging | None = None,
+    staff_invitation_accept_url: str | None = None,
     appointment_option_signing_key: bytes | None = None,
     appointment_option_codec: booking_api.AppointmentOptionCodec | None = None,
     identity_exchange_fingerprint_key: bytes | None = None,
     identity_link_verifier: OidcLinkVerifier | None = None,
+    native_identity_authority_id: UUID | None = None,
+    passkey_enrollment: NativePasskeyEnrollmentService | None = None,
+    native_recovery_addresses: NativeRecoveryAddressService | None = None,
 ) -> None:
     tenancy_api.install_http(
         app,
@@ -69,19 +86,30 @@ def install_business_modules(
         subject_resolver=subject_resolver,
         invitation_secret_delivery=staff_invitation_delivery,
         invitation_delivery_recorder=build_staff_invitation_delivery_recorder(),
+        invitation_acceptance_url=staff_invitation_accept_url,
         identity_exchange_fingerprint_key=identity_exchange_fingerprint_key,
         identity_link_verifier=identity_link_verifier,
         resource_authority_inspectors=(build_resource_authority_inspector(session_factory),),
+        native_identity_authority_id=native_identity_authority_id,
+        passkey_enrollment=passkey_enrollment,
+        native_recovery_addresses=native_recovery_addresses,
     )
     install_requests_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
     install_catalog_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
-    booking_api.install_http(
+    consented_changes = booking_api.install_http(
         app,
         session_factory=session_factory,
         actor_resolver=actor_resolver,
         party_authority_reader=tenancy_api.build_party_authority_reader(session_factory),
         appointment_option_signing_key=appointment_option_signing_key,
         appointment_option_codec=appointment_option_codec,
+    )
+    install_third_party_consent_http(
+        app,
+        session_factory=session_factory,
+        actor_resolver=actor_resolver,
+        booking=consented_changes,
+        notification=build_third_party_consent_notification(),
     )
     queue_api.install_http(
         app,
@@ -102,6 +130,13 @@ def install_business_modules(
         delivery_source=delivery_capacity,
     )
     install_communications_http(app, session_factory=session_factory, actor_resolver=actor_resolver)
+    install_receivables_http(
+        app,
+        session_factory=session_factory,
+        actor_resolver=actor_resolver,
+        reminder_scheduler=build_notification_scheduler(),
+        preferences=build_communication_preferences(),
+    )
     onboarding_api.install_http(
         app,
         actor_resolver=actor_resolver,

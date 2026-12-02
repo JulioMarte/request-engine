@@ -74,6 +74,7 @@ def contact_point_rows(command: RegisterPartyCommand, party_id: UUID) -> list[di
             "channel": contact.channel,
             "normalized_value": contact.value,
             "verified": True,
+            "listed_for_another": contact.listed_for_another,
             "principal_id": command.principal_id,
             **attribution_values(command),
         }
@@ -89,6 +90,7 @@ def single_contact_point_row(command: AddPartyContactPointCommand) -> list[dict[
             "channel": command.channel,
             "normalized_value": command.value,
             "verified": True,
+            "listed_for_another": command.listed_for_another,
             "principal_id": command.principal_id,
             **attribution_values(command),
         }

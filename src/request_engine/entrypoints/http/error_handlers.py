@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
 
 from request_engine.entrypoints.http.errors import (
+    action_proof_invalid_handler,
+    action_proof_mismatch_handler,
     authentication_required_handler,
     capability_required_handler,
     http_exception_handler,
@@ -19,6 +21,7 @@ from request_engine.entrypoints.http.errors import (
     render_error_response,
     request_validation_error_handler,
     unexpected_error_handler,
+    webauthn_origin_not_allowed_handler,
 )
 from request_engine.entrypoints.http.native_auth_errors import (
     delegation_resolution_error_handler,
@@ -29,6 +32,7 @@ from request_engine.entrypoints.http.native_auth_errors import (
     workload_authentication_error_handler,
 )
 from request_engine.entrypoints.http.operational_errors import (
+    inbound_contact_invalid_handler,
     operational_authority_required_handler,
     public_contact_validation_error_handler,
 )
@@ -45,6 +49,7 @@ from request_engine.platform.security.acting_operator import (
     AgentActingOperatorRelayForbidden,
     OperatorResolutionUnavailable,
 )
+from request_engine.platform.security.action_proof import ActionProofInvalid, ActionProofMismatch
 from request_engine.platform.security.agent_policy import (
     AgentBudgetExceeded,
     AgentPolicyDenied,
@@ -68,11 +73,13 @@ from request_engine.platform.security.identity_resolution import (
     TenantContextAmbiguous,
     TenantContextRequired,
 )
+from request_engine.platform.security.inbound_contact import InboundContactInvalid
 from request_engine.platform.security.native_auth import NativeAuthenticationError
 from request_engine.platform.security.native_http import TenantContextInvalid
 from request_engine.platform.security.oidc_auth import OidcAuthenticationRequired
 from request_engine.platform.security.operational_authority import OperationalAuthorityRequired
 from request_engine.platform.security.password_work import PasswordWorkCapacityExceeded
+from request_engine.platform.security.webauthn import WebAuthnOriginNotAllowed
 from request_engine.platform.security.workload_auth import WorkloadAuthenticationError
 
 
@@ -172,6 +179,9 @@ def add_global_error_handlers(app: FastAPI) -> None:
         app.add_exception_handler(error_type, identity_resolution_error_handler)
     app.add_exception_handler(CapabilityRequired, capability_required_handler)
     app.add_exception_handler(ReauthenticationRequired, reauthentication_required_handler)
+    app.add_exception_handler(ActionProofInvalid, action_proof_invalid_handler)
+    app.add_exception_handler(ActionProofMismatch, action_proof_mismatch_handler)
+    app.add_exception_handler(WebAuthnOriginNotAllowed, webauthn_origin_not_allowed_handler)
     app.add_exception_handler(
         PhishingResistantAuthenticationRequired, phishing_resistant_auth_required_handler
     )
@@ -188,6 +198,7 @@ def add_global_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AgentRiskDenied, agent_risk_denied_handler)
     app.add_exception_handler(AgentBudgetExceeded, agent_budget_exceeded_handler)
     app.add_exception_handler(PublicContactValidationError, public_contact_validation_error_handler)
+    app.add_exception_handler(InboundContactInvalid, inbound_contact_invalid_handler)
     app.add_exception_handler(IdempotencyConflict, idempotency_conflict_handler)
     app.add_exception_handler(RequestValidationError, request_validation_error_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)

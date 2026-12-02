@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -61,7 +61,8 @@ async def test_staff_live_queue_excludes_terminals_and_history_is_paginated(
         queue_id=sandbox.queue_id,
         party_id=sandbox.party_id,
         status="waiting",
-        admitted_at=datetime(2035, 1, 1, 11, 0, tzinfo=UTC),
+        # The live staff read lists today's turns only (service day, migration 0026).
+        admitted_at=datetime.now(UTC) - timedelta(minutes=1),
     )
     params = {
         "window_start": "2035-01-01T00:00:00+00:00",

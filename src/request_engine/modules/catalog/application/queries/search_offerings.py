@@ -25,6 +25,8 @@ class OfferingSummary:
     description: str | None
     latest_version: OfferingVersionInfo
     eligible_location_ids: tuple[UUID, ...] | None = None
+    # F1: appointment | arrival | both, from the latest version's effective policy.
+    attendance_mode: str = "appointment"
 
 
 @dataclass(frozen=True, slots=True)

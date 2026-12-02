@@ -65,3 +65,21 @@ def identity_document_fingerprint(
         raise RuntimeError("identity exchange key must contain at least 32 bytes")
     message = (f"{_NAMESPACE}|{document.kind}|{document.authority}|{document.value}").encode()
     return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+_CHANNEL_NAMESPACE = "identity-exchange:v1|channel"
+
+
+def subject_channel_fingerprint(key: bytes | None, channel: str, normalized_value: str) -> str:
+    """Keyed equality fingerprint of the subject's own channel contact (T2 platform profile).
+
+    A separate namespace from strong documents, so a number can never collide with, or be
+    looked up as, a cédula/passport/RNC alias; only ``whatsapp`` proves control of a number.
+    """
+
+    if key is None or len(key) < _MINIMUM_KEY_BYTES:
+        raise RuntimeError("identity exchange key must contain at least 32 bytes")
+    if channel != "whatsapp":
+        raise ValueError("only a WhatsApp number can key a subject platform profile")
+    message = f"{_CHANNEL_NAMESPACE}|{channel}|{normalized_value}".encode()
+    return hmac.new(key, message, hashlib.sha256).hexdigest()

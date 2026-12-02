@@ -11,6 +11,10 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.catalog.adapters.db.location_closure_events import (
+    append_location_closed,
+    stored_patient_reason,
+)
 from request_engine.modules.catalog.application.commands.configure_offering_version_booking_terms import (  # noqa: E501
     ConfigureOfferingVersionBookingTermsCommand,
     OfferingVersionBookingTermsState,
@@ -28,6 +32,8 @@ from request_engine.modules.catalog.application.commands.set_location_public_con
 from request_engine.modules.catalog.application.commands.update_location_operational_info import (
     LocationOperationalInfoState,
     UpdateLocationOperationalInfoCommand,
+    normalize_directions,
+    validate_display_name,
 )
 from request_engine.modules.catalog.application.errors import (
     CatalogConfigurationConflict,
@@ -57,6 +63,14 @@ class PostgresOperationalProfileCommands:
     ) -> LocationOperationalInfoState:
         _validate_timezone(command.timezone)
         geocoded_at = _aware_utc(command.geocoded_at, "geocoded_at")
+        display_name = (
+            validate_display_name(command.display_name)
+            if command.display_name is not None
+            else None
+        )
+        directions = (
+            normalize_directions(command.directions) if command.directions_provided else None
+        )
         fingerprint = command_fingerprint(
             "catalog.update_location_operational_info",
             {
@@ -75,6 +89,12 @@ class PostgresOperationalProfileCommands:
                 "geocoding_source": command.geocoding_source,
                 "geocoded_at": geocoded_at,
                 "expected_operational_revision": command.expected_operational_revision,
+                "display_name": display_name,
+                **(
+                    {"directions_provided": True, "directions": directions}
+                    if command.directions_provided
+                    else {}
+                ),
             },
         )
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
@@ -137,6 +157,7 @@ class PostgresOperationalProfileCommands:
                             UPDATE request_engine.locations
                                SET timezone = :timezone,
                                    active = :active,
+                                   display_name = COALESCE(:display_name, display_name),
                                    address_line1 = :address_line1,
                                    address_line2 = :address_line2,
                                    locality = :locality,
@@ -147,14 +168,19 @@ class PostgresOperationalProfileCommands:
                                    longitude = :longitude,
                                    geocoding_source = :geocoding_source,
                                    geocoded_at = :geocoded_at,
+                                   directions = CASE
+                                       WHEN CAST(:directions_provided AS boolean)
+                                           THEN CAST(:directions AS text)
+                                       ELSE directions
+                                   END,
                                    updated_at = clock_timestamp()
                              WHERE organization_id = :organization_id
                                AND id = :location_id
-                            RETURNING id, timezone, active,
+                            RETURNING id, display_name, timezone, active,
                                       address_line1, address_line2, locality,
                                       administrative_area, postal_code, country_code,
                                       latitude, longitude, geocoding_source, geocoded_at,
-                                      operational_revision
+                                      operational_revision, directions
                             """
                         ),
                         {
@@ -162,6 +188,7 @@ class PostgresOperationalProfileCommands:
                             "location_id": command.location_id,
                             "timezone": command.timezone,
                             "active": command.active,
+                            "display_name": display_name,
                             "address_line1": _clean_optional(command.address_line1),
                             "address_line2": _clean_optional(command.address_line2),
                             "locality": _clean_optional(command.locality),
@@ -172,6 +199,8 @@ class PostgresOperationalProfileCommands:
                             "longitude": command.longitude,
                             "geocoding_source": _clean_optional(command.geocoding_source),
                             "geocoded_at": geocoded_at,
+                            "directions_provided": command.directions_provided,
+                            "directions": directions,
                         },
                     )
                 )
@@ -192,6 +221,8 @@ class PostgresOperationalProfileCommands:
                     "previous_operational_revision": current_revision,
                     "new_operational_revision": state.operational_revision,
                     "booking_material_change": (state.operational_revision != current_revision),
+                    "display_name_provided": display_name is not None,
+                    "directions_provided": command.directions_provided,
                 },
             )
             await complete_idempotency(
@@ -354,6 +385,12 @@ class PostgresOperationalProfileCommands:
                 "reason": command.reason,
                 "active": command.active,
                 "expected_operational_revision": command.expected_operational_revision,
+                # Only when given, so receipts recorded before the field keep matching.
+                **(
+                    {"patient_reason": command.patient_reason}
+                    if command.patient_reason is not None
+                    else {}
+                ),
             },
         )
         try:
@@ -475,6 +512,7 @@ class PostgresOperationalProfileCommands:
                     reason=command.reason,
                     active=command.active,
                     operational_revision=final_revision,
+                    patient_reason=command.patient_reason,
                 )
                 await append_audit(
                     session,
@@ -489,10 +527,21 @@ class PostgresOperationalProfileCommands:
                         "location_id": str(command.location_id),
                         "exception_kind": command.exception_kind,
                         "active": command.active,
+                        "patient_reason": command.patient_reason,
                         "previous_operational_revision": current_revision,
                         "new_operational_revision": final_revision,
                     },
                 )
+                if command.active and command.exception_kind == "unavailable":
+                    await append_location_closed(
+                        session,
+                        organization_id=command.organization_id,
+                        location_id=command.location_id,
+                        exception_id=exception_id,
+                        start_at=start_at,
+                        end_at=end_at,
+                        patient_reason=command.patient_reason,
+                    )
                 await complete_idempotency(
                     session,
                     idempotency_id,
@@ -719,6 +768,8 @@ def _location_state_from_row(row: RowMapping) -> LocationOperationalInfoState:
         geocoding_source=cast(str | None, row["geocoding_source"]),
         geocoded_at=cast(datetime | None, row["geocoded_at"]),
         operational_revision=cast(int, row["operational_revision"]),
+        display_name=cast(str, row["display_name"]),
+        directions=cast(str | None, row["directions"]),
     )
 
 
@@ -738,6 +789,8 @@ def _location_state_to_json(state: LocationOperationalInfoState) -> dict[str, ob
         "geocoding_source": state.geocoding_source,
         "geocoded_at": state.geocoded_at.isoformat() if state.geocoded_at else None,
         "operational_revision": state.operational_revision,
+        "display_name": state.display_name,
+        "directions": state.directions,
     }
 
 
@@ -760,6 +813,8 @@ def _location_state_from_json(value: dict[str, object]) -> LocationOperationalIn
         geocoding_source=cast(str | None, value.get("geocoding_source")),
         geocoded_at=datetime.fromisoformat(geocoded_at) if geocoded_at else None,
         operational_revision=cast(int, value["operational_revision"]),
+        display_name=cast(str | None, value.get("display_name")),
+        directions=cast(str | None, value.get("directions")),
     )
 
 
@@ -808,6 +863,7 @@ def _hours_exception_to_json(state: LocationHoursExceptionState) -> dict[str, ob
         "reason": state.reason,
         "active": state.active,
         "operational_revision": state.operational_revision,
+        "patient_reason": state.patient_reason,
     }
 
 
@@ -824,6 +880,8 @@ def _hours_exception_from_json(value: dict[str, object]) -> LocationHoursExcepti
         reason=cast(str | None, value.get("reason")),
         active=cast(bool, value["active"]),
         operational_revision=cast(int, value["operational_revision"]),
+        # Receipts recorded before patient reasons existed carry none.
+        patient_reason=stored_patient_reason(value.get("patient_reason")),
     )
 
 

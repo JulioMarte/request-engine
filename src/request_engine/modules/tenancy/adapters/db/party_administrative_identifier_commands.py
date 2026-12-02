@@ -1,4 +1,9 @@
-"""PostgreSQL command adapter for Party administrative identifiers."""
+"""PostgreSQL command adapter for Party administrative identifiers.
+
+From a chat (``holder_contact`` set, owner decision 2026-11-24) the sender's evidence is
+locked ``FOR SHARE`` before the Party ``FOR UPDATE`` (``party_sender_authority``), the
+row is subject-attributed, and a conflict with another Party never names that Party.
+"""
 
 from collections.abc import Mapping
 from typing import cast
@@ -18,6 +23,9 @@ from request_engine.modules.tenancy.adapters.db.party_administrative_identifier_
 )
 from request_engine.modules.tenancy.adapters.db.party_registry_rows import attribution_values
 from request_engine.modules.tenancy.adapters.db.party_registry_store import lock_party
+from request_engine.modules.tenancy.adapters.db.party_sender_authority import (
+    require_sender_may_record_for,
+)
 from request_engine.modules.tenancy.application.administrative_identifier_errors import (
     PartyAdministrativeIdentifierConflict,
 )
@@ -60,6 +68,15 @@ class PostgresPartyAdministrativeIdentifierCommands:
                 payload = cast(Mapping[str, object], replay["identifier"])
                 return identifier_from_json(payload)
 
+            evidence: dict[str, object] = {}
+            if command.holder_contact is not None:
+                evidence = await require_sender_may_record_for(
+                    session,
+                    organization_id=command.organization_id,
+                    principal_id=command.principal_id,
+                    party_id=command.party_id,
+                    contact=command.holder_contact,
+                )
             await lock_party(session, command.organization_id, command.party_id)
             params = sql_values(command)
             row = (await session.execute(INSERT_IDENTIFIER, params)).mappings().first()
@@ -83,6 +100,7 @@ class PostgresPartyAdministrativeIdentifierCommands:
                         "issuer": command.issuer,
                         "normalized_value": command.normalized_value,
                         **attribution_values(command),
+                        **evidence,
                     },
                 )
             await complete_idempotency(
@@ -107,9 +125,14 @@ class PostgresPartyAdministrativeIdentifierCommands:
             and identifier.normalized_value == command.normalized_value
         ):
             return identifier
+        same_party = identifier.party_id == command.party_id
         raise PartyAdministrativeIdentifierConflict(
             kind=command.kind,
             issuer=command.issuer,
             normalized_value=command.normalized_value,
-            existing_party_id=identifier.party_id,
+            # A chat sender never learns which other record holds a number.
+            existing_party_id=(
+                identifier.party_id if same_party or command.holder_contact is None else None
+            ),
+            conflict="party_has_other_identifier" if same_party else "value_held_by_other_party",
         )

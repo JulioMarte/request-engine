@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
 
@@ -40,6 +41,9 @@ class BusinessLocation:
     administrative_area: str | None = None
     postal_code: str | None = None
     country_code: str | None = None
+    latitude: Decimal | None = None
+    longitude: Decimal | None = None
+    directions: str | None = None
     contacts: tuple[PublicContactEndpoint, ...] = ()
     operational_hours: tuple[OperationalHoursWindow, ...] = ()
     hours_exceptions: tuple[OperationalHoursException, ...] = ()

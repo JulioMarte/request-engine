@@ -25,4 +25,7 @@ def test_authoritative_booking_mutations_resolve_subject_authority_in_transactio
     assert booking_writers.count("require_subject_authority(") >= 2
     assert commitment_commands.count("require_subject_authority(") >= 1
     assert '"subject_authority": authority.audit_details()' in booking_writers
-    assert '"subject_authority": authority.audit_details()' in commitment_commands
+    # Reschedule (and the closure-offer accept, which reuses it) audits the authority
+    # resolved in the same transaction through apply_reschedule.
+    assert "authority_details=authority.audit_details()" in commitment_commands
+    assert '"subject_authority": authority_details' in commitment_commands

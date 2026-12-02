@@ -162,7 +162,8 @@ class IdentityPrincipalResolver:
             principal_id=binding.principal_id,
             capabilities=recovery_safe_capabilities(
                 authority.capabilities,
-                recovery_restricted=recovery_restricted,
+                recovery_restricted=recovery_restricted
+                or _metadata_flag(subject, "recovery_derived"),
             ),
             principal_kind=principal_kind,
             authentication_method=authentication_method,
@@ -205,7 +206,8 @@ class IdentityPrincipalResolver:
             principal_id=binding.principal_id,
             capabilities=recovery_safe_capabilities(
                 authority.capabilities,
-                recovery_restricted=recovery_restricted,
+                recovery_restricted=recovery_restricted
+                or _metadata_flag(subject, "recovery_derived"),
             ),
             authority_revision=authority.authority_revision,
             principal_kind=principal_kind,
@@ -230,6 +232,10 @@ def _authority_id(subject: AuthenticatedSubject) -> UUID:
 
 
 def _authenticated_at(subject: AuthenticatedSubject) -> datetime | None:
+    # ADR 0027: a proof that may never count as recent is no freshness basis at all, so
+    # every recent-authentication guard fails closed for it.
+    if subject.metadata.get("freshness_eligible") == "false":
+        return None
     value = subject.metadata.get("authenticated_at")
     if value is None:
         return None

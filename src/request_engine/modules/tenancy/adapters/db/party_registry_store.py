@@ -22,10 +22,10 @@ _INSERT_PARTY_SQL = text(
 _INSERT_CONTACT_POINT_SQL = text(
     """
     INSERT INTO request_engine.party_contact_points
-        (organization_id, party_id, channel, normalized_value, verified, source_kind,
-         platform, relay_principal_id, created_by_principal_id)
-    VALUES (:organization_id, :party_id, :channel, :normalized_value, :verified, :source_kind,
-            :platform, :relay_principal_id, :principal_id)
+        (organization_id, party_id, channel, normalized_value, verified, listed_for_another,
+         source_kind, platform, relay_principal_id, created_by_principal_id)
+    VALUES (:organization_id, :party_id, :channel, :normalized_value, :verified,
+            :listed_for_another, :source_kind, :platform, :relay_principal_id, :principal_id)
     RETURNING id
     """
 )

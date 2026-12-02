@@ -22,7 +22,8 @@ SELECT o.id,
        latest.duration_minutes,
        latest.bookable,
        latest.requestable,
-       latest.public_data
+       latest.public_data,
+       latest.attendance_mode
 FROM request_engine.offerings AS o
 JOIN LATERAL (
     SELECT ov.id,
@@ -30,7 +31,17 @@ JOIN LATERAL (
            ov.duration_minutes,
            ov.bookable,
            ov.requestable,
-           ov.public_data
+           ov.public_data,
+           -- F1: the effective booking policy's attendance mode (absent = appointment).
+           COALESCE(
+               (SELECT pol.booking_policy
+                  FROM request_engine.offering_version_booking_policies pol
+                 WHERE pol.organization_id = ov.organization_id
+                   AND pol.offering_version_id = ov.id
+                 ORDER BY pol.revision DESC
+                 LIMIT 1),
+               ov.booking_policy
+           ) ->> 'attendance_mode' AS attendance_mode
     FROM request_engine.offering_versions AS ov
     WHERE ov.organization_id = o.organization_id
       AND ov.offering_id = o.id
@@ -50,6 +61,7 @@ SELECT o.id,
        latest.bookable,
        latest.requestable,
        latest.public_data,
+       latest.attendance_mode,
        base_terms.amount,
        base_terms.currency
 FROM request_engine.offerings AS o
@@ -59,7 +71,17 @@ JOIN LATERAL (
            ov.duration_minutes,
            ov.bookable,
            ov.requestable,
-           ov.public_data
+           ov.public_data,
+           -- F1: the effective booking policy's attendance mode (absent = appointment).
+           COALESCE(
+               (SELECT pol.booking_policy
+                  FROM request_engine.offering_version_booking_policies pol
+                 WHERE pol.organization_id = ov.organization_id
+                   AND pol.offering_version_id = ov.id
+                 ORDER BY pol.revision DESC
+                 LIMIT 1),
+               ov.booking_policy
+           ) ->> 'attendance_mode' AS attendance_mode
     FROM request_engine.offering_versions AS ov
     WHERE ov.organization_id = o.organization_id
       AND ov.offering_id = o.id

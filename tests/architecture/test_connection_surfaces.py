@@ -15,6 +15,11 @@ ENTRYPOINT_ALLOWED_PYTHON = {
     "__init__.py",
     "app.py",
     "capabilities.py",
+    # Invalidation-only change feed (ADR 0020): per-topic authorization with
+    # existing owner read capabilities and the single fact->topic routing table.
+    # It carries no owner data; clients re-read through module-owned reads.
+    "change_topics.py",
+    "changes_stream.py",
     "discovery_app.py",
     "discovery_availability_app.py",
     "errors.py",
@@ -25,12 +30,30 @@ ENTRYPOINT_ALLOWED_PYTHON = {
     "module_composition.py",
     "native_auth.py",
     "native_auth_errors.py",
+    # Native identity recovery by emailed proof ending in a passkey (ADR 0026): the same
+    # platform identity trust boundary as native_auth.py, split out for locality. It
+    # carries no business transport (invitation-bound enrollment lives in tenancy/api).
+    "native_passkey_recovery.py",
+    # Native sign-in on a new device with a WhatsApp code (ADR 0027): same platform
+    # identity trust boundary as native_auth.py; no business transport.
+    "native_sign_in_code.py",
+    # Optional password added from a recent passkey session (ADR 0028): same platform
+    # identity trust boundary as native_auth.py; no business transport.
+    "native_password_set.py",
     "native_runtime.py",
+    # MCP transport projection of the authorized operation catalog (ADR 0018). It
+    # owns no business transport: tools re-enter the owner operations over HTTP.
+    "mcp_gateway.py",
+    "mcp_tools.py",
     "operation_catalog.py",
     "operational_app.py",
     "operational_composition.py",
     "operational_errors.py",
     "operator_resolution.py",
+    # Provider-event callback trust boundary: authenticates a provider
+    # connection and persists before interpretation; it owns no business
+    # transport (interpretation runs in the fenced ProviderEvent worker).
+    "provider_callbacks.py",
     # Private platform-plane composition only; Tenancy owns its DTOs and commands.
     "platform_control_app.py",
     "security.py",

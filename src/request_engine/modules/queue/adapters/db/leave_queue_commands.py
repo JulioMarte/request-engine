@@ -85,7 +85,8 @@ class PostgresLeaveQueueCommands:
                         text(
                             """
                             SELECT id, service_queue_id, subject_party_id, status,
-                                   admitted_at, called_at, revision
+                                   admitted_at, called_at, revision, ticket_number,
+                                   service_date, arrived_at
                             FROM request_engine.queue_entries
                             WHERE organization_id = :organization_id
                               AND service_queue_id = :queue_id
@@ -115,6 +116,8 @@ class PostgresLeaveQueueCommands:
                 subject_party_id=subject_party_id,
                 scope_key="queue.manage",
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
+                queue_entry_id=command.queue_entry_id,
             )
 
             current_revision = cast(int, row["revision"])
@@ -141,7 +144,8 @@ class PostgresLeaveQueueCommands:
                             WHERE organization_id = :organization_id
                               AND id = :entry_id
                             RETURNING id, service_queue_id, subject_party_id, status,
-                                      admitted_at, called_at, revision
+                                      admitted_at, called_at, revision, ticket_number,
+                                      service_date, arrived_at
                             """
                         ),
                         {

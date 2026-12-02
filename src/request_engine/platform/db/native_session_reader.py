@@ -34,6 +34,7 @@ class PostgresNativeSessionReader:
                                    password_credential_status,
                                    webauthn_credential_id,
                                    webauthn_credential_status,
+                                   sign_in_code_challenge_id,
                                    token_digest,
                                    session_epoch,
                                    current_session_epoch,
@@ -45,6 +46,7 @@ class PostgresNativeSessionReader:
                                    user_verified,
                                    recovery_derived,
                                    recovery_restricted,
+                                   freshness_eligible,
                                    expires_at,
                                    created_at,
                                    last_seen_at,
@@ -90,6 +92,8 @@ class PostgresNativeSessionReader:
             created_at=created_at,
             last_seen_at=last_seen_at,
             authenticated_at=authenticated_at,
+            sign_in_code_challenge_id=_uuid_or_none(row["sign_in_code_challenge_id"]),
+            freshness_eligible=bool(row["freshness_eligible"]),
         )
 
 

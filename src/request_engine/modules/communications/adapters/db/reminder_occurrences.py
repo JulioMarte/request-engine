@@ -20,6 +20,7 @@ from request_engine.modules.communications.adapters.db.task_store import (
 )
 from request_engine.modules.communications.contracts.reminders import ReminderPlan
 from request_engine.modules.communications.domain.daily_schedule import next_daily_occurrence
+from request_engine.modules.communications.domain.errors import ChannelPurposeDisabled
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.scheduling.postgres import ScheduledActionLease
@@ -131,30 +132,42 @@ class PostgresReminderOccurrenceCommands:
                     skipped_reason="occurrence_too_late",
                 )
 
-            task, created = await insert_or_reuse_communication_task(
-                session,
-                CommunicationTaskIntent(
-                    organization_id=lease.organization_id,
-                    recipient_party_id=plan.subject_party_id,
-                    contact_point_id=None,
-                    purpose=plan.purpose,
-                    source_kind="ReminderPlan",
-                    source_id=plan.id,
-                    channel_policy=plan.channel_policy,
-                    template_key=plan.template_key,
-                    template_version=plan.template_version,
-                    render_context={
-                        "reminder_plan_id": str(plan.id),
-                        "plan_revision": plan.revision,
-                        "occurrence_at": occurrence_at.isoformat(),
-                    },
-                    dedupe_key=(
-                        f"reminder-task:{plan.id}:r{plan.revision}:{occurrence_at.isoformat()}:v1"
+            try:
+                task, created = await insert_or_reuse_communication_task(
+                    session,
+                    CommunicationTaskIntent(
+                        organization_id=lease.organization_id,
+                        recipient_party_id=plan.subject_party_id,
+                        contact_point_id=None,
+                        purpose=plan.purpose,
+                        source_kind="ReminderPlan",
+                        source_id=plan.id,
+                        channel_policy=plan.channel_policy,
+                        template_key=plan.template_key,
+                        template_version=plan.template_version,
+                        render_context={
+                            "reminder_plan_id": str(plan.id),
+                            "plan_revision": plan.revision,
+                            "occurrence_at": occurrence_at.isoformat(),
+                        },
+                        dedupe_key=(
+                            f"reminder-task:{plan.id}:r{plan.revision}:{occurrence_at.isoformat()}:v1"
+                        ),
+                        not_before=occurrence_at,
+                        expires_at=expires_at,
                     ),
-                    not_before=occurrence_at,
-                    expires_at=expires_at,
-                ),
-            )
+                )
+            except ChannelPurposeDisabled:
+                # The organization switched this purpose off: this occurrence creates
+                # nothing, but the plan's next occurrence (already ensured above in
+                # this transaction) stays scheduled instead of failing the action.
+                return ReminderOccurrenceResult(
+                    reminder_plan_id=plan.id,
+                    occurrence_at=occurrence_at,
+                    communication_task_id=None,
+                    next_occurrence_at=next_occurrence,
+                    skipped_reason="purpose_disabled",
+                )
             if created:
                 await schedule_action(
                     session,

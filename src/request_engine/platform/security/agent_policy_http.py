@@ -14,6 +14,7 @@ from request_engine.platform.security.agent_policy import (
 from request_engine.platform.security.capabilities import capability_definition
 from request_engine.platform.security.capability_types import CapabilityKind
 from request_engine.platform.security.context import ActorContext, PrincipalKind
+from request_engine.platform.security.delegated_execution import agent_execution_risk
 from request_engine.platform.security.http import ActorResolver
 from request_engine.platform.security.operation_risk import agent_risk_permitted
 
@@ -70,7 +71,7 @@ class AgentPolicyActorResolver:
             return replace(actor, capabilities=effective, agent_policy=policy)
         if definition is None:
             raise AgentPolicyDenied("operation is not agent-admissible for AGENT Principals")
-        risk = definition.effective_risk_class
+        risk = agent_execution_risk(definition, delegated=actor.delegated)
         if risk is None:
             raise AgentRiskDenied(
                 "operation risk for capability "

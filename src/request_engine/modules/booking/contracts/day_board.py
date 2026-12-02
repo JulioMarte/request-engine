@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from request_engine.modules.booking.contracts.appointment_notes import LatestAppointmentNote
+
 
 @dataclass(frozen=True, slots=True)
 class ReservationDayBoardEntry:
@@ -34,3 +36,14 @@ class ReservationDayBoardEntry:
     recall_hold_event_key: str | None
     recall_hold_reason: str | None
     active_skip_reason: str | None
+    # The reservation's most recent completed visit (ServiceSession completion)
+    # and when the customer of the current or served visit first arrived. Unlike
+    # the active queue fields above, these stay set after the visit completes.
+    served_queue_entry_id: UUID | None = None
+    served_at: datetime | None = None
+    visit_arrived_at: datetime | None = None
+    # Append-only staff notes: how many, and the newest one as an indicator.
+    note_count: int = 0
+    latest_note: LatestAppointmentNote | None = None
+    # «patient» or «medical_visitor» (2026-11-20).
+    visit_kind: str = "patient"

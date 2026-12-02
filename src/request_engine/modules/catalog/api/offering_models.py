@@ -1,7 +1,8 @@
 from decimal import Decimal
+from typing import Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from request_engine.modules.catalog.application.queries.search_offerings import OfferingSummary
 
@@ -24,6 +25,13 @@ class OfferingView(BaseModel):
     description: str | None
     latest_version: OfferingVersionView
     eligible_location_ids: tuple[UUID, ...] | None = None
+    attendance_mode: Literal["appointment", "arrival", "both"] = Field(
+        default="appointment",
+        description=(
+            "appointment: offer times; arrival: by arrival order in the offering's service "
+            "queue (do not offer times; take a turn with queue_join); both: either."
+        ),
+    )
 
     @classmethod
     def from_contract(cls, offering: OfferingSummary) -> "OfferingView":
@@ -44,6 +52,9 @@ class OfferingView(BaseModel):
                 currency=version.currency,
             ),
             eligible_location_ids=offering.eligible_location_ids,
+            attendance_mode=cast(
+                Literal["appointment", "arrival", "both"], offering.attendance_mode
+            ),
         )
 
 

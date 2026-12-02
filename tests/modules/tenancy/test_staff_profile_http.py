@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import cast
 from uuid import uuid4
 
@@ -37,6 +38,8 @@ def _app(*, allowed: bool = True, human: bool = True) -> tuple[FastAPI, Recordin
         principal_id=uuid4(),
         capabilities=frozenset({"staff.manage_membership"}) if allowed else frozenset(),
         principal_kind=PrincipalKind.HUMAN if human else PrincipalKind.AGENT,
+        # staff.manage_membership requires recent authentication (ADR 0023).
+        authenticated_at=datetime.now(UTC),
     )
 
     async def authenticated_actor(request: Request) -> ActorContext:

@@ -37,6 +37,8 @@ def _staff_capability(
         authority_plane=AuthorityPlane.TENANT_CONTROL,
         revision=revision,
         risk_class=OperationRiskClass.AUTHORITY_CHANGE,
+        # ADR 0023: staff authority changes need a <= 5 min proof (or an action proof).
+        requires_recent_authentication=True,
     )
 
 
@@ -223,6 +225,15 @@ IDENTITY_AUTHORITY_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         CapabilityExposure.OPERATOR,
         "Inspect tenant staff membership, standing grants and current revisions.",
         authority_plane=AuthorityPlane.TENANT_CONTROL,
+    ),
+    # ADR 0019: a proposal grants, sends and invites nothing. Only a current HUMAN
+    # holding staff.invite (AUTHORITY_CHANGE) can turn it into an invitation.
+    command_capability(
+        "staff.propose_invitation",
+        CapabilityExposure.OPERATOR,
+        "Propose a staff email invitation for later HUMAN approval; grants and sends nothing.",
+        authority_plane=AuthorityPlane.OPERATIONAL,
+        risk_class=OperationRiskClass.LOW_IMPACT_WRITE,
     ),
     _staff_capability(
         "staff.manage_membership",

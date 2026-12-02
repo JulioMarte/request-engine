@@ -3,7 +3,9 @@
 import hashlib
 import secrets
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from sqlalchemy import text
@@ -28,7 +30,13 @@ from request_engine.modules.tenancy.application.errors import (
 from request_engine.modules.tenancy.application.queries.staff_invitation import (
     StaffInvitationPreview,
 )
+from request_engine.modules.tenancy.application.staff_action_proofs import (
+    invite_binding,
+    normalize_intended_capabilities,
+    normalize_recipient_phone,
+)
 from request_engine.platform.audit.postgres import append_audit
+from request_engine.platform.db.action_proofs import consume_action_proof
 from request_engine.platform.db.session import SessionFactory, actor_transaction
 from request_engine.platform.idempotency.errors import IdempotencyConflict
 from request_engine.platform.idempotency.postgres import (
@@ -41,6 +49,7 @@ from request_engine.platform.secrets.delivery import (
     RecoverySecretStaging,
     StagedRecoverySecret,
 )
+from request_engine.platform.security.action_proof import ActionProofReceipt
 from request_engine.platform.security.authentication import AuthenticatedSubjectClass
 from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.subject_http import AuthenticatedHttpSubject
@@ -49,9 +58,27 @@ _PROJECTION = """
     SELECT i.id AS invitation_id,i.organization_id,i.email,
         CASE WHEN i.status = 'pending' AND i.expires_at <= clock_timestamp()
             THEN 'expired' ELSE i.status END AS status,
-        i.generation,i.revision,i.expires_at,i.created_at,i.membership_id,i.principal_id,i.binding_id
+        i.generation,i.revision,i.expires_at,i.created_at,i.membership_id,i.principal_id,i.binding_id,
+        i.delivery_channel,i.recipient_phone_e164,i.intended_capabilities,i.capabilities_outcome
     FROM request_engine.staff_invitations i
 """
+
+
+@dataclass(frozen=True, slots=True)
+class _ShareableProof:
+    """Link-delivery proof held only in memory until returned once to the inviter."""
+
+    secret: str
+    digest: str
+    expires_at: datetime
+
+
+def _shareable_proof(invitation_id: UUID, expires_at: datetime) -> _ShareableProof:
+    # Same proof shape and digest as the governed email path; never persisted raw.
+    secret = f"{invitation_id}.{secrets.token_urlsafe(32)}"
+    return _ShareableProof(
+        secret=secret, digest=hashlib.sha256(secret.encode()).hexdigest(), expires_at=expires_at
+    )
 
 
 def _require_actor(actor: ActorContext, capability: str) -> None:
@@ -106,10 +133,53 @@ class PostgresStaffInvitationCommands:
         *,
         secret_delivery: RecoverySecretStaging | None,
         delivery_recorder: InvitationDeliveryIntent | None,
+        acceptance_url: str | None = None,
     ) -> None:
         self._sessions = session_factory
         self._secrets = secret_delivery
         self._recorder = delivery_recorder
+        # Deployment-validated console URL (bootstrap); never caller supplied.
+        self._acceptance_url = acceptance_url
+
+    def _issued(self, invitation: StaffInvitation, proof: _ShareableProof) -> StaffInvitation:
+        token, url = self.acceptance_link(invitation.invitation_id, proof)
+        return replace(invitation, acceptance_token=token, acceptance_url=url)
+
+    def shareable_proof(self, invitation_id: UUID, expires_in_hours: int) -> _ShareableProof:
+        """Generation-1 link proof held only in memory until returned once."""
+
+        return _shareable_proof(
+            invitation_id, datetime.now(UTC) + timedelta(hours=expires_in_hours)
+        )
+
+    def acceptance_link(
+        self, invitation_id: UUID, proof: _ShareableProof
+    ) -> tuple[str, str | None]:
+        url = (
+            None
+            if self._acceptance_url is None
+            else f"{self._acceptance_url.rstrip('/')}/{invitation_id}/accept"
+            f"#token={quote(proof.secret, safe='')}"
+        )
+        return proof.secret, url
+
+    async def _cancel_deliveries(
+        self, session: AsyncSession, organization_id: UUID, invitation_id: UUID, channel: str
+    ) -> None:
+        """Fence queued email generations; a link-only invitation has none to fence.
+
+        An email generation is only ever recorded through the recorder, and a later
+        switch to ``link`` cancels it in that same transaction, so a ``link``
+        current channel without a recorder cannot leave a deliverable email behind.
+        """
+
+        if self._recorder is None:
+            if channel != "link":
+                raise RecoveryDeliveryUnavailable("Invitation delivery recorder unavailable")
+            return
+        await self._recorder.cancel(
+            session, organization_id=organization_id, invitation_id=invitation_id
+        )
 
     async def list(
         self,
@@ -122,7 +192,7 @@ class PostgresStaffInvitationCommands:
         if not 1 <= limit <= 101:
             raise StaffMembershipInputInvalid("Invalid page size")
         async with actor_transaction(self._sessions, actor) as session:
-            await self._assert_read_authority(session, actor)
+            await self.assert_read_authority(session, actor)
             rows = (
                 (
                     await session.execute(
@@ -152,16 +222,17 @@ class PostgresStaffInvitationCommands:
                 data = dict(row)
                 key = (UUID(str(data["invitation_id"])), int(str(data["generation"])))
                 data["delivery_status"] = statuses.get(key)
+                data["intended_capabilities"] = tuple(data["intended_capabilities"])
                 invitations.append(StaffInvitation(**data))
             return tuple(invitations)
 
     async def get(self, actor: ActorContext, invitation_id: UUID) -> StaffInvitation:
         _require_actor(actor, "staff.read")
         async with actor_transaction(self._sessions, actor) as session:
-            await self._assert_read_authority(session, actor)
-            return await self._view(session, invitation_id)
+            await self.assert_read_authority(session, actor)
+            return await self.view(session, invitation_id)
 
-    async def _assert_read_authority(self, session: AsyncSession, actor: ActorContext) -> None:
+    async def assert_read_authority(self, session: AsyncSession, actor: ActorContext) -> None:
         permitted = (
             await session.execute(
                 text("""SELECT EXISTS (
@@ -180,7 +251,7 @@ class PostgresStaffInvitationCommands:
         if not permitted:
             raise StaffMembershipForbidden("Current staff inspection authority was withdrawn")
 
-    async def _view(self, session: AsyncSession, invitation_id: UUID) -> StaffInvitation:
+    async def view(self, session: AsyncSession, invitation_id: UUID) -> StaffInvitation:
         row = (
             (await session.execute(text(_PROJECTION + " WHERE i.id = :id"), {"id": invitation_id}))
             .mappings()
@@ -190,6 +261,7 @@ class PostgresStaffInvitationCommands:
             raise StaffMembershipNotFound("Invitation unavailable")
         data = dict(row)
         data["delivery_status"] = await self._delivery_status(session, data)
+        data["intended_capabilities"] = tuple(data["intended_capabilities"])
         return StaffInvitation(**data)
 
     async def _delivery_status(self, session: AsyncSession, data: dict[str, object]) -> str | None:
@@ -241,7 +313,7 @@ class PostgresStaffInvitationCommands:
                 if row["request_fingerprint"] != fingerprint:
                     raise IdempotencyConflict("staff.invite", key)
                 if row["status"] == "completed":
-                    return await self._view(session, UUID(str(row["result_data"]["invitation_id"])))
+                    return await self.view(session, UUID(str(row["result_data"]["invitation_id"])))
                 return None
         except DBAPIError as exc:
             _db_error(exc)
@@ -251,10 +323,20 @@ class PostgresStaffInvitationCommands:
         self, actor: ActorContext, command: CreateStaffInvitationCommand
     ) -> StaffInvitation:
         _require_actor(actor, "staff.invite")
+        if command.email is None and command.delivery != "link":
+            raise StaffMembershipInputInvalid("email is required unless delivery is link")
         try:
-            email = normalize_invitation_email(command.email)
+            email = None if command.email is None else normalize_invitation_email(command.email)
         except ValueError as exc:
             raise StaffMembershipInputInvalid("Invalid email address") from exc
+        try:
+            phone = normalize_recipient_phone(command.recipient_phone_e164)
+            capabilities = normalize_intended_capabilities(command.intended_capabilities)
+        except ValueError as exc:
+            raise StaffMembershipInputInvalid(str(exc)) from exc
+        if capabilities and not actor.allows("staff.manage_authority"):
+            # Granting a role is authority management; PostgreSQL re-checks the ceiling.
+            raise StaffMembershipForbidden("An intended role requires staff authority management")
         provenance = _provenance(command.provenance_reference)
         if not 1 <= command.expires_in_hours <= 168 or not command.idempotency_key.strip():
             raise StaffMembershipInputInvalid("Invalid expiry or idempotency key")
@@ -262,16 +344,29 @@ class PostgresStaffInvitationCommands:
             NAMESPACE_URL,
             f"staff-invitation:{actor.organization_id}:{actor.principal_id}:{command.idempotency_key}",
         )
-        fingerprint = command_fingerprint(
-            "staff.invitation.create",
-            {"email": email, "hours": command.expires_in_hours, "provenance": provenance},
-        )
+        intent: dict[str, object] = {
+            "email": email,
+            "hours": command.expires_in_hours,
+            "provenance": provenance,
+        }
+        if command.delivery == "link":
+            intent["delivery"] = "link"
+        if phone is not None:
+            intent["phone"] = phone
+        if capabilities:
+            intent["capabilities"] = list(capabilities)
+        fingerprint = command_fingerprint("staff.invitation.create", intent)
         replay = await self._completed_replay(actor, command.idempotency_key, fingerprint)
         if replay is not None:
             return replay
-        staged = await self._stage(
-            invitation_id, 1, datetime.now(UTC) + timedelta(hours=command.expires_in_hours)
-        )
+        staged: StagedRecoverySecret | None = None
+        proof: _ShareableProof | None = None
+        if command.delivery == "link":
+            proof = _shareable_proof(
+                invitation_id, datetime.now(UTC) + timedelta(hours=command.expires_in_hours)
+            )
+        else:
+            staged = await self.stage_invitation_secret(invitation_id, command.expires_in_hours)
         try:
             async with actor_transaction(self._sessions, actor) as session:
                 await session.execute(text("SELECT request_cmd.lock_staff_invitation_admin(NULL)"))
@@ -284,68 +379,157 @@ class PostgresStaffInvitationCommands:
                     fingerprint=fingerprint,
                 )
                 if replay is not None:
-                    return await self._view(session, UUID(str(replay["invitation_id"])))
-                await session.execute(
-                    text(
-                        "UPDATE request_engine.staff_invitations SET status='expired',"
-                        "revision=revision+1,updated_at=clock_timestamp() "
-                        "WHERE email=:email AND status='pending' "
-                        "AND expires_at <= clock_timestamp()"
-                    ),
-                    {"email": email},
-                )
-                await session.execute(
-                    text("""INSERT INTO request_engine.staff_invitations
-                    (id,organization_id,email,invited_by_principal_id,provenance_reference,token_digest,expires_at)
-                    VALUES(:id,:org,:email,:actor,:provenance,:digest,:expiry)"""),
-                    {
-                        "id": invitation_id,
-                        "org": actor.organization_id,
-                        "email": email,
-                        "actor": actor.principal_id,
-                        "provenance": provenance,
-                        "digest": staged.digest,
-                        "expiry": staged.expires_at,
-                    },
-                )
-                assert self._recorder is not None
-                await self._recorder.record(
+                    return await self.view(session, UUID(str(replay["invitation_id"])))
+                receipt: ActionProofReceipt | None = None
+                if command.action_proof is not None:
+                    # ADR 0023: the passkey approval is consumed with the invitation.
+                    receipt = await consume_action_proof(
+                        session,
+                        command.action_proof,
+                        invite_binding(
+                            actor,
+                            email=email,
+                            recipient_phone_e164=phone,
+                            delivery=command.delivery,
+                            expires_in_hours=command.expires_in_hours,
+                            provenance_reference=provenance,
+                            intended_capabilities=capabilities,
+                        ),
+                        command="staff_invitation_create",
+                    )
+                await self.insert_staged_invitation(
                     session,
-                    organization_id=actor.organization_id,
+                    actor,
                     invitation_id=invitation_id,
-                    generation=1,
-                    destination_address=email,
-                    secret_reference=staged.reference,
-                    secret_digest=staged.digest,
-                    expires_at=staged.expires_at,
+                    email=email,
+                    provenance=provenance,
+                    staged=staged,
+                    idempotency_id=idem,
+                    shareable=proof,
+                    recipient_phone_e164=phone,
+                    intended_capabilities=capabilities,
+                    action_proof=receipt,
                 )
-                await self._audit(session, actor, invitation_id, idem, "create", 0, 1, provenance)
                 await complete_idempotency(session, idem, {"invitation_id": str(invitation_id)})
-                return await self._view(session, invitation_id)
+                created = await self.view(session, invitation_id)
+                return created if proof is None else self._issued(created, proof)
         except DBAPIError as exc:
             _db_error(exc)
             raise
+
+    async def stage_invitation_secret(
+        self, invitation_id: UUID, expires_in_hours: int
+    ) -> StagedRecoverySecret:
+        """Stage generation-1 proof outside every authoritative DB transaction."""
+
+        return await self._stage(
+            invitation_id, 1, datetime.now(UTC) + timedelta(hours=expires_in_hours)
+        )
+
+    async def insert_staged_invitation(
+        self,
+        session: AsyncSession,
+        actor: ActorContext,
+        *,
+        invitation_id: UUID,
+        email: str | None,
+        provenance: str,
+        staged: StagedRecoverySecret | None,
+        idempotency_id: UUID,
+        shareable: _ShareableProof | None = None,
+        recipient_phone_e164: str | None = None,
+        intended_capabilities: tuple[str, ...] = (),
+        action_proof: ActionProofReceipt | None = None,
+    ) -> None:
+        """The single pending-invitation write path, inside the caller's transaction.
+
+        Callers must already hold ``request_cmd.lock_staff_invitation_admin(NULL)``
+        (topology gate, tenant staff root and current HUMAN ``staff.invite``). The
+        row guard independently re-asserts the inviter, and Communications records
+        the closed-purpose delivery intent in this same transaction.
+        """
+
+        if email is not None:
+            await session.execute(
+                text(
+                    "UPDATE request_engine.staff_invitations SET status='expired',"
+                    "revision=revision+1,updated_at=clock_timestamp() "
+                    "WHERE email=:email AND status='pending' "
+                    "AND expires_at <= clock_timestamp()"
+                ),
+                {"email": email},
+            )
+        proof = staged if shareable is None else shareable
+        if proof is None:
+            raise RecoveryDeliveryUnavailable("Staff invitation delivery is not configured")
+        channel = "email" if shareable is None else "link"
+        await session.execute(
+            text("""INSERT INTO request_engine.staff_invitations
+            (id,organization_id,email,invited_by_principal_id,provenance_reference,token_digest,
+             expires_at,delivery_channel,recipient_phone_e164,intended_capabilities)
+            VALUES(:id,:org,:email,:actor,:provenance,:digest,:expiry,:channel,:phone,
+             CAST(:capabilities AS text[]))"""),
+            {
+                "id": invitation_id,
+                "org": actor.organization_id,
+                "email": email,
+                "actor": actor.principal_id,
+                "provenance": provenance,
+                "digest": proof.digest,
+                "expiry": proof.expires_at,
+                "channel": channel,
+                "phone": recipient_phone_e164,
+                "capabilities": list(intended_capabilities),
+            },
+        )
+        if staged is not None:
+            if self._recorder is None or email is None:
+                raise RecoveryDeliveryUnavailable("Invitation delivery recorder unavailable")
+            await self._recorder.record(
+                session,
+                organization_id=actor.organization_id,
+                invitation_id=invitation_id,
+                generation=1,
+                destination_address=email,
+                secret_reference=staged.reference,
+                secret_digest=staged.digest,
+                expires_at=staged.expires_at,
+            )
+        extra: dict[str, object] = {}
+        if intended_capabilities:
+            extra["intended_capabilities"] = list(intended_capabilities)
+        if recipient_phone_e164 is not None:
+            # The phone itself stays on the invitation row, not in the audit trail.
+            extra["recipient_phone_recorded"] = True
+        if action_proof is not None:
+            extra["approval"] = "action_proof"
+            extra["action_proof_id"] = str(action_proof.proof_id)
+            extra["action_proof_credential_hash"] = action_proof.credential_hash
+        await self._audit(
+            session,
+            actor,
+            invitation_id,
+            idempotency_id,
+            "create",
+            0,
+            1,
+            provenance,
+            channel,
+            extra=extra,
+        )
 
     async def resend(
         self, actor: ActorContext, command: ChangeStaffInvitationCommand
     ) -> StaffInvitation:
         _require_actor(actor, "staff.invite")
-        provenance = _provenance(command.provenance_reference)
-        fingerprint = command_fingerprint(
-            "staff.invitation.resend",
-            {
-                "id": command.invitation_id,
-                "revision": command.expected_revision,
-                "provenance": provenance,
-            },
-        )
+        fingerprint = command_fingerprint("staff.invitation.resend", _change_intent(command))
         replay = await self._completed_replay(actor, command.idempotency_key, fingerprint)
         if replay is not None:
             return replay
         try:
             async with actor_transaction(self._sessions, actor) as session:
                 await session.execute(text("SELECT request_cmd.lock_staff_invitation_admin(NULL)"))
-                current = await self._view(session, command.invitation_id)
+                current = await self.view(session, command.invitation_id)
         except DBAPIError as exc:
             _db_error(exc)
             raise
@@ -353,33 +537,33 @@ class PostgresStaffInvitationCommands:
             raise StaffMembershipRevisionConflict("Invitation changed")
         if current.status != "pending":
             raise StaffMembershipConflict("Only unexpired pending invitations can be resent")
-        staged = await self._stage(
-            command.invitation_id, current.generation + 1, datetime.now(UTC) + timedelta(hours=72)
-        )
+        if command.delivery == "email" and current.email is None:
+            raise StaffMembershipInputInvalid("This invitation has no email; resend it as a link")
+        expires_at = datetime.now(UTC) + timedelta(hours=72)
+        if command.delivery == "link":
+            proof = _shareable_proof(command.invitation_id, expires_at)
+            return self._issued(await self._change(actor, command, None, proof), proof)
+        staged = await self._stage(command.invitation_id, current.generation + 1, expires_at)
         return await self._change(actor, command, staged)
 
     async def revoke(
         self, actor: ActorContext, command: ChangeStaffInvitationCommand
     ) -> StaffInvitation:
         _require_actor(actor, "staff.invite")
-        return await self._change(actor, command, None)
+        return await self._change(actor, replace(command, delivery="email"), None)
 
     async def _change(
         self,
         actor: ActorContext,
         command: ChangeStaffInvitationCommand,
         staged: StagedRecoverySecret | None,
+        shareable: _ShareableProof | None = None,
     ) -> StaffInvitation:
         provenance = _provenance(command.provenance_reference)
-        action = "resend" if staged is not None else "revoke"
-        fingerprint = command_fingerprint(
-            f"staff.invitation.{action}",
-            {
-                "id": command.invitation_id,
-                "revision": command.expected_revision,
-                "provenance": provenance,
-            },
-        )
+        proof = staged if shareable is None else shareable
+        action = "resend" if proof is not None else "revoke"
+        channel = None if proof is None else ("email" if shareable is None else "link")
+        fingerprint = command_fingerprint(f"staff.invitation.{action}", _change_intent(command))
         try:
             async with actor_transaction(self._sessions, actor) as session:
                 row = (
@@ -403,19 +587,18 @@ class PostgresStaffInvitationCommands:
                     fingerprint=fingerprint,
                 )
                 if replay is not None:
-                    return await self._view(session, command.invitation_id)
+                    return await self.view(session, command.invitation_id)
                 if row["revision"] != command.expected_revision:
                     raise StaffMembershipRevisionConflict("Invitation changed")
                 if row["status"] != "pending" or row["expires_at"] <= datetime.now(UTC):
                     raise StaffMembershipConflict("Only unexpired pending invitations can change")
-                if self._recorder is None:
-                    raise RecoveryDeliveryUnavailable("Invitation delivery recorder unavailable")
-                await self._recorder.cancel(
+                await self._cancel_deliveries(
                     session,
-                    organization_id=actor.organization_id,
-                    invitation_id=command.invitation_id,
+                    actor.organization_id,
+                    command.invitation_id,
+                    str(row["delivery_channel"]),
                 )
-                if staged is None:
+                if proof is None:
                     await session.execute(
                         text(
                             "UPDATE request_engine.staff_invitations SET status='revoked',"
@@ -428,24 +611,30 @@ class PostgresStaffInvitationCommands:
                         text(
                             "UPDATE request_engine.staff_invitations SET generation=generation+1,"
                             "token_digest=:digest,expires_at=:expiry,revision=revision+1,"
-                            "updated_at=clock_timestamp() WHERE id=:id"
+                            "delivery_channel=:channel,updated_at=clock_timestamp() WHERE id=:id"
                         ),
                         {
                             "id": command.invitation_id,
-                            "digest": staged.digest,
-                            "expiry": staged.expires_at,
+                            "digest": proof.digest,
+                            "expiry": proof.expires_at,
+                            "channel": channel,
                         },
                     )
-                    await self._recorder.record(
-                        session,
-                        organization_id=actor.organization_id,
-                        invitation_id=command.invitation_id,
-                        generation=int(row["generation"]) + 1,
-                        destination_address=str(row["email"]),
-                        secret_reference=staged.reference,
-                        secret_digest=staged.digest,
-                        expires_at=staged.expires_at,
-                    )
+                    if staged is not None:
+                        if self._recorder is None:
+                            raise RecoveryDeliveryUnavailable(
+                                "Invitation delivery recorder unavailable"
+                            )
+                        await self._recorder.record(
+                            session,
+                            organization_id=actor.organization_id,
+                            invitation_id=command.invitation_id,
+                            generation=int(row["generation"]) + 1,
+                            destination_address=str(row["email"]),
+                            secret_reference=staged.reference,
+                            secret_digest=staged.digest,
+                            expires_at=staged.expires_at,
+                        )
                 await self._audit(
                     session,
                     actor,
@@ -455,11 +644,12 @@ class PostgresStaffInvitationCommands:
                     command.expected_revision,
                     command.expected_revision + 1,
                     provenance,
+                    channel,
                 )
                 await complete_idempotency(
                     session, idem, {"invitation_id": str(command.invitation_id)}
                 )
-                return await self._view(session, command.invitation_id)
+                return await self.view(session, command.invitation_id)
         except DBAPIError as exc:
             _db_error(exc)
             raise
@@ -503,7 +693,7 @@ class PostgresStaffInvitationCommands:
                     .one()
                 )
                 if row["status"] == "accepted":
-                    return await self._view(session, invitation_id)
+                    return await self.view(session, invitation_id)
                 membership, principal, binding = uuid4(), uuid4(), uuid4()
                 await session.execute(
                     text(
@@ -521,12 +711,10 @@ class PostgresStaffInvitationCommands:
                         "session": UUID(authenticated.credential_id),
                     },
                 )
-                if self._recorder is None:
-                    raise RecoveryDeliveryUnavailable("Invitation delivery recorder unavailable")
-                await self._recorder.cancel(
-                    session, organization_id=row["organization_id"], invitation_id=invitation_id
+                await self._cancel_deliveries(
+                    session, row["organization_id"], invitation_id, str(row["delivery_channel"])
                 )
-                return await self._view(session, invitation_id)
+                return await self.view(session, invitation_id)
         except DBAPIError as exc:
             _db_error(exc, acceptance=True)
             raise
@@ -599,7 +787,22 @@ class PostgresStaffInvitationCommands:
         before: int,
         after: int,
         provenance: str,
+        channel: str | None = None,
+        extra: Mapping[str, object] | None = None,
     ) -> None:
+        details: dict[str, object] = {
+            "action": action,
+            "reason_code": f"staff_invitation_{action}",
+            "revision_before": before,
+            "revision_after": after,
+            "provenance_reference": provenance,
+        }
+        if channel is not None:
+            # Records that a shareable link was issued; never the proof itself.
+            details["delivery_channel"] = channel
+            details["shareable_link_issued"] = channel == "link"
+        if extra:
+            details.update(extra)
         await append_audit(
             session,
             organization_id=actor.organization_id,
@@ -608,11 +811,16 @@ class PostgresStaffInvitationCommands:
             aggregate_kind="StaffInvitation",
             aggregate_id=invitation_id,
             idempotency_id=idem,
-            details={
-                "action": action,
-                "reason_code": f"staff_invitation_{action}",
-                "revision_before": before,
-                "revision_after": after,
-                "provenance_reference": provenance,
-            },
+            details=details,
         )
+
+
+def _change_intent(command: ChangeStaffInvitationCommand) -> dict[str, object]:
+    intent: dict[str, object] = {
+        "id": command.invitation_id,
+        "revision": command.expected_revision,
+        "provenance": _provenance(command.provenance_reference),
+    }
+    if command.delivery == "link":
+        intent["delivery"] = "link"
+    return intent

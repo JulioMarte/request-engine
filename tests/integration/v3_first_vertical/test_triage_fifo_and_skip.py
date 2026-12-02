@@ -23,6 +23,7 @@ async def test_call_next_without_triage_preserves_fifo(
     app_session_factory: SessionFactory,
 ) -> None:
     organization_id, principal_id, queue_id, entries = create_world(admin_conn, 2)
+    admitted_before = _admitted_at(admin_conn, entries[0])
     result = await call_next(
         PostgresServiceQueueCommands(app_session_factory),
         CallNextCommand(
@@ -36,7 +37,7 @@ async def test_call_next_without_triage_preserves_fifo(
     assert result.id == entries[0]
     assert result.status is QueueEntryStatus.CALLED
     assert result.revision == 2
-    assert result.admitted_at.isoformat() == "2026-09-02T10:00:00+00:00"
+    assert result.admitted_at == admitted_before
 
 
 @pytest.mark.asyncio
@@ -49,6 +50,7 @@ async def test_skip_defers_exactly_one_selection_without_rewriting_arrival_order
     organization_id, principal_id, queue_id, entries = create_world(admin_conn, 2)
     triage = PostgresQueueTriageCommands(app_session_factory)
     service = PostgresServiceQueueCommands(app_session_factory)
+    admitted_before = _admitted_at(admin_conn, entries[0])
     skipped = await triage.skip(
         SkipCommand(
             organization_id=organization_id,
@@ -89,7 +91,7 @@ async def test_skip_defers_exactly_one_selection_without_rewriting_arrival_order
     ).fetchone()
     assert skip_row == (entries[1],)
     assert entry_row is not None
-    assert entry_row[0].isoformat() == "2026-09-02T10:00:00+00:00"
+    assert entry_row[0] == admitted_before
     assert entry_row[1] == 3
     second_called = await call_next(
         service,
@@ -103,3 +105,11 @@ async def test_skip_defers_exactly_one_selection_without_rewriting_arrival_order
     assert second_called is not None
     assert second_called.id == entries[0]
     assert second_called.revision == 4
+
+
+def _admitted_at(conn: PgConnection, entry_id: object) -> object:
+    row = conn.execute(
+        "SELECT admitted_at FROM request_engine.queue_entries WHERE id = %s", (entry_id,)
+    ).fetchone()
+    assert row is not None
+    return row[0]

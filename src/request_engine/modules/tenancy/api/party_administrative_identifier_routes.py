@@ -12,7 +12,7 @@ from request_engine.modules.tenancy.api.party_administrative_identifier_models i
 )
 from request_engine.modules.tenancy.api.party_registry_dependencies import (
     IdempotencyKey,
-    source_kind,
+    recorded_attribution,
 )
 from request_engine.modules.tenancy.api.party_registry_errors import PartyRegistryInputInvalid
 from request_engine.modules.tenancy.api.party_registry_models import RegisteredPartyView
@@ -28,6 +28,10 @@ from request_engine.modules.tenancy.application.queries.party_administrative_ide
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 ActorDependency = Callable[[Request], Awaitable[ActorContext]]
 _READ_CAPABILITY = "parties.lookup_administrative_identifier"
@@ -45,8 +49,11 @@ def add_party_administrative_identifier_routes(
         body: AddPartyAdministrativeIdentifierBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> PartyAdministrativeIdentifierView:
         require_capability(actor, "parties.add_administrative_identifier")
+        sender = admit_inbound_contact(inbound_contact, actor)
+        recorded_source, platform = recorded_attribution(actor, sender)
         try:
             identifier = await admin_identifier_commands.add_party_administrative_identifier(
                 add_handler,
@@ -57,10 +64,11 @@ def add_party_administrative_identifier_routes(
                     kind=body.kind,
                     issuer=body.issuer,
                     value=body.value,
-                    source_kind=source_kind(actor),
+                    source_kind=recorded_source,
                     idempotency_key=idempotency_key,
-                    platform=actor.platform,
+                    platform=platform,
                     technical_principal_id=actor.technical_principal_id,
+                    holder_contact=sender,
                 ),
             )
         except ValueError as error:

@@ -149,6 +149,58 @@ def _session_row(conn: PgConnection, token: str) -> tuple[str, bool, list[str], 
 
 
 @pytest.mark.asyncio
+async def test_password_reauth_of_passkey_session_preserves_token_and_initial_binding(
+    private_runtime_configuration: UUID,
+    e2e_admin_conn: PgConnection,
+) -> None:
+    _instance(e2e_admin_conn, native_authority_id=private_runtime_configuration)
+    app = create_app()
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://private-control.test"
+        ) as client,
+    ):
+        authenticator = await _claim_owner(client)
+        _, token = await _webauthn_login(client, authenticator)
+        session_id = parse_opaque_token(token).token_id
+        before = e2e_admin_conn.execute(
+            "SELECT webauthn_credential_id, password_credential_id, token_digest, "
+            "last_authenticated_at FROM request_engine.native_sessions WHERE id = %s",
+            (session_id,),
+        ).fetchone()
+        assert before is not None and before[0] is not None and before[1] is None
+        headers = {"Authorization": f"Bearer {token}"}
+        wrong = await client.post(
+            "/auth/native/sessions:reauth", headers=headers, json={"password": "incorrect"}
+        )
+        assert wrong.status_code == 401
+        assert _session_row(e2e_admin_conn, token) == (
+            "phishing_resistant",
+            True,
+            ["webauthn"],
+            False,
+        )
+        reauthenticated = await client.post(
+            "/auth/native/sessions:reauth", headers=headers, json={"password": PASSWORD}
+        )
+        assert reauthenticated.status_code == 200, reauthenticated.text
+        assert reauthenticated.headers["cache-control"] == "no-store"
+        after = e2e_admin_conn.execute(
+            "SELECT webauthn_credential_id, password_credential_id, token_digest, "
+            "last_authenticated_at FROM request_engine.native_sessions WHERE id = %s",
+            (session_id,),
+        ).fetchone()
+        assert after is not None and after[:3] == before[:3] and after[3] > before[3]
+        assert _session_row(e2e_admin_conn, token) == ("single_factor", False, ["password"], False)
+        current = await client.get("/auth/native/sessions/current", headers=headers)
+        assert current.status_code == 200
+        assert current.json()["authentication_assurance"] == "single_factor"
+        assert current.json()["authentication_methods"] == ["password"]
+        assert current.json()["user_verified"] is False
+
+
+@pytest.mark.asyncio
 async def test_platform_owner_authenticates_with_passkey_and_steps_up(
     private_runtime_configuration: UUID,
     e2e_admin_conn: PgConnection,
@@ -267,13 +319,17 @@ async def test_current_identity_can_enroll_passkey_then_issue_offline_recovery_c
         token = login.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
 
-        # A password-only session cannot mint offline break-glass material.
-        denied = await client.post(
+        # ADR 0017: a recent password proof may replenish offline recovery codes
+        # (for example after recovering with the last code) without a passkey,
+        # and doing so never raises the session's reported assurance.
+        password_issued = await client.post(
             "/auth/native/sessions/current/recovery-codes",
             headers=headers,
         )
-        assert denied.status_code == 403
-        assert denied.json()["error"]["code"] == "phishing_resistant_auth_required"
+        assert password_issued.status_code == 201, password_issued.text
+        assert len(password_issued.json()["codes"]) == 10
+        unchanged = await client.get("/auth/native/sessions/current", headers=headers)
+        assert unchanged.json()["authentication_assurance"] == "single_factor"
 
         options = (
             await client.post(
@@ -780,6 +836,72 @@ async def test_discoverable_usernameless_login_issues_session(
 
 
 @pytest.mark.asyncio
+async def test_usernameless_login_names_an_unknown_passkey_only_with_a_valid_challenge(
+    private_runtime_configuration: UUID,
+    e2e_admin_conn: PgConnection,
+) -> None:
+    """A passkey this server does not have (an old test account's, left in the password
+    manager, owner 2026-11-14) answers `passkey_unknown`, so the page can ask the manager to
+    drop it (WebAuthn Signal API). With a login handle, or a spent challenge, the answer stays
+    the opaque `credential_invalid` (nothing about handles or challenges is revealed)."""
+    _instance(e2e_admin_conn, native_authority_id=private_runtime_configuration)
+    app = create_app()
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="https://private-control.test"
+        ) as client,
+    ):
+        registered = await _claim_owner(client)
+        stranger = SoftwareAuthenticator(rp_id=registered.rp_id, origin=ORIGIN)
+
+        options = (
+            await client.post("/auth/native/webauthn/authentication-options", json={})
+        ).json()["public_key"]
+        unknown = stranger.authentication_credential(
+            challenge=websafe_decode(options["challenge"]), user_verified=True
+        )
+        refused = await client.post("/auth/native/webauthn/sessions", json={"credential": unknown})
+        assert refused.status_code == 401, refused.text
+        assert refused.json()["error"]["code"] == "passkey_unknown"
+        assert e2e_admin_conn.execute(
+            "SELECT count(*) FROM request_engine.native_sessions"
+        ).fetchone() == (0,)
+
+        # With a login handle: opaque (an unknown handle must look the same).
+        handled = (
+            await client.post(
+                "/auth/native/webauthn/authentication-options",
+                json={"login_handle": LOGIN_HANDLE},
+            )
+        ).json()["public_key"]
+        with_handle = stranger.authentication_credential(
+            challenge=websafe_decode(handled["challenge"]), user_verified=True
+        )
+        opaque = await client.post(
+            "/auth/native/webauthn/sessions",
+            json={"login_handle": LOGIN_HANDLE, "credential": with_handle},
+        )
+        assert opaque.status_code == 401
+        assert opaque.json()["error"]["code"] == "credential_invalid"
+
+        # A spent challenge with a known passkey: opaque, never «unknown» (a good passkey must
+        # never be reported for deletion because a ceremony expired or was replayed).
+        fresh = (await client.post("/auth/native/webauthn/authentication-options", json={})).json()[
+            "public_key"
+        ]
+        good = registered.authentication_credential(
+            challenge=websafe_decode(fresh["challenge"]), user_verified=True
+        )
+        assert (
+            await client.post("/auth/native/webauthn/sessions", json={"credential": good})
+        ).status_code == 201
+        replay = await client.post("/auth/native/webauthn/sessions", json={"credential": good})
+        assert replay.status_code == 401
+        assert replay.json()["error"]["code"] == "credential_invalid"
+
+
+@pytest.mark.asyncio
 async def test_discoverable_login_requires_the_credential_user_handle_association(
     private_runtime_configuration: UUID,
     e2e_admin_conn: PgConnection,
@@ -1125,9 +1247,12 @@ async def test_platform_configuration_http_is_governed_and_never_replays_secret_
         assert password_login.status_code == 201
         password_headers = {
             "Authorization": f"Bearer {password_login.json()['access_token']}",
-            "Idempotency-Key": "config-password-denied",
+            "Idempotency-Key": "config-password-admitted",
         }
-        denied = await client.post(
+        # ADR 0017: a recent password proof is admitted to the owner operation,
+        # which still validates the input contract. This incomplete revision
+        # (no sender) is rejected by validation and stages nothing.
+        admitted = await client.post(
             "/v1/platform/configurations/email.delivery/revisions",
             headers=password_headers,
             json={
@@ -1139,8 +1264,10 @@ async def test_platform_configuration_http_is_governed_and_never_replays_secret_
                 },
             },
         )
-        assert denied.status_code == 403
-        assert denied.json()["error"]["code"] == "phishing_resistant_auth_required"
+        assert admitted.status_code == 422, admitted.text
+        assert admitted.json()["error"]["code"] != "phishing_resistant_auth_required"
+        still_empty = await client.get("/v1/platform/configurations", headers=owner_headers)
+        assert still_empty.json() == {"items": []}
 
         rejected_secret = await client.post(
             "/v1/platform/configurations/email.delivery/revisions",

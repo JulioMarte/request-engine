@@ -22,6 +22,7 @@ class AddPartyContactPointCommand:
     idempotency_key: str
     platform: str | None = None
     technical_principal_id: UUID | None = None
+    listed_for_another: bool = False
 
 
 class AddPartyContactPointHandler(Protocol):

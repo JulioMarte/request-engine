@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from .http_isolation_probe_flows_s0b import foreign_request as _s0b_request
 from .http_isolation_probe_flows_s0c import foreign_request as _s0c_request
+from .http_isolation_probe_flows_s5 import QUEUE_DAY_OPERATIONS
 from .http_isolation_probe_flows_s5 import foreign_request as _s5_request
 from .http_surface import PublicHttpOperation
 
@@ -27,12 +28,19 @@ def foreign_request(
     objects: ForeignObjects,
 ) -> tuple[str, dict[str, str], dict[str, object] | None, int]:
     name = operation.name
-    if name in {
-        "queue.operator_select",
-        "queue.recall_hold",
-        "queue.skip",
-        "queue.release_recall_hold",
-    }:
+    if (
+        name
+        in {
+            "queue.operator_select",
+            "queue.recall_hold",
+            "queue.skip",
+            "queue.release_recall_hold",
+            "queue.place",
+            "queue.set_priority",
+            "queue.return_to_waiting",
+        }
+        or name in QUEUE_DAY_OPERATIONS
+    ):
         return _s5_request(operation, actor, foreign, objects)
     if name == "queue.list":
         return "/v1/queues", {}, None, 200
@@ -55,6 +63,37 @@ def foreign_request(
             f"/v1/queues/{foreign.queue_id}/entries/{objects.queue_entry_id}/leave",
             {},
             {"expected_revision": objects.queue_entry_revision, "reason": "cross tenant"},
+            404,
+        )
+    if name == "queue.ticket_status":
+        return f"/v1/queue-entries/{objects.queue_entry_id}/ticket", {}, None, 404
+    if name == "queue.ticket_arrive":
+        return (
+            f"/v1/queue-entries/{objects.queue_entry_id}/arrive",
+            {},
+            {"expected_revision": objects.queue_entry_revision},
+            404,
+        )
+    if name == "queue.tickets_list_mine":
+        # Contextual: without the sender attestation nothing is listed (400).
+        return "/v1/queue-tickets/mine", {}, None, 400
+    if name == "queue.policy_read":
+        return f"/v1/queues/{foreign.queue_id}/policy", {}, None, 404
+    if name == "queue.policy_update":
+        return (
+            f"/v1/queues/{foreign.queue_id}/policy",
+            {},
+            {
+                "ordering": "arrival",
+                "remote_tickets": True,
+                "on_site_reserved_percent": 30,
+                "max_tickets_per_contact_per_day": 2,
+                "missed_turn": "keep_place",
+                "approaching_ahead_present": 2,
+                "approaching_lead_minutes": 45,
+                "max_auto_notices_per_ticket": 4,
+                "expected_revision": 0,
+            },
             404,
         )
     if name == "queue.call_next":

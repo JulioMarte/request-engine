@@ -24,7 +24,7 @@ from request_engine.platform.worker.runtime import (
 )
 
 _COMPLETION_OUTCOMES = frozenset({"delivered", "unknown", "failed"})
-_DEFAULT_PROOF_TTL = timedelta(minutes=30)
+_DEFAULT_PROOF_TTL = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)

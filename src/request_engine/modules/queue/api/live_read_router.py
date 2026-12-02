@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
@@ -27,9 +27,19 @@ def create_live_read_router(
     async def staff_queue(
         queue_id: UUID,
         current: Annotated[ActorContext, Depends(actor)],
+        service_date: Annotated[
+            date | None,
+            Query(
+                description=(
+                    "Day to list (ADR 0030): omitted = today; a later day within the "
+                    "queue policy's advance_days lists that day's turns by name. A past "
+                    "day or one beyond advance_days is 422 queue_day_range_invalid."
+                )
+            ),
+        ] = None,
     ) -> tuple[StaffQueueEntryView, ...]:
         require_capability(current, "queue.staff_read")
-        rows = await reader.staff_queue(current.organization_id, queue_id)
+        rows = await reader.staff_queue(current.organization_id, queue_id, service_date)
         return tuple(StaffQueueEntryView.from_contract(item) for item in rows)
 
     async def staff_history(

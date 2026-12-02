@@ -139,13 +139,10 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchall()
-    assert len(reservation_tasks) == 4
-    assert {row[0] for row in reservation_tasks} == {
-        "appointment_confirmation",
-        "appointment_reminder",
-        "attendance_confirmation_request",
-    }
-    assert all(row[1] == "pending" for row in reservation_tasks)
+    # N1: the confirmation is written at once; the reminders, the attendance request and
+    # the unanswered-attendance call are planned steps of one occurrence.
+    assert [tuple(row) for row in reservation_tasks] == [("appointment_confirmation", "pending")]
+    assert _step_states(admin_conn, fixture) == [("planned", "active", "pending")] * 4
 
     pending_before_cancel = admin_conn.execute(
         """
@@ -178,7 +175,7 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
     ).fetchall()
     assert pending_before_cancel == [
         ("booking", "Reservation", 1),
-        ("communications", "CommunicationTask", 4),
+        ("communications", "CommunicationTask", 1),
     ]
 
     commands = PostgresAttendanceCommands(session_factory)
@@ -238,7 +235,9 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchone()
-    assert cancelled_reservation_tasks == (4,)
+    assert cancelled_reservation_tasks == (1,)
+    # Every planned step, its fire action and the occurrence stop with the cancellation.
+    assert _step_states(admin_conn, fixture) == [("cancelled", "stopped", "cancelled")] * 4
 
     pending_reservation_actions = admin_conn.execute(
         """
@@ -271,7 +270,11 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
 
     recovered = admin_conn.execute(
         """
-        SELECT o.id, o.status, so.id, so.status, h.status, ct.status, sa.status
+        SELECT o.id, o.status, so.id, so.status, h.status, ct.status, sa.status,
+               (SELECT count(*) FROM request_engine.scheduled_actions dispatch
+                 WHERE dispatch.organization_id = ct.organization_id
+                   AND dispatch.action_type = 'dispatch_task'
+                   AND dispatch.subject_id = ct.id AND dispatch.status = 'pending')
         FROM request_engine.slot_opportunities o
         JOIN request_engine.slot_offers so
           ON so.organization_id = o.organization_id
@@ -301,6 +304,7 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         hold_status,
         communication_status,
         expiry_action_status,
+        dispatch_actions,
     ) = recovered[0]
     assert opportunity_id is not None
     assert offer_id is not None
@@ -309,6 +313,8 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
     assert hold_status == "active"
     assert communication_status == "pending"
     assert expiry_action_status == "pending"
+    # The offer notice is actually dispatched (round-3 audit: it was never scheduled).
+    assert dispatch_actions == 1
 
     recovery_counts = admin_conn.execute(
         """
@@ -366,3 +372,24 @@ async def test_reservation_outbox_converges_after_partial_lifecycle_effects_and_
         ),
     ).fetchone()
     assert recovery_counts == (1, 1, 1, 1, 1)
+
+
+def _step_states(conn: PgConnection, fixture: Any) -> list[tuple[Any, ...]]:
+    """(step status, occurrence status, fire action status) of the appointment steps."""
+
+    return [
+        tuple(row)
+        for row in conn.execute(
+            """
+            SELECT s.status, o.status, a.status
+            FROM request_engine.notification_steps s
+            JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+            JOIN request_engine.scheduled_actions a
+              ON a.subject_kind = 'NotificationStep' AND a.subject_id = s.id
+            WHERE o.organization_id = %s AND o.source_kind = 'Reservation'
+              AND o.source_id = %s
+            ORDER BY s.due_at
+            """,
+            (fixture.organization_id, fixture.reservation_id),
+        ).fetchall()
+    ]

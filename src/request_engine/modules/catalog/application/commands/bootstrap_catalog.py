@@ -4,6 +4,8 @@ from uuid import UUID
 
 from request_engine.modules.catalog.application.errors import CatalogInvalidInput
 
+MAX_DURATION_MINUTES = 1440
+
 
 @dataclass(frozen=True, slots=True)
 class CreateResourceCapabilityCommand:
@@ -49,6 +51,36 @@ class ReservationPolicyInput:
     slot_recovery_minimum_lead_minutes: int = 30
 
 
+# «Equilibrado» (owner decisions 2026-11-11 and 2026-11-30): the booking policy of a new
+# service when the creator sent none. Messages only, informative without bombarding: the
+# booking confirmation right away, one reminder 3 days before (Kaiser RCT, n=54,066:
+# reminders at 3 days and 1 day cut no-shows from 5.3 % to 4.4 %) and one attendance
+# request the day before (it doubles as the day-before reminder: channels writes day,
+# hour and place). A step whose instant already passed when the booking is reconciled is
+# skipped, so a booking made 1-2 days ahead gets no 3-day reminder. Channels are what
+# apps/channels carries today, WhatsApp first and email second; SMS is not carried yet
+# (``channel_not_configured``) and calls stay off. An unanswered request changes nothing
+# (``no_response_action`` is ``keep``) and a «no» keeps the appointment
+# (``decline_action`` ``keep``) for staff to act on. A freed time (cancelled or moved
+# appointment starting at least 2 hours later) is offered to the waitlist: the assistant
+# offers the waitlist to patients by default, so a service without recovery would break
+# that promise. An explicit policy, even all off, is stored as sent; existing services are
+# never rewritten by this default.
+DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES = 1440
+DEFAULT_REMINDERS_BEFORE_MINUTES = (4320,)
+DEFAULT_SLOT_RECOVERY_MINIMUM_LEAD_MINUTES = 120
+DEFAULT_RESERVATION_POLICY = ReservationPolicyInput(
+    confirmation=True,
+    reminders_before_minutes=DEFAULT_REMINDERS_BEFORE_MINUTES,
+    channel_policy=ChannelPolicyInput(channels=("whatsapp", "email")),
+    attendance_confirmation_required=True,
+    attendance_request_before_minutes=DEFAULT_ATTENDANCE_REQUEST_BEFORE_MINUTES,
+    decline_action="keep",
+    slot_recovery_enabled=True,
+    slot_recovery_minimum_lead_minutes=DEFAULT_SLOT_RECOVERY_MINIMUM_LEAD_MINUTES,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class CreateOfferingCommand:
     organization_id: UUID
@@ -57,13 +89,14 @@ class CreateOfferingCommand:
     offering_key: str
     display_name: str
     description: str | None
-    duration_minutes: int
+    duration_minutes: int | None
     bookable: bool
     requestable: bool
     slot_step_minutes: int
     requirements: tuple[OfferingRequirementInput, ...]
     reservation_policy: ReservationPolicyInput
     idempotency_key: str
+    unit_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,14 +135,32 @@ async def create_offering(
         raise CatalogInvalidInput("idempotency_key is required")
     if not command.offering_key.strip() or not command.display_name.strip():
         raise CatalogInvalidInput("offering_key and display_name are required")
-    if command.duration_minutes <= 0 or command.slot_step_minutes <= 0:
-        raise CatalogInvalidInput("duration_minutes and slot_step_minutes must be positive")
+    _validate_duration(command)
+    if command.unit_label is not None and not 1 <= len(command.unit_label.strip()) <= 40:
+        raise CatalogInvalidInput("unit_label must contain between 1 and 40 characters")
     if len({item.capability_id for item in command.requirements}) != len(command.requirements):
         raise CatalogInvalidInput("requirements must not repeat capability_id")
     if any(item.quantity <= 0 for item in command.requirements):
         raise CatalogInvalidInput("requirement quantity must be positive")
     _validate_reservation_policy(command.reservation_policy)
     return await handler.create_offering(command)
+
+
+def _validate_duration(command: CreateOfferingCommand) -> None:
+    # A bookable offering consumes capacity for a duration; a non-bookable
+    # product (priced per unit, quoted through Requests) may have none, but then
+    # it must at least be requestable or it could never be used.
+    if command.slot_step_minutes <= 0:
+        raise CatalogInvalidInput("slot_step_minutes must be positive")
+    duration = command.duration_minutes
+    if duration is not None and not 1 <= duration <= MAX_DURATION_MINUTES:
+        raise CatalogInvalidInput("duration_minutes must be between 1 and 1440")
+    if duration is None and command.bookable:
+        raise CatalogInvalidInput("duration_minutes is required when bookable is true")
+    if duration is None and not command.requestable:
+        raise CatalogInvalidInput(
+            "an offering without duration_minutes must be requestable when it is not bookable"
+        )
 
 
 def _validate_reservation_policy(policy: ReservationPolicyInput) -> None:

@@ -49,6 +49,33 @@ AGENT_HTTP_OPERATIONS: tuple[PublicHttpOperation, ...] = (
         ),
     ),
     PublicHttpOperation(
+        "agent.representations.list",
+        "GET",
+        "/v1/agents/{agent_principal_id}/representations",
+        "agent.read",
+        False,
+        False,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(f"/v1/agents/{PROBE_UUID}/representations"),
+    ),
+    PublicHttpOperation(
+        "agent.representations.manage",
+        "PUT",
+        "/v1/agents/{agent_principal_id}/representations/{authority_party_id}",
+        "agent.manage_authority",
+        True,
+        True,
+        TenantIsolationMode.CONTEXTUAL,
+        HttpProbe(
+            f"/v1/agents/{PROBE_UUID}/representations/{PROBE_UUID_2}",
+            body={
+                "expected_authority_revision": 1,
+                "desired_scopes": [],
+                "provenance_reference": "surface-probe",
+            },
+        ),
+    ),
+    PublicHttpOperation(
         "agent.authority.replace",
         "PUT",
         "/v1/agents/{agent_principal_id}/authority",

@@ -22,6 +22,7 @@ CANONICAL_STREAM_NAMES = (
     "outbox_messages",
     "provider_events",
     "recovery_sweep",
+    "queue_day",
     "platform_configuration_invalidation",
 )
 
@@ -61,8 +62,18 @@ def _capture_delivery_handler(
         session_factory: object,
         scheduler: object,
         providers: Mapping[str, object],
+        *,
+        follow_up_guard: object,
+        no_show_guards: Mapping[str, object],
     ) -> _DeliveryHandlerDouble:
         del session_factory, scheduler
+        # The production delivery handler always carries the Booking stale-recall guard
+        # and the send-time re-check of both «no vino» offers (audit 2026-12-01).
+        assert type(follow_up_guard).__name__ == "PostgresFollowUpRecallGuard"
+        assert {key: type(guard).__name__ for key, guard in no_show_guards.items()} == {
+            "appointment_no_show": "PostgresNoShowNoticeGuard",
+            "queue_turn_no_show": "PostgresTurnNoShowGuard",
+        }
         captured.append(providers)
         return _DeliveryHandlerDouble()
 

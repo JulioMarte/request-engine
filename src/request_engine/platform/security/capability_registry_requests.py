@@ -60,6 +60,9 @@ REQUEST_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="requests.manage",
         override_capability="requests.party_override",
+        # The requester's withdrawal of its own submission (requests.submit is
+        # reversible_write); same class as appointments.cancel / waitlist.leave.
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "requests.record_result",
@@ -77,6 +80,44 @@ REQUEST_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "requests.fail",
         CapabilityExposure.INTERNAL,
         "Fail Request processing with a classified error.",
+        revision=RevisionPolicy.REQUIRED,
+    ),
+    command_capability(
+        "requests.request_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        (
+            "Record an appointment change a third party asked for and ask the holder "
+            "to consent from the holder's verified contact point; nothing changes yet."
+        ),
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    command_capability(
+        "requests.respond_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        (
+            "Record the holder's answer, attested from the holder's own verified "
+            "contact point; a yes executes the change with the holder's authority."
+        ),
+        revision=RevisionPolicy.REQUIRED,
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    query_capability(
+        "requests.read_third_party_consent",
+        CapabilityExposure.PUBLIC,
+        "Read the status and outcome of a third-party consent request.",
+    ),
+    query_capability(
+        "requests.list_unanswered_third_party_consent",
+        CapabilityExposure.OPERATOR,
+        (
+            "List third-party requests the holder never answered (expired), with who "
+            "asked and the appointment, for staff follow-up. HUMAN staff only."
+        ),
+    ),
+    command_capability(
+        "requests.review_third_party_consent",
+        CapabilityExposure.OPERATOR,
+        "Record that staff followed up an unanswered third-party request. HUMAN staff only.",
         revision=RevisionPolicy.REQUIRED,
     ),
     command_capability(

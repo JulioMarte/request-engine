@@ -211,3 +211,39 @@ def test_serialized_default_policy_parses_identically_in_booking() -> None:
     assert parsed.communications.reminders_before_minutes == ()
     assert parsed.communications.channel_policy == {}
     assert parsed.slot_recovery.enabled is False
+
+
+@pytest.mark.parametrize("days", [0, -1, 3661])
+def test_follow_up_after_days_out_of_range_is_rejected(days: int) -> None:
+    policy = _full_policy()
+    policy = replace(
+        policy, communications=replace(policy.communications, follow_up_after_days=days)
+    )
+    with pytest.raises(ValueError, match="follow_up_after_days"):
+        policy_commands.validate_booking_policy(policy)
+
+
+def test_follow_up_after_days_round_trips_into_booking_parser() -> None:
+    """Catalog serializes the recall rule; booking's own parser reads the same value."""
+
+    from request_engine.modules.catalog.adapters.db.offering_policy_commands import (
+        policy_input_from_json,
+    )
+
+    policy = _full_policy()
+    policy = replace(
+        policy, communications=replace(policy.communications, follow_up_after_days=180)
+    )
+    policy_commands.validate_booking_policy(policy)
+    serialized = policy_commands.booking_policy_json(policy)
+    assert reservation_lifecycle_policy(serialized).communications.follow_up_after_days == 180
+    assert policy_input_from_json(serialized).communications.follow_up_after_days == 180
+    off = policy_commands.booking_policy_json(_full_policy())
+    assert reservation_lifecycle_policy(off).communications.follow_up_after_days is None
+    # Policies stored before the field existed keep the recall off.
+    legacy_communications: dict[str, object] = {
+        "confirmation": False,
+        "reminders_before_minutes": [],
+    }
+    legacy: dict[str, object] = {**off, "communications": legacy_communications}
+    assert reservation_lifecycle_policy(legacy).communications.follow_up_after_days is None

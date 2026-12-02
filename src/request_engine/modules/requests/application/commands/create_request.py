@@ -7,6 +7,7 @@ from request_engine.modules.requests.contracts.request import (
     Request,
     RequestParticipantInput,
 )
+from request_engine.platform.security.inbound_contact import InboundContact
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +22,7 @@ class CreateRequestCommand:
     participants: tuple[RequestParticipantInput, ...] = ()
     correlations: tuple[ExternalCorrelationInput, ...] = ()
     allow_party_override: bool = False
+    inbound_contact: InboundContact | None = None
 
 
 class CreateRequestHandler(Protocol):

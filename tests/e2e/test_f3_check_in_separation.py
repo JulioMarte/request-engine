@@ -8,6 +8,7 @@ from request_engine.platform.security.context import ActorContext
 
 from .contextual_supply_support import contextualize_sandbox
 from .operational_support import PgConnection
+from .reservation_day_support import move_reservation_to_later_today
 from .tenant_sandbox import (
     TenantSandbox,
     actor_for,
@@ -20,7 +21,11 @@ from .tenant_sandbox import (
 
 def _reservation_snapshot(conn: PgConnection, reservation_id: UUID) -> Any:
     row = conn.execute(
-        "SELECT to_jsonb(r) FROM request_engine.reservations r WHERE id = %s",
+        # Planning only: physical arrival records attendance (B1, migration 0026), which
+        # bumps the Reservation's revision like booking check-in; time, resources, status
+        # and commercial facts must not change.
+        "SELECT to_jsonb(r) - 'revision' - 'updated_at' "
+        "FROM request_engine.reservations r WHERE id = %s",
         (reservation_id,),
     ).fetchone()
     assert row is not None
@@ -78,6 +83,8 @@ async def test_check_in_keeps_reservation_planning_separate_and_walk_in_reservat
         assert booked.status_code == 201, booked.text
         reservation = cast(dict[str, Any], booked.json())
         reservation_id = UUID(reservation["id"])
+        # Its day comes before the arrival (the queue admits it only on its own day).
+        move_reservation_to_later_today(e2e_admin_conn, reservation_id)
         before_reservation = _reservation_snapshot(e2e_admin_conn, reservation_id)
         before_claims = _capacity_claim_snapshot(e2e_admin_conn, reservation_id)
 
@@ -93,6 +100,13 @@ async def test_check_in_keeps_reservation_planning_separate_and_walk_in_reservat
         assert scheduled.json()["reservation_id"] == str(reservation_id)
         assert _reservation_snapshot(e2e_admin_conn, reservation_id) == before_reservation
         assert _capacity_claim_snapshot(e2e_admin_conn, reservation_id) == before_claims
+        # B1: being admitted to the queue in person is attendance; the automatic no-show
+        # can no longer mark this patient absent.
+        assert e2e_admin_conn.execute(
+            "SELECT status, source_key FROM request_engine.reservation_attendance "
+            "WHERE reservation_id = %s",
+            (reservation_id,),
+        ).fetchone() == ("checked_in", "queue:arrival")
 
         walk_in_party_id = _seed_walk_in_subject(e2e_admin_conn, sandbox)
         reservation_count = e2e_admin_conn.execute(

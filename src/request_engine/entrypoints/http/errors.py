@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 from request_engine.platform.idempotency.errors import IdempotencyConflict
+from request_engine.platform.security.action_proof import ActionProofInvalid, ActionProofMismatch
 from request_engine.platform.security.freshness import (
     PhishingResistantAuthenticationRequired,
     ReauthenticationRequired,
@@ -24,6 +25,7 @@ from request_engine.platform.security.http import (
     CapabilityRequired,
     request_correlation_id,
 )
+from request_engine.platform.security.webauthn import WebAuthnOriginNotAllowed
 
 
 def render_error_response(
@@ -116,6 +118,48 @@ async def reauthentication_required_handler(_: Request, exc: Exception) -> JSONR
             code="reauthentication_required",
             message="a recent reauthentication of the current identity is required",
             resolution=ErrorResolution.REAUTHENTICATE,
+        ),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def action_proof_invalid_handler(_: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, ActionProofInvalid):
+        raise exc
+    return render_error_response(
+        status.HTTP_403_FORBIDDEN,
+        ErrorBody(
+            code="action_proof_invalid",
+            message="the passkey approval is unknown, already used, expired or not yours",
+            resolution=ErrorResolution.REAUTHENTICATE,
+        ),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def webauthn_origin_not_allowed_handler(_: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, WebAuthnOriginNotAllowed):
+        raise exc
+    return render_error_response(
+        status.HTTP_403_FORBIDDEN,
+        ErrorBody(
+            code="webauthn_origin_not_allowed",
+            message="passkeys are not served for this browser origin",
+            resolution=ErrorResolution.FIX_REQUEST,
+        ),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def action_proof_mismatch_handler(_: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, ActionProofMismatch):
+        raise exc
+    return render_error_response(
+        status.HTTP_403_FORBIDDEN,
+        ErrorBody(
+            code="action_proof_mismatch",
+            message="the passkey approval was given for a different action",
+            resolution=ErrorResolution.FIX_REQUEST,
         ),
         headers={"Cache-Control": "no-store"},
     )

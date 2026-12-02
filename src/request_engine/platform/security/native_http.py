@@ -59,6 +59,25 @@ class NativeSessionHttpActorResolver:
         return await self._delegate.resolve_actor(request)
 
 
+WEBAUTHN_ORIGIN_HEADER = "X-RE-WebAuthn-Origin"
+
+
+def webauthn_ceremony_origin(request: Request) -> str | None:
+    """The browser origin a WebAuthn ceremony is being started for (ADR 0024).
+
+    A server-side caller (BFF) relays the browser origin in ``X-RE-WebAuthn-Origin``;
+    a browser calling directly sends ``Origin``. Either only selects which allowlisted
+    relying party the options are built for: an unlisted origin is refused, and the
+    completion re-derives the RP from the origin the authenticator signed. Absent both,
+    the deployment's default RP is used (callers that predate multi-origin support).
+    """
+
+    value = request.headers.get(WEBAUTHN_ORIGIN_HEADER) or request.headers.get("Origin")
+    if value is None or not value.strip() or value.strip() == "null":
+        return None
+    return value.strip()[:300]
+
+
 def bearer_token(request: Request) -> str:
     value = request.headers.get(AUTHORIZATION_HEADER)
     if value is None:

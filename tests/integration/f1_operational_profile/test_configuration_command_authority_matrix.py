@@ -480,6 +480,16 @@ def _counts(conn: Connection[Any], world: F1ContextualScenario) -> tuple[int, in
     return int(row[0]), int(row[1]), int(row[2])
 
 
+def _closure_facts(name: str) -> int:
+    """Closures that may cover appointments append one PII-free Outbox fact (0015).
+
+    Every other configuration command appends none; these three create exactly one
+    active ``unavailable`` exception in this scenario (one Location, one holiday).
+    """
+
+    return 1 if name in {"resource_exception", "location_exception", "holidays"} else 0
+
+
 def _scope(name: str) -> str:
     if name in {"terms", "supersede_terms", "offering", "base_terms"}:
         return "operations.manage_terms"
@@ -530,7 +540,11 @@ async def test_configuration_command_rejects_withdrawn_authority_without_effects
     if replay:
         initial = _counts(admin_conn, world)
         result = await operation.invoke()
-        assert _counts(admin_conn, world) == (initial[0] + 1, initial[1] + 1, initial[2])
+        assert _counts(admin_conn, world) == (
+            initial[0] + 1,
+            initial[1] + 1,
+            initial[2] + _closure_facts(name),
+        )
         succeeded = _snapshot(admin_conn, world)
         assert await operation.invoke() == result
         assert _snapshot(admin_conn, world) == succeeded
@@ -620,7 +634,11 @@ async def test_configuration_command_authority_withdrawal_serialization(
                 if revoker is not None:
                     await asyncio.wait_for(revoker, 15)
         assert _snapshot(admin_conn, world) != before
-        assert _counts(admin_conn, world) == (initial[0] + 1, initial[1] + 1, initial[2])
+        assert _counts(admin_conn, world) == (
+            initial[0] + 1,
+            initial[1] + 1,
+            initial[2] + _closure_facts(name),
+        )
         after = _snapshot(admin_conn, world)
         with pytest.raises(OperationalAuthorityRequired):
             await operation.invoke()

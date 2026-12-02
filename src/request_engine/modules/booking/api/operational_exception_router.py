@@ -14,6 +14,7 @@ from request_engine.modules.booking.application.commands import (
 from request_engine.modules.booking.application.commands import (
     set_resource_schedule_exception as resource_exception_command,
 )
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import ActorResolver
@@ -51,11 +52,27 @@ class ResourceExceptionBody(BaseModel):
     expected_resource_availability_revision: int = Field(gt=0)
     exception_id: UUID | None = None
     reason: str | None = Field(default=None, pattern=r"\S")
+    active: bool = Field(
+        default=True,
+        description=(
+            "false deactivates the existing exception named by exception_id; the row is kept "
+            "for audit and no longer affects slot search"
+        ),
+    )
+    patient_reason: PatientReasonCode | None = Field(
+        default=None,
+        description=(
+            "Code the affected patients may be told (closed list); only for an active "
+            "unavailable exception. The free-text reason is internal and never sent."
+        ),
+    )
 
     @model_validator(mode="after")
     def interval(self) -> Self:
         if self.end_at <= self.start_at:
             raise ValueError("end_at must be after start_at")
+        if not self.active and self.exception_id is None:
+            raise ValueError("deactivation requires exception_id")
         return self
 
 

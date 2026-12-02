@@ -275,7 +275,7 @@ _RECOVERY_FUNCTIONS = (
     "revoke_recovery_code_set(uuid, text)",
     "read_recovery_code_set_summary(uuid)",
     "read_native_recovery_readiness(uuid)",
-    "complete_native_recovery(uuid)",
+    "complete_native_recovery(uuid, integer)",
 )
 
 

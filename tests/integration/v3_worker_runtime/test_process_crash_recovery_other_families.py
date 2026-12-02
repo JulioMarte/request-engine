@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -224,7 +225,9 @@ with open(result_path, "w", encoding="utf-8") as handle:
     json.dump({"work_id": str(row[0]), "claim_token": str(row[1])}, handle)
     handle.flush()
     os.fsync(handle.fileno())
-os.kill(os.getpid(), signal.SIGKILL)
+# Windows os.kill maps non-console signals to unconditional TerminateProcess;
+# SIGKILL does not exist there. Neither branch performs Python/DB cleanup.
+os.kill(os.getpid(), signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
 '''
     process = subprocess.run(
         [sys.executable, "-c", child, _conninfo(), family, str(work_id), str(result_path)],
@@ -232,7 +235,8 @@ os.kill(os.getpid(), signal.SIGKILL)
         capture_output=True,
         text=True,
     )
-    assert process.returncode < 0
+    expected_exit = int(signal.SIGTERM) if os.name == "nt" else -int(signal.SIGKILL)
+    assert process.returncode == expected_exit, process.stderr
     assert result_path.exists(), process.stderr
     first_token = UUID(json.loads(result_path.read_text(encoding="utf-8"))["claim_token"])
 

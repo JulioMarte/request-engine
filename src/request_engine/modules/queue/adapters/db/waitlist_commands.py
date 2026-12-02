@@ -100,6 +100,7 @@ class PostgresWaitlistCommands:
                 subject_party_id=command.subject_party_id,
                 scope_key=JOIN_WAITLIST_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             await _lock_active_offering(
                 session,
@@ -224,6 +225,7 @@ class PostgresWaitlistCommands:
                 subject_party_id=locked.subject_party_id,
                 scope_key=MANAGE_WAITLIST_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
             )
             if locked.revision != command.expected_revision:
                 raise WaitlistEntryRevisionConflict(
@@ -333,14 +335,16 @@ class PostgresWaitlistCommands:
                                 location_id,
                                 source_reservation_id,
                                 source_event_id,
-                                during
+                                during,
+                                minimum_lead_minutes
                             ) VALUES (
                                 :organization_id,
                                 :offering_version_id,
                                 :location_id,
                                 :source_reservation_id,
                                 :source_event_id,
-                                tstzrange(:start_at, :end_at, '[)')
+                                tstzrange(:start_at, :end_at, '[)'),
+                                :minimum_lead_minutes
                             )
                             ON CONFLICT (organization_id, source_event_id)
                             DO NOTHING
@@ -357,6 +361,7 @@ class PostgresWaitlistCommands:
                             "source_event_id": command.source_event_id,
                             "start_at": command.start_at,
                             "end_at": command.end_at,
+                            "minimum_lead_minutes": command.minimum_lead_minutes,
                         },
                     )
                 )

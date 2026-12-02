@@ -20,13 +20,26 @@ class ProviderSendRequest:
     provider_idempotency_key: str
     channel: str
     destination: str
-    contact_point_id: UUID
+    # None only for platform deliveries (scope "platform"): no tenant contact point.
+    contact_point_id: UUID | None
     template_key: str
     template_version: int
     render_context: dict[str, object]
     attempt_no: int
     expires_at: datetime | None = None
     reconcile_after_seconds: int | None = None
+    # Owning tenant. Transports that report outcomes back through the signed
+    # provider-event callback need it to select the per-organization callback
+    # key; it is a key selector, never callback authority by itself.
+    organization_id: UUID | None = None
+    # N3: the business's sender for this notice (an apps/channels inbox or connection
+    # reference, opaque here): the task's own, else the business's rule for the
+    # purpose or its category; None = channels keeps its own rule.
+    sender_hint: str | None = None
+    # "organization" (a tenant CommunicationTask) or "platform" (ADR 0027: native
+    # authentication messages such as auth.sign_in_code; organization_id is None, there is
+    # no CommunicationTask row and no signed outcome callback).
+    scope: str = "organization"
 
 
 @dataclass(frozen=True, slots=True)

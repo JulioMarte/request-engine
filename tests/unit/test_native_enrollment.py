@@ -78,6 +78,7 @@ async def test_native_enrollment_transport(scenario: str) -> None:
             identity_authority_id=authority_id,
             login_handle="reception@example.test",
             password=password,
+            login_email=None,
         )
         assert response.headers["cache-control"] == "no-store"
         if scenario == "created":
@@ -85,6 +86,7 @@ async def test_native_enrollment_transport(scenario: str) -> None:
                 "native_identity_id": str(identity_id),
                 "identity_authority_id": str(authority_id),
                 "login_handle": "reception@example.test",
+                "login_email": None,
             }
         else:
             expected_code = {

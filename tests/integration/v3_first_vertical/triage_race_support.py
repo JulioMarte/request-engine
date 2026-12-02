@@ -8,6 +8,12 @@ from .triage_scenario import PgConnection
 
 async def _wait_for_queue_waiters(conn: PgConnection, minimum: int) -> None:
     for _ in range(1000):
+        # The caller polls inside the transaction that holds the queue lock, and
+        # PostgreSQL caches pg_stat_activity for the rest of a transaction once it
+        # is first read. Without discarding that snapshot every poll keeps seeing
+        # the first read (taken before any contender started), so the barrier
+        # could never observe the waiters.
+        conn.execute("SELECT pg_catalog.pg_stat_clear_snapshot()")
         row = conn.execute(
             """
             SELECT count(*)

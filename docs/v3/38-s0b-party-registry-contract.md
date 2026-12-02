@@ -96,8 +96,20 @@ Commands (semantic, idempotent via standard replay keys):
   not by convention.
 
 Operator-granted correction commands (week-1 front-desk reality: facts get corrected).
-All four are grant-gated like every other capability, are **never granted to bot
-principals** (§5), are audited and idempotent via standard replay keys, and emit no
+All four are grant-gated like every other capability. Originally none was granted to
+bot principals (§5); owner decision 2026-11-10 («el asistente trabaja como el personal»):
+`parties.rename` and its undo `parties.rollback_identity` are classified
+`reversible_write`, so an AGENT may hold them when the business grants them (the
+assistant corrects a client's name on the client's word, scoped to the sender's own
+Party by the agent). Since `tenant-controller-v11` (migration 0017) the owner holds and
+can delegate every correction command, and `add_contact_point`, `add_document` and
+`deactivate_contact_point` are `reversible_write` too (rollback restores contact-point
+and document state). `confirm_contact_point` (monotone verification),
+`add_administrative_identifier` (not restored by rollback) and `parties.deactivate`
+stay unclassified for agents (`tests/fixtures/owner_authority_oracle.py`). The §5
+bot recipe below still governs INTEGRATION bot principals; AGENT principals get only
+what the business grants within its policy.
+They are audited and idempotent via standard replay keys, and emit no
 outbox events (`parties.register` remains the only outbox emitter — its
 `party.registered.v1` payload contract is `party_id`, `display_name`,
 `contact_point_count`: consumer-visible, PII-minimal by decision). Party

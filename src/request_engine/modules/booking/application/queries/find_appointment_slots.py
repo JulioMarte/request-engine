@@ -4,6 +4,7 @@ from typing import Protocol
 from uuid import UUID
 
 from request_engine.modules.booking.contracts.appointments import AppointmentSlot
+from request_engine.modules.booking.domain.slot_filters import SlotStartFilter
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +16,7 @@ class FindAppointmentSlotsQuery:
     location_id: UUID | None = None
     resource_id: UUID | None = None
     limit: int = 50
+    start_filter: SlotStartFilter | None = None
 
 
 class AppointmentAvailabilityReader(Protocol):

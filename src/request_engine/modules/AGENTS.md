@@ -32,9 +32,10 @@ live_capacity
 operational_recovery
 onboarding
 operational_copilot
+receivables
 ```
 
-Payments/reconciliation and field-service dispatch remain future domain areas only. They are deliberately **not current Python modules**; do not create empty placeholder packages for them. Introduce a new module only after accepted product scope gives it real ownership, connection surfaces and code.
+`receivables` owns amounts patients owe (reported by the billing integration) and payment reminders; it processes no payment. Payment processing/reconciliation and field-service dispatch remain future domain areas only. They are deliberately **not current Python modules**; do not create empty placeholder packages for them. Introduce a new module only after accepted product scope gives it real ownership, connection surfaces and code.
 
 Historical feature labels may remain in documentation/tests for provenance, but they are not a reason to preserve obsolete module boundaries or naming during the current optimization phase.
 

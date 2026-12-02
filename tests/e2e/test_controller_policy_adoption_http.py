@@ -7,6 +7,19 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import APIRouter, FastAPI, Request
 from httpx import ASGITransport, AsyncClient
+from owner_authority_oracle import (
+    V11_ADDED,
+    V12_ADDED,
+    V13_ADDED,
+    V14_ADDED,
+    V15_ADDED,
+    V16_ADDED,
+    V17_ADDED,
+    V18_ADDED,
+    V19_ADDED,
+    V20_ADDED,
+    V21_ADDED,
+)
 from psycopg import Connection
 from sqlalchemy import text
 
@@ -33,6 +46,27 @@ from request_engine.platform.security.platform_context import PlatformActorConte
 PgConnection = Connection[Any]
 pytestmark = [pytest.mark.e2e, pytest.mark.postgres, pytest.mark.security, pytest.mark.invariant]
 _SIGNING_KEY = b"controller-policy-adoption-e2e-signing-key-v1"
+# Independent oracle for the v8 -> v9 front-desk delta (not read from the catalog).
+_V9_DELTA = (
+    "queue.configure",
+    "queue.list",
+    "queue.staff_read",
+    "queue.check_in",
+    "queue.call_next",
+    "queue.skip",
+    "queue.mark_no_show",
+    "queue.operator_select",
+    "queue.recall_hold",
+    "queue.release_recall_hold",
+    "service_session.start",
+    "service_session.complete",
+    "appointments.confirm_attendance",
+    "appointments.record_arrival_estimate",
+    "organization.manage_profile",
+)
+# v10 appointment-note delta (migration 0003), reviewed independently.
+_V10_DELTA = ("appointments.annotate",)
+# v11 routine-staff delta (migration 0017): V11_ADDED from the reviewed oracle.
 
 
 def _uuid_row(conn: PgConnection, query: LiteralString, params: tuple[object, ...]) -> UUID:
@@ -210,6 +244,21 @@ def _actor_pair(
         "tenant-controller-v3",
         "tenant-controller-v4",
         "tenant-controller-v5",
+        "tenant-controller-v6",
+        "tenant-controller-v7",
+        "tenant-controller-v8",
+        "tenant-controller-v9",
+        "tenant-controller-v10",
+        "tenant-controller-v11",
+        "tenant-controller-v12",
+        "tenant-controller-v13",
+        "tenant-controller-v14",
+        "tenant-controller-v15",
+        "tenant-controller-v16",
+        "tenant-controller-v17",
+        "tenant-controller-v18",
+        "tenant-controller-v19",
+        "tenant-controller-v20",
     ],
 )
 @pytest.mark.asyncio
@@ -440,8 +489,172 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
         )
         assert applied.status_code == 200, applied.text
         assert applied.json()["platform_approver_principal_id"] == str(platform_id)
-        assert applied.json()["target_policy_key"] == "tenant-controller-v6"
+        assert applied.json()["target_policy_key"] == "tenant-controller-v21"
         assert applied.json()["added_capabilities"]
+        if source_policy == "tenant-controller-v6":
+            assert applied.json()["added_capabilities"] == sorted(
+                [
+                    "queue.read_configuration",
+                    "staff.propose_invitation",
+                    *_V9_DELTA,
+                    *_V10_DELTA,
+                    *V11_ADDED,
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                ]
+            )
+        if source_policy == "tenant-controller-v7":
+            assert applied.json()["added_capabilities"] == sorted(
+                [
+                    "staff.propose_invitation",
+                    *_V9_DELTA,
+                    *_V10_DELTA,
+                    *V11_ADDED,
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                ]
+            )
+        if source_policy == "tenant-controller-v8":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *_V9_DELTA,
+                    *_V10_DELTA,
+                    *V11_ADDED,
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v9":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *_V10_DELTA,
+                    *V11_ADDED,
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v10":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *V11_ADDED,
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v11":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *V12_ADDED,
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v12":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *V13_ADDED,
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v13":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *V14_ADDED,
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v14":
+            assert applied.json()["added_capabilities"] == sorted(
+                (
+                    *V15_ADDED,
+                    *V16_ADDED,
+                    *V17_ADDED,
+                    *V18_ADDED,
+                    *V19_ADDED,
+                    *V20_ADDED,
+                    *V21_ADDED,
+                )
+            )
+        if source_policy == "tenant-controller-v15":
+            assert applied.json()["added_capabilities"] == sorted(
+                (*V16_ADDED, *V17_ADDED, *V18_ADDED, *V19_ADDED, *V20_ADDED, *V21_ADDED)
+            )
+        if source_policy == "tenant-controller-v16":
+            assert applied.json()["added_capabilities"] == sorted(
+                (*V17_ADDED, *V18_ADDED, *V19_ADDED, *V20_ADDED, *V21_ADDED)
+            )
+        if source_policy == "tenant-controller-v17":
+            assert applied.json()["added_capabilities"] == sorted(
+                (*V18_ADDED, *V19_ADDED, *V20_ADDED, *V21_ADDED)
+            )
+        if source_policy == "tenant-controller-v18":
+            assert applied.json()["added_capabilities"] == sorted(
+                (*V19_ADDED, *V20_ADDED, *V21_ADDED)
+            )
+        if source_policy == "tenant-controller-v19":
+            assert applied.json()["added_capabilities"] == sorted((*V20_ADDED, *V21_ADDED))
+        if source_policy == "tenant-controller-v20":
+            assert applied.json()["added_capabilities"] == sorted(V21_ADDED)
         assert applied.json()["authority_revision_after"] > root_revision
 
         grant_rows = e2e_admin_conn.execute(
@@ -488,7 +701,7 @@ async def test_legacy_policy_adoption_http_journey_and_readiness(
                 text("SELECT request_engine.read_onboarding_identity_facts(:organization_id)"),
                 {"organization_id": organization_id},
             )
-        assert readiness["tenant_control"]["recorded_policy_key"] == "tenant-controller-v6"
+        assert readiness["tenant_control"]["recorded_policy_key"] == "tenant-controller-v21"
         assert readiness["tenant_control"]["current_policy_ready"] is True
         assert (
             readiness["controller_authority_revision"] == applied.json()["authority_revision_after"]

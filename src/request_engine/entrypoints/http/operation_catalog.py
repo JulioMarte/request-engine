@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 from request_engine.platform.security.capabilities import capability_definition
 from request_engine.platform.security.context import ActorContext, PrincipalKind
+from request_engine.platform.security.delegated_execution import agent_execution_risk
 from request_engine.platform.security.http import ActorResolver
 from request_engine.platform.security.operation_risk import agent_risk_permitted
 
@@ -92,7 +93,8 @@ def authorized_operations(
                     or definition.key not in policy.allowed_capabilities
                     or definition.key in policy.denied_capabilities
                     or not agent_risk_permitted(
-                        definition.effective_risk_class, policy.risk_ceiling
+                        agent_execution_risk(definition, delegated=actor.delegated),
+                        policy.risk_ceiling,
                     )
                 ):
                     continue

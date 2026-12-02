@@ -182,6 +182,51 @@ A delivery outcome report is the persisted provider-event payload. Contract:
 
 Finalize runs in one tenant transaction through the same fenced path as reconcile polling: terminal-monotonic, replay no-op. A malformed report becomes a rejected durable ProviderEvent fact (`RejectedWorkError`), never silence or invented delivery state.
 
+### Authenticated HTTP callback surface
+
+The runtime HTTP app exposes the ingest boundary as
+`POST /v1/provider-events/{provider_key}/{connection_key}` (stable `operationId`
+`recordProviderEvent`; composed in `entrypoints/http/provider_callbacks.py`, not a
+Principal capability operation and not published in the OpenAPI document).
+
+- **Fail closed when unconfigured.** The route is mounted only when
+  `REQUEST_ENGINE_PROVIDER_CALLBACK_SECRET` (at least 32 bytes) is set; otherwise the
+  path does not exist (404) and the app still starts. Optional
+  `REQUEST_ENGINE_PROVIDER_CALLBACK_MAX_SKEW_SECONDS` (default 300, 1..900).
+- **Credential.** HMAC-SHA256, scheme `v1`
+  (`platform/events/callback_signature.py`). The per-connection key is
+  `HMAC(secret, "request-engine.provider-callback.v1
+<organization_id>
+<provider_key>
+<connection_key>")`;
+  the caller sends `X-Request-Engine-Organization` (canonical UUID),
+  `X-Request-Engine-Timestamp` (unix seconds) and
+  `X-Request-Engine-Signature: v1=<hex HMAC(key, "v1
+<timestamp>
+" + raw body)>`.
+  The organization header and path segments are key selectors only: the request verifies
+  only with the key derived for exactly that organization + provider + connection, so the
+  body can never name tenant or connection authority. Only connections with a registered
+  ProviderEvent handler (`PROVIDER_CALLBACK_CONNECTIONS` in
+  `bootstrap/communication_providers.py`) are accepted. A deployment may hand a per-tenant
+  gateway only its derived key; a deployment-wide gateway holds the secret.
+- **Gateway input.** The webhook transport handoff carries `organization_id` so the
+  gateway can select the key for its outcome report.
+- **Body.** `{"provider_event_id": <non-empty string <= 200>, "payload": <object>}`, at
+  most 64 KiB, no other members. `payload` is the outcome report above.
+- **Responses.** `202` recorded (`{"provider_event_id", "replay": false}`); `200` identical
+  replay (`replay: true`); `409 provider_event_conflict` same identity with a different
+  payload; `401 provider_callback_authentication_failed` for every credential failure,
+  including an unknown organization with a valid signature (uniform, no tenant existence
+  signal); `413` body too large; `422 invalid_provider_event` malformed body.
+- **Ordering.** Authenticate over the raw body, then parse, then persist in one tenant
+  transaction; no network I/O and no business interpretation on the request path. A replay
+  inside the skew window is absorbed by the ProviderEvent dedupe identity.
+
+Proofs: `tests/modules/platform/test_provider_callback_authentication.py` and the
+PostgreSQL loop `tests/e2e/test_provider_callback_delivery_loop.py`
+(guarantee `INV-PROVIDER-CALLBACK-AUTH-001`).
+
 ## Manual replay
 
 Dead ScheduledActions and OutboxMessages, and dead/rejected ProviderEvents, can be replayed only through `request_admin` functions.
@@ -293,11 +338,28 @@ The ScheduledAction router is assembled in a dedicated bootstrap component so ad
 
 The installed `request-engine-worker` command loads one trusted zero-argument deployment factory from `--factory module:attribute` or `REQUEST_ENGINE_WORKER_FACTORY`. Provider selection, publisher configuration, and credentials remain explicit deployment concerns; the launcher does not infer transports or install silent no-op adapters. `SIGINT` and `SIGTERM` set the shared graceful-shutdown event.
 
+Patient notices (2026-11-08, migration 0015). The lifecycle fact now carries
+`initiated_by` (`business` | `customer` | `operational_recovery`; absent on older
+facts). Through the same `reservation_lifecycle_factory` composition, the lifecycle
+handler additionally asks Booking's `ReservationNoticeReader` for the current notice
+facts and calls Communications' `PatientNoticePort`: a confirmed Reservation
+withdraws pending follow-up recalls of its Offering, a `business` reschedule creates
+`reservation_changed` from the event-time old slot, and a `business` cancellation
+creates `reservation_cancelled` after the stale-intent cancellation. Four other event
+types use the generic (unfenced) internal-handler surface with the same app-role
+session factory: `reservation.checked_in.v1` and `service_session.completed.v1`
+schedule the follow-up recall; `catalog.location_closed.v1` and
+`booking.resource_unavailable.v1` create one `reservation_changed` (day_closed) per
+affected Reservation. All four are idempotent by deterministic CommunicationTask
+dedupe keys (re-run after a crash before publish is a no-op); a malformed payload is a
+`PermanentWorkError`. See the Communications README.
+
 ## Reference worker factory environment contract
 
 `request_engine.bootstrap.reference_worker_factory.create_worker` is the documented `REQUEST_ENGINE_WORKER_FACTORY` target. It reads these variables once at process startup; every one is required unless stated otherwise, and a missing or malformed value raises before any I/O (the process fails loudly instead of composing a degraded runtime):
 
 - `REQUEST_ENGINE_WEBHOOK_BASE_URL` — base HTTPS URL of the remote delivery webhook transport. Without it no delivery provider is registered and every send fails through the existing `provider_not_configured` path, so it is required for the documented deployment.
+- `REQUEST_ENGINE_WEBHOOK_ALLOW_INSECURE_LOOPBACK` — optional, development only. Exactly `true` additionally admits a plain `http://localhost`, `http://127.0.0.1` or `http://[::1]` bootstrap webhook URL (no userinfo); every other http URL is still rejected at startup. Unset, empty or `false` keeps https mandatory; any other value is a startup failure. It never applies to API-managed webhook configuration. Never set it in production.
 - `REQUEST_ENGINE_WEBHOOK_AUTH_HEADER` — optional, form `Header-Name: value`; sent on every webhook handoff/status request. Present but malformed (no `:` separator or empty name/value) is a startup failure, not a silent unauthenticated transport.
 - `REQUEST_ENGINE_WORKER_DATABASE_URL` — PostgreSQL DSN for the worker-role credential; owns all claim/fence/finalize control-store traffic.
 - `REQUEST_ENGINE_APP_DATABASE_URL` — PostgreSQL DSN for the app-role credential; owns all authoritative domain transactions (scheduled business handlers, provider-event interpretation, reservation-lifecycle consequences). Composition keeps the two factories distinct and rejects reuse of one factory for both roles.

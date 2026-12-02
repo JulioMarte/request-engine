@@ -18,6 +18,10 @@ class CheckInCommand:
     reservation_id: UUID | None = None
     offering_id: UUID | None = None
     expected_workload_classification_id: UUID | None = None
+    # F7g: a desk admission may carry a closed priority kind (e.g. a visitador médico
+    # who arrived without an appointment); requires queue.set_priority.
+    priority: str | None = None
+    priority_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

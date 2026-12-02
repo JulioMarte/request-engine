@@ -521,6 +521,7 @@ async def _resolve_submit_authority(
         requester_party_id=command.requester_party_id,
         scope_key="requests.submit",
         allow_operator_override=command.allow_party_override,
+        inbound_contact=command.inbound_contact,
     )
 
 

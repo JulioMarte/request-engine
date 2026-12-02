@@ -6,16 +6,64 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.communications.adapters.db.dispatch_actions import (
+    DISPATCH_ACTION_TYPE,
+    DISPATCH_ACTION_VERSION,
+)
 from request_engine.modules.communications.adapters.db.organization_channel_policy_reader import (
     ensure_purpose_enabled,
+    read_purpose_row,
+)
+from request_engine.modules.communications.adapters.db.quiet_hours_store import (
+    current_quiet_hours,
 )
 from request_engine.modules.communications.domain.delivery_policy import (
     patient_transactional_channel_policy,
 )
+from request_engine.modules.communications.domain.quiet_hours import (
+    QuietWindow,
+    valid_timezone,
+    window_end_if_inside,
+)
+from request_engine.platform.scheduling.store import schedule_action
 
 
 class PostgresSlotOfferNotificationIntent:
     """Communications-owned persistence adapter for queue notification intent."""
+
+    async def slot_offer_notifications_enabled(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+    ) -> bool:
+        row = await read_purpose_row(
+            _session(transaction),
+            organization_id=organization_id,
+            purpose="slot_offer_available",
+        )
+        return row is None or row["enabled"] is True
+
+    async def slot_offer_quiet_window_end(
+        self,
+        transaction: object,
+        *,
+        organization_id: UUID,
+        timezone: str | None,
+        at: datetime,
+    ) -> datetime | None:
+        """Same clock as the dispatch-time rule: the slot's timezone, else the one the
+        organization configured for its quiet hours; none known -> never guessed."""
+
+        setting = await current_quiet_hours(_session(transaction), organization_id)
+        if not setting.enabled:
+            return None
+        zone = timezone if timezone is not None and valid_timezone(timezone) else None
+        if zone is None and setting.timezone is not None and valid_timezone(setting.timezone):
+            zone = setting.timezone
+        if zone is None:
+            return None
+        return window_end_if_inside(at, QuietWindow(setting.local_start, setting.local_end), zone)
 
     async def create_slot_offer_notification(
         self,
@@ -28,6 +76,7 @@ class PostgresSlotOfferNotificationIntent:
         start_at: datetime,
         end_at: datetime,
         expires_at: datetime,
+        timezone: str | None = None,
     ) -> UUID:
         session = _session(transaction)
         await ensure_purpose_enabled(
@@ -44,6 +93,10 @@ class PostgresSlotOfferNotificationIntent:
             "end_at": end_at.isoformat(),
             "expires_at": expires_at.isoformat(),
         }
+        if timezone is not None:
+            # The slot's local clock, so the dispatch-time quiet-hours rule (``expire``)
+            # judges the send by the same window Queue used to issue the offer.
+            render_context["timezone"] = timezone
         task_id = (
             await session.execute(
                 text(
@@ -93,6 +146,25 @@ class PostgresSlotOfferNotificationIntent:
             )
         ).scalar_one_or_none()
         if task_id is not None:
+            # Like every other notice intent: the dispatch work is scheduled in the same
+            # transaction as the task (round-3 audit 2026-12-01: without it the offer held
+            # the time 30 minutes and nobody was ever told).
+            await schedule_action(
+                session,
+                organization_id=organization_id,
+                owner_module="communications",
+                action_type=DISPATCH_ACTION_TYPE,
+                action_version=DISPATCH_ACTION_VERSION,
+                subject_kind="CommunicationTask",
+                subject_id=cast(UUID, task_id),
+                dedupe_key=f"communications:dispatch:{task_id}:v1",
+                execute_at=cast(
+                    datetime,
+                    (await session.execute(text("SELECT clock_timestamp()"))).scalar_one(),
+                ),
+                payload={"communication_task_id": str(task_id)},
+                max_attempts=8,
+            )
             return cast(UUID, task_id)
 
         existing = (

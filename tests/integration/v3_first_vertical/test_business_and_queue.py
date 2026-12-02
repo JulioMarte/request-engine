@@ -233,7 +233,7 @@ async def test_call_next_is_fifo_idempotent_and_emits_outbox(
         """
         INSERT INTO request_engine.queue_entries (
             organization_id, service_queue_id, subject_party_id, admitted_at
-        ) VALUES (%s, %s, %s, '2026-08-11 12:00:00+00')
+        ) VALUES (%s, %s, %s, clock_timestamp() - interval '2 minutes')
         RETURNING id
         """,
         (organization_id, queue_id, first_subject),
@@ -243,7 +243,7 @@ async def test_call_next_is_fifo_idempotent_and_emits_outbox(
         """
         INSERT INTO request_engine.queue_entries (
             organization_id, service_queue_id, subject_party_id, admitted_at
-        ) VALUES (%s, %s, %s, '2026-08-11 12:01:00+00')
+        ) VALUES (%s, %s, %s, clock_timestamp() - interval '1 minute')
         RETURNING id
         """,
         (organization_id, queue_id, second_subject),
@@ -310,7 +310,7 @@ async def test_concurrent_call_next_never_returns_same_entry(
             """
             INSERT INTO request_engine.queue_entries (
                 organization_id, service_queue_id, subject_party_id, admitted_at
-            ) VALUES (%s, %s, %s, '2026-08-11 13:00:00+00')
+            ) VALUES (%s, %s, %s, clock_timestamp() - interval '2 minutes')
             RETURNING id
             """,
             (organization_id, queue_id, first_subject),
@@ -320,7 +320,7 @@ async def test_concurrent_call_next_never_returns_same_entry(
             """
             INSERT INTO request_engine.queue_entries (
                 organization_id, service_queue_id, subject_party_id, admitted_at
-            ) VALUES (%s, %s, %s, '2026-08-11 13:01:00+00')
+            ) VALUES (%s, %s, %s, clock_timestamp() - interval '1 minute')
             RETURNING id
             """,
             (organization_id, queue_id, second_subject),

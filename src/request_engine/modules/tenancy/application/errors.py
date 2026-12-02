@@ -60,11 +60,14 @@ class PartyDocumentConflict(PartyRegistryError):
         *,
         existing_party_id: UUID | None = None,
         existing_display_name: str | None = None,
+        conflict: str | None = None,
     ) -> None:
         super().__init__(f"party identity document conflict: {reason}")
         self.reason = reason
         self.existing_party_id = existing_party_id
         self.existing_display_name = existing_display_name
+        # "party_has_other_document" | "value_held_by_other_party" (None: not classified).
+        self.conflict = conflict
 
 
 class PartyRevisionNotFound(PartyRegistryError):
@@ -159,6 +162,14 @@ class StaffMembershipConflict(StaffMembershipError):
 
 class StaffInvitationIdentityAlreadyLinked(StaffMembershipConflict):
     """Invitation acceptance cannot duplicate or revive an existing tenant identity link."""
+
+
+class StaffInvitationProposalDuplicate(StaffMembershipConflict):
+    """A pending proposal or pending invitation already covers this email."""
+
+
+class StaffInvitationProposalNotPending(StaffMembershipConflict):
+    """The proposal was already approved or rejected."""
 
 
 class StaffMembershipInputInvalid(StaffMembershipError):
@@ -327,3 +338,110 @@ class ControllerPolicyUpgradeConflict(ControllerPolicyUpgradeError):
 
 class ControllerPolicyUpgradeInputInvalid(ControllerPolicyUpgradeError):
     """The requested upgrade violates an input contract or names an unknown policy."""
+
+
+class PartyAuthorityStaffOnly(PartyRegistryError):
+    """Third-party authority facts are recorded only by a human staff operator."""
+
+    def __init__(self, principal_id: UUID) -> None:
+        super().__init__(
+            f"Principal {principal_id} is not a human operator and may not record"
+            " third-party authority facts"
+        )
+        self.principal_id = principal_id
+
+
+class PartyAuthorityInputInvalid(PartyRegistryError):
+    """A third-party authority command violates an input or linkage rule."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class PartyContactPointPossessionVerified(PartyRegistryError):
+    """A possession-verified contact point cannot be reassigned to another Party."""
+
+    def __init__(self, party_id: UUID, contact_point_id: UUID) -> None:
+        super().__init__(
+            f"Contact point {contact_point_id} of Party {party_id} is possession-verified;"
+            " withdraw possession before marking it as another Party's number"
+        )
+        self.party_id = party_id
+        self.contact_point_id = contact_point_id
+
+
+class PartyContactPointBelongsToOtherParty(PartyRegistryError):
+    """Possession can only be verified on a contact point that is the Party's own."""
+
+    def __init__(self, party_id: UUID, contact_point_id: UUID) -> None:
+        super().__init__(
+            f"Contact point {contact_point_id} of Party {party_id} belongs to another Party"
+        )
+        self.party_id = party_id
+        self.contact_point_id = contact_point_id
+
+
+class PartyContactPossessionConflict(PartyRegistryError):
+    """Another Party already holds this channel value as its own verified number."""
+
+    def __init__(self, party_id: UUID, contact_point_id: UUID) -> None:
+        super().__init__(
+            "another Party already holds this contact value as its own possession-verified"
+            " contact point"
+        )
+        self.party_id = party_id
+        self.contact_point_id = contact_point_id
+
+
+class PartyRelationshipNotFound(PartyRegistryError):
+    def __init__(self, party_id: UUID, relationship_id: UUID) -> None:
+        super().__init__(f"Relationship {relationship_id} was not found on Party {party_id}")
+        self.party_id = party_id
+        self.relationship_id = relationship_id
+
+
+class PartyRelationshipExists(PartyRegistryError):
+    def __init__(self, party_id: UUID, related_party_id: UUID, kind: str) -> None:
+        super().__init__(
+            f"Party {party_id} already has an active {kind} relationship with"
+            f" Party {related_party_id}"
+        )
+        self.party_id = party_id
+        self.related_party_id = related_party_id
+        self.kind = kind
+
+
+class PartyRepresentationNotFound(PartyRegistryError):
+    def __init__(self, party_id: UUID, representation_id: UUID) -> None:
+        super().__init__(f"Representation {representation_id} was not found on Party {party_id}")
+        self.party_id = party_id
+        self.representation_id = representation_id
+
+
+class PartyRepresentationExists(PartyRegistryError):
+    def __init__(self, represented_party_id: UUID, representative_party_id: UUID) -> None:
+        super().__init__(
+            f"Party {representative_party_id} already holds an active Representation of"
+            f" Party {represented_party_id} for a requested scope"
+        )
+        self.represented_party_id = represented_party_id
+        self.representative_party_id = representative_party_id
+
+
+class HolderContactRequired(PartyRegistryError):
+    """Only the holder, attested from their own verified number, may authorize or revoke."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the sender does not currently hold a verified number of their own in this business"
+        )
+
+
+class RepresentativeAmbiguous(PartyRegistryError):
+    """Several people list the representative's number and none holds it as their own."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "the representative's number is shared by several people; staff must decide who"
+        )

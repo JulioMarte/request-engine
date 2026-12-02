@@ -24,9 +24,12 @@ live_capacity
 operational_recovery
 operational_copilot
 onboarding
+receivables
 ```
 
-`payments` and `dispatch` are **not current Python modules**. They remain future domain areas only. If either becomes real product scope, it must enter the module inventory through an explicit ownership/dependency decision rather than pre-created scaffolding.
+`receivables` (owner decision 2026-11-12, `architecture/receivables.md`) owns what a
+patient owes a business, as reported by the business's billing system, and when to remind
+them; it processes no payment. `payments` (charging, reconciliation) and `dispatch` are **not current Python modules**. They remain future domain areas only. If either becomes real product scope, it must enter the module inventory through an explicit ownership/dependency decision rather than pre-created scaffolding.
 
 ## 2. Ownership summary
 
@@ -45,6 +48,7 @@ onboarding
 | `operational_recovery` | immutable recovery proposal/provenance plus recovery-action orchestration over Booking/Catalog/Communications/Live Capacity/Queue owner contracts |
 | `operational_copilot` | bounded typed external operational-tool/admission surface; owns no underlying business truth or conversational runtime |
 | `onboarding` | cross-domain setup/readiness projection over owner-published Tenancy/Catalog/Booking/Queue/Communications facts; owns no source truth |
+| `receivables` | Receivable (amount owed by an existing Party, reported by the billing integration), the per-business reminder policy, opt-outs and whether a payment reminder is still due; Communications schedules (notification programs), writes and delivers them; no payment processing |
 | `platform` | technical DB/idempotency/outbox/scheduling/audit/events/observability/security mechanics only |
 
 The table is an ownership map, not a mandate to retain today’s filesystem forever. Moving ownership is allowed only through an explicit architecture change that preserves or supersedes affected guarantees and updates executable dependency policy.
@@ -126,7 +130,7 @@ The executable source of truth for allowed synchronous Python edges is `tests/ar
 tenancy              -> none
 platform_configuration -> none
 catalog              -> none
-requests             -> tenancy
+requests             -> booking, tenancy
 booking              -> catalog, tenancy
 queue                -> booking, tenancy
 communications       -> booking, platform_configuration
@@ -137,7 +141,13 @@ operational_recovery -> booking, catalog, communications, live_capacity, queue
 operational_copilot  -> booking, catalog, discovery, live_capacity,
                         operational_recovery, queue, tenancy
 onboarding            -> booking, catalog, communications, queue, tenancy
+receivables          -> communications (contracts.notification_programs: opens/stops its reminder occurrence in its own transaction, N1)
 ```
+
+`requests -> booking` exists for one contract only: the third-party consent envelope
+executes the holder's consented cancel/reschedule through
+`booking.contracts.consented_changes` (Booking keeps the mutation, its transaction and
+its authority check; see `architecture/third-party-identity.md`).
 
 Permission is not usage and does not transfer ownership. Every cross-module import must still use the target module’s supported `contracts` surface. The actual dependency graph must remain acyclic.
 
@@ -184,7 +194,7 @@ No source mutation occurs.
 
 ## 6. Future domain areas are not current modules
 
-Payments/reconciliation and field-service dispatch/feasibility/routing remain possible future product areas. They intentionally have no package, dependency-policy node or current persistence ownership.
+Payment processing/reconciliation and field-service dispatch/feasibility/routing remain possible future product areas (payment *reminders* are the current `receivables` module). They intentionally have no package, dependency-policy node or current persistence ownership.
 
 Activation requires accepted product scope, explicit ownership, connection-surface/transaction design, dependency-policy decision, guarantee/evidence disposition and only then minimum package structure required by real code.
 

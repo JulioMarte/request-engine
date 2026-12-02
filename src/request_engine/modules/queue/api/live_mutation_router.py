@@ -41,6 +41,8 @@ def create_live_mutation_router(
         idempotency_key: IdempotencyKey,
     ) -> LiveQueueEntryView:
         require_capability(current, "queue.check_in")
+        if body.priority is not None:
+            require_capability(current, "queue.set_priority")
         item = await commands.check_in(
             CheckInCommand(
                 organization_id=current.organization_id,
@@ -51,6 +53,8 @@ def create_live_mutation_router(
                 offering_id=body.offering_id,
                 expected_workload_classification_id=(body.expected_workload_classification_id),
                 idempotency_key=idempotency_key,
+                priority=body.priority,
+                priority_reason=body.priority_reason,
             )
         )
         return LiveQueueEntryView.from_contract(item)
@@ -79,6 +83,14 @@ def create_live_mutation_router(
         check_in,
         capability="queue.check_in",
         methods=["POST"],
+        summary="Check in an arrival",
+        description=(
+            "Admits somebody who is in the room: a walk-in, or with reservation_id the "
+            "appointment of today (in the queue's timezone; early or late the same day). "
+            "An appointment of another day is 409 reservation_not_today and nothing is "
+            "written. When the subject already holds a remote turn today, that turn is "
+            "marked present instead (keeping its number) and no reservation is linked."
+        ),
         response_model=LiveQueueEntryView,
         status_code=status.HTTP_201_CREATED,
     )

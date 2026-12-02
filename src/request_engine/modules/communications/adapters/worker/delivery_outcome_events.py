@@ -24,6 +24,8 @@ from request_engine.modules.communications.adapters.db.delivery_store import (
 from request_engine.modules.communications.adapters.worker.delivery_outcome_interpretation import (
     MalformedDeliveryOutcomeReport,
     interpret_delivery_outcome,
+    interpret_reply_report,
+    is_reply_report,
 )
 from request_engine.platform.db.session import SessionFactory, tenant_transaction
 from request_engine.platform.events.provider_events import ProviderEventLease
@@ -39,6 +41,9 @@ class DeliveryOutcomeEventHandler:
         self._session_factory = session_factory
 
     async def __call__(self, lease: ProviderEventLease) -> None:
+        if is_reply_report(lease.payload):
+            await self._record_reply(lease)
+            return
         try:
             report = interpret_delivery_outcome(lease.payload)
         except MalformedDeliveryOutcomeReport as exc:
@@ -64,6 +69,64 @@ class DeliveryOutcomeEventHandler:
                 organization_id=lease.organization_id,
                 delivery_id=delivery_id,
                 result=report.result,
+            )
+
+    async def _record_reply(self, lease: ProviderEventLease) -> None:
+        """The recipient replied to one delivery: an idempotent fact (one row per
+        delivery x provider message). An unknown identity is a durable no-op."""
+
+        try:
+            report = interpret_reply_report(lease.payload)
+        except MalformedDeliveryOutcomeReport as exc:
+            raise RejectedWorkError(exc.error_class) from exc
+        async with tenant_transaction(self._session_factory, lease.organization_id) as session:
+            row = (
+                await session.execute(
+                    text(
+                        """
+                        SELECT id, communication_task_id
+                        FROM request_engine.communication_deliveries
+                        WHERE organization_id = :organization_id
+                          AND provider_key = :provider_key
+                          AND (provider_idempotency_key = :key OR id = :delivery_id)
+                        ORDER BY id LIMIT 1
+                        """
+                    ),
+                    {
+                        "organization_id": lease.organization_id,
+                        "provider_key": lease.provider_key,
+                        "key": report.provider_idempotency_key,
+                        "delivery_id": report.delivery_id,
+                    },
+                )
+            ).first()
+            if row is None:
+                logger.info(
+                    "reply_report_unknown_identity",
+                    extra={"provider_key": lease.provider_key},
+                )
+                return
+            await session.execute(
+                text(
+                    """
+                    INSERT INTO request_engine.communication_replies (
+                        organization_id, communication_task_id, delivery_id, provider_key,
+                        provider_message_id, received_at
+                    ) VALUES (
+                        :organization_id, :task_id, :delivery_id, :provider_key,
+                        :message_id, :received_at
+                    )
+                    ON CONFLICT (organization_id, delivery_id, provider_message_id) DO NOTHING
+                    """
+                ),
+                {
+                    "organization_id": lease.organization_id,
+                    "task_id": row[1],
+                    "delivery_id": row[0],
+                    "provider_key": lease.provider_key,
+                    "message_id": report.provider_message_id,
+                    "received_at": report.received_at,
+                },
             )
 
 

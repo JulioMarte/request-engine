@@ -7,10 +7,16 @@ from sqlalchemy import text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.modules.booking.adapters.db.attendance_mode_guard import (
+    require_timed_attendance,
+)
 from request_engine.modules.booking.adapters.db.effective_booking_policy import (
     EFFECTIVE_BOOKING_POLICY_SELECT,
 )
 from request_engine.modules.booking.adapters.db.reservation_reader import reservation_from_row
+from request_engine.modules.booking.adapters.db.served_visit_guard import (
+    ensure_reservation_not_served,
+)
 from request_engine.modules.booking.adapters.db.subject_authority import require_subject_authority
 from request_engine.modules.booking.application.authority import MANAGE_APPOINTMENT_SCOPE
 from request_engine.modules.booking.application.commands.cancel_reservation import (
@@ -71,6 +77,12 @@ class PostgresReservationCommands:
                 "reservation_id": command.reservation_id,
                 "expected_revision": command.expected_revision,
                 "reason": command.reason,
+                # Only when given, so receipts recorded before the field keep matching.
+                **(
+                    {"patient_reason": command.patient_reason}
+                    if command.patient_reason is not None
+                    else {}
+                ),
             },
         )
         async with tenant_transaction(self._session_factory, command.organization_id) as session:
@@ -116,11 +128,19 @@ class PostgresReservationCommands:
                 subject_party_id=subject_party_id,
                 scope_key=MANAGE_APPOINTMENT_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
+                reservation_id=command.reservation_id,
+            )
+            authority.require_patient_reason_applicable(
+                command.patient_reason, command.reservation_id
             )
             ensure_reservation_revision(locked, command.reservation_id, command.expected_revision)
             status = cast(str, locked["status"])
             if status != "confirmed":
                 raise ReservationNotCancellable(command.reservation_id, status)
+            await ensure_reservation_not_served(
+                session, command.organization_id, command.reservation_id
+            )
 
             resource_rows = (
                 await session.execute(
@@ -190,6 +210,7 @@ class PostgresReservationCommands:
                 idempotency_id=idempotency_id,
                 details={
                     "reason": command.reason,
+                    "patient_reason": command.patient_reason,
                     "subject_party_id": str(subject_party_id),
                     "subject_authority": authority.audit_details(),
                     "expected_revision": command.expected_revision,
@@ -204,6 +225,14 @@ class PostgresReservationCommands:
                 payload={
                     "reservation_id": str(command.reservation_id),
                     "reason": command.reason,
+                    "initiated_by": authority.initiated_by(),
+                    # Closed code for the patient notice; the free-text reason above is
+                    # internal and the worker never passes it on.
+                    **(
+                        {"patient_reason": command.patient_reason}
+                        if command.patient_reason is not None
+                        else {}
+                    ),
                 },
             )
             reservation = await read_reservation(
@@ -249,6 +278,12 @@ async def load_bookable_offering(
         raise OfferingVersionNotFound(offering_version_id)
     if row["bookable"] is not True or row["duration_minutes"] is None:
         raise OfferingVersionNotBookable(offering_version_id)
+    await require_timed_attendance(
+        session,
+        organization_id=organization_id,
+        offering_version_id=offering_version_id,
+        booking_policy=row["booking_policy"],
+    )
     return row
 
 
@@ -602,7 +637,7 @@ async def read_reservation(
                     SELECT reservation_id, offering_version_id, subject_party_id,
                            location_id, lower(during) AS start_at,
                            upper(during) AS end_at, status, revision,
-                           attendance_status, estimated_arrival_at
+                           attendance_status, estimated_arrival_at, visit_kind
                     FROM request_read.reservation_status_v1
                     WHERE organization_id = :organization_id
                       AND reservation_id = :reservation_id
@@ -631,6 +666,7 @@ def reservation_to_json(reservation: Reservation) -> dict[str, object]:
         "status": reservation.status.value,
         "revision": reservation.revision,
         "attendance_status": reservation.attendance_status.value,
+        "visit_kind": reservation.visit_kind,
     }
 
 
@@ -653,4 +689,5 @@ def reservation_from_json(data: dict[str, object]) -> Reservation:
         status=ReservationStatus(cast(str, data["status"])),
         revision=cast(int, data["revision"]),
         attendance_status=AttendanceStatus(cast(str, data["attendance_status"])),
+        visit_kind=cast(str, data.get("visit_kind", "patient")),
     )

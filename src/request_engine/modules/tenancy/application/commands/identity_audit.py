@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
+from uuid import UUID
 
 _MAX_REASON_CODE = 80
 _MAX_EXTERNAL_CASE_REFERENCE = 400
@@ -83,6 +84,9 @@ class IdentityAuditDetails:
     external_case_reference: str | None = None
     source_policy_key: str | None = None
     target_policy_key: str | None = None
+    # ADR 0023: secret-free evidence of the passkey approval that authorized the change.
+    action_proof_id: UUID | None = None
+    action_proof_credential_hash: str | None = None
 
     def __post_init__(self) -> None:
         if self.revision_before < 0:
@@ -118,4 +122,8 @@ class IdentityAuditDetails:
             details["source_policy_key"] = self.source_policy_key.strip()
         if self.target_policy_key is not None:
             details["target_policy_key"] = self.target_policy_key.strip()
+        if self.action_proof_id is not None:
+            details["approval"] = "action_proof"
+            details["action_proof_id"] = str(self.action_proof_id)
+            details["action_proof_credential_hash"] = self.action_proof_credential_hash
         return details

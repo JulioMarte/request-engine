@@ -24,11 +24,20 @@ class PostgresDelegationReader:
                 await session.execute(
                     text(
                         """
-                        SELECT id, organization_id, delegator_principal_id,
-                               delegate_principal_id, allowed_capabilities,
-                               status, not_before, expires_at
-                          FROM request_engine.delegations
-                         WHERE id = :delegation_id
+                        SELECT d.id, d.organization_id, d.delegator_principal_id,
+                               d.delegate_principal_id, d.allowed_capabilities,
+                               d.status, d.not_before, d.expires_at,
+                               COALESCE(
+                                   delegator.active
+                                   AND delegator.principal_kind = 'human'
+                                   AND delegator.principal_plane = 'tenant',
+                                   false
+                               ) AS delegator_is_active_human
+                          FROM request_engine.delegations d
+                          LEFT JOIN request_engine.principals delegator
+                            ON delegator.organization_id = d.organization_id
+                           AND delegator.id = d.delegator_principal_id
+                         WHERE d.id = :delegation_id
                         """
                     ),
                     {"delegation_id": delegation_id},
@@ -45,9 +54,10 @@ class PostgresDelegationReader:
             status=DelegationStatus(row[5]),
             not_before=row[6],
             expires_at=row[7],
+            delegator_is_active_human=bool(row[8]),
         )
 
-    async def read_delegator_delegable_capabilities(
+    async def read_delegator_operational_capabilities(
         self, *, organization_id: Any, principal_id: Any
     ) -> frozenset[str]:
         async with self._session_factory() as session, session.begin():
@@ -56,14 +66,18 @@ class PostgresDelegationReader:
                 await session.execute(
                     text(
                         """
-                        SELECT capability_key
-                          FROM request_engine.principal_authority_grants
-                         WHERE organization_id = :organization_id
-                           AND principal_id = :principal_id
-                           AND principal_plane = 'tenant'
-                           AND authority_plane = 'operational'
-                           AND status = 'active'
-                           AND delegable
+                        SELECT g.capability_key
+                          FROM request_engine.principal_authority_grants g
+                          JOIN request_engine.principals p
+                            ON p.organization_id = g.organization_id
+                           AND p.id = g.principal_id
+                         WHERE g.organization_id = :organization_id
+                           AND g.principal_id = :principal_id
+                           AND g.principal_plane = 'tenant'
+                           AND g.authority_plane = 'operational'
+                           AND g.status = 'active'
+                           AND p.active
+                           AND p.principal_kind = 'human'
                         """
                     ),
                     {

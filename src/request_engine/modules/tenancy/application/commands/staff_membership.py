@@ -3,6 +3,7 @@ from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
 
+from request_engine.platform.security.action_proof import PresentedActionProof
 from request_engine.platform.security.context import ActorContext
 
 
@@ -34,6 +35,7 @@ class ReplaceStaffAuthorityCommand:
     desired_capabilities: tuple[str, ...]
     provenance_reference: str
     idempotency_key: str
+    action_proof: PresentedActionProof | None = None
 
 
 @dataclass(frozen=True, slots=True)

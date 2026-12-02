@@ -88,6 +88,8 @@ class PostgresAttendanceCommands:
                 subject_party_id=subject_party_id,
                 scope_key=MANAGE_APPOINTMENT_SCOPE,
                 allow_operator_override=command.allow_subject_override,
+                inbound_contact=command.inbound_contact,
+                reservation_id=command.reservation_id,
             )
             ensure_reservation_revision(
                 reservation, command.reservation_id, command.expected_revision
@@ -230,6 +232,7 @@ class PostgresAttendanceCommands:
                         "reservation_id": str(command.reservation_id),
                         "reason": "attendance_declined",
                         "source": "attendance_policy",
+                        "initiated_by": "customer",
                     },
                 )
 
@@ -426,6 +429,13 @@ class PostgresAttendanceCommands:
                 session, command.organization_id, command.reservation_id
             )
             current = AttendanceOutcomeStatus(cast(str, attendance["status"]))
+            if current is AttendanceOutcomeStatus.PENDING and await _present_in_a_queue(
+                session, command.organization_id, command.reservation_id
+            ):
+                # B1 backstop: the patient was physically admitted to a queue (arrival
+                # predating the attendance primitive, or a race with it). Being in the
+                # room is attendance, never a no-show.
+                current = AttendanceOutcomeStatus.CHECKED_IN
             if current is AttendanceOutcomeStatus.PENDING:
                 await session.execute(
                     text(
@@ -574,6 +584,29 @@ async def _active_resource_ids(
     return tuple(cast(UUID, row[0]) for row in rows)
 
 
+async def _present_in_a_queue(
+    session: AsyncSession, organization_id: UUID, reservation_id: UUID
+) -> bool:
+    return bool(
+        (
+            await session.execute(
+                text(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM request_engine.queue_entries
+                         WHERE organization_id = :organization_id
+                           AND reservation_id = :reservation_id
+                           AND arrived_at IS NOT NULL
+                           AND status IN ('waiting', 'called', 'serving', 'completed')
+                    )
+                    """
+                ),
+                {"organization_id": organization_id, "reservation_id": reservation_id},
+            )
+        ).scalar_one()
+    )
+
+
 async def _cancel_booking_lifecycle_actions(
     session: AsyncSession,
     organization_id: UUID,
@@ -617,6 +650,9 @@ async def _read_state(
                         FROM request_engine.attendance_responses
                         WHERE organization_id = r.organization_id
                           AND reservation_id = r.id
+                          -- The answer belongs to who gave it (subject change, 0023).
+                          AND (r.subject_changed_at IS NULL
+                               OR responded_at > r.subject_changed_at)
                         ORDER BY responded_at DESC, id DESC
                         LIMIT 1
                     ) ar ON true

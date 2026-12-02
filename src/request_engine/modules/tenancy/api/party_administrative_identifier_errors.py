@@ -29,7 +29,12 @@ async def party_administrative_identifier_conflict_handler(
             "kind": exc.kind,
             "issuer": exc.issuer,
             "normalized_value": exc.normalized_value,
-            "existing_party_id": str(exc.existing_party_id),
+            "conflict": exc.conflict,
+            **(
+                {"existing_party_id": str(exc.existing_party_id)}
+                if exc.existing_party_id is not None
+                else {}
+            ),
         },
     )
     content = ErrorEnvelope(error=body).model_dump(mode="json")

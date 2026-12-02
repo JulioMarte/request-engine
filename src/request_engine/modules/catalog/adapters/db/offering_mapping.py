@@ -32,4 +32,5 @@ def from_row(
             currency=cast(str | None, row["currency"]) if f1_available else None,
         ),
         eligible_location_ids=eligible_location_ids,
+        attendance_mode=cast(str | None, row["attendance_mode"]) or "appointment",
     )

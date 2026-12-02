@@ -55,6 +55,14 @@ class CredentialInvalid(NativeAuthenticationError):
     pass
 
 
+class PasskeyUnknown(CredentialInvalid):
+    """A usernameless passkey sign-in whose challenge WAS valid, with a credential this server
+    does not have (never registered, or revoked). Said precisely so the page can ask the
+    password manager to drop that passkey (WebAuthn Signal API `signalUnknownCredential`).
+    It reveals nothing new: only the passkey's holder knows its random credential id, and an
+    expired or replayed challenge still answers the opaque `credential_invalid`."""
+
+
 class SessionTokenInvalid(NativeAuthenticationError):
     pass
 
@@ -189,7 +197,7 @@ def _verify_scrypt(password: str, verifier: str) -> bool:
 def _verify_argon2id(password: str, verifier: str) -> bool:
     try:
         return _ARGON2_HASHER.verify(verifier, password.encode("utf-8"))
-    except (VerifyMismatchError, VerificationError, InvalidHashError):
+    except (UnicodeError, VerifyMismatchError, VerificationError, InvalidHashError):
         return False
 
 

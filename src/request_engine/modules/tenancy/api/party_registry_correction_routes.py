@@ -8,14 +8,15 @@ from fastapi import APIRouter, Depends, Request, status
 
 from request_engine.modules.tenancy.api.party_registry_dependencies import (
     IdempotencyKey,
+    recorded_attribution,
     source_kind,
 )
 from request_engine.modules.tenancy.api.party_registry_errors import (
     PartyRegistryInputInvalid,
 )
 from request_engine.modules.tenancy.api.party_registry_models import (
+    AddedPartyIdentityDocumentView,
     AddPartyDocumentBody,
-    PartyIdentityDocumentView,
     RegisteredPartyView,
     RenamePartyBody,
 )
@@ -23,9 +24,15 @@ from request_engine.modules.tenancy.application.commands import (
     add_party_document,
     rename_party,
 )
+from request_engine.modules.tenancy.application.errors import PartyDocumentConflict
+from request_engine.modules.tenancy.domain.party_identity import identity_document_warnings
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.security.context import ActorContext
 from request_engine.platform.security.http import require_capability
+from request_engine.platform.security.inbound_contact import (
+    InboundContactHeader,
+    admit_inbound_contact,
+)
 
 ActorDependency = Callable[[Request], Awaitable[ActorContext]]
 
@@ -42,8 +49,10 @@ def add_party_correction_routes(
         body: RenamePartyBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        inbound_contact: InboundContactHeader = None,
     ) -> RegisteredPartyView:
         require_capability(actor, "parties.rename")
+        sender = admit_inbound_contact(inbound_contact, actor)
         try:
             party = await rename_party.rename_party(
                 rename_handler,
@@ -56,6 +65,7 @@ def add_party_correction_routes(
                     source_kind=source_kind(actor),
                     platform=actor.platform,
                     technical_principal_id=actor.technical_principal_id,
+                    holder_contact=sender,
                 ),
             )
         except ValueError as error:
@@ -67,8 +77,11 @@ def add_party_correction_routes(
         body: AddPartyDocumentBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
-    ) -> PartyIdentityDocumentView:
+        inbound_contact: InboundContactHeader = None,
+    ) -> AddedPartyIdentityDocumentView:
         require_capability(actor, "parties.add_document")
+        sender = admit_inbound_contact(inbound_contact, actor)
+        recorded_source, platform = recorded_attribution(actor, sender)
         try:
             document = await add_party_document.add_party_document(
                 add_document_handler,
@@ -79,15 +92,26 @@ def add_party_correction_routes(
                     kind=body.kind,
                     value=body.value,
                     authority=body.authority,
-                    source_kind=source_kind(actor),
+                    source_kind=recorded_source,
                     idempotency_key=idempotency_key,
-                    platform=actor.platform,
+                    platform=platform,
                     technical_principal_id=actor.technical_principal_id,
+                    holder_contact=sender,
                 ),
             )
         except ValueError as error:
             raise PartyRegistryInputInvalid(str(error)) from None
-        return PartyIdentityDocumentView.from_contract(document)
+        except PartyDocumentConflict as conflict:
+            # Race backstop: a chat sender never learns which other record holds a value.
+            if sender is None or conflict.existing_party_id in (None, party_id):
+                raise
+            raise PartyDocumentConflict(
+                "identity document value already registered for another party",
+                conflict="value_held_by_other_party",
+            ) from None
+        return AddedPartyIdentityDocumentView.added(
+            document, identity_document_warnings(document.kind, document.normalized_value)
+        )
 
     add_capability_route(
         router,
@@ -103,6 +127,6 @@ def add_party_correction_routes(
         add_document_route,
         capability="parties.add_document",
         methods=["POST"],
-        response_model=PartyIdentityDocumentView,
+        response_model=AddedPartyIdentityDocumentView,
         status_code=status.HTTP_201_CREATED,
     )

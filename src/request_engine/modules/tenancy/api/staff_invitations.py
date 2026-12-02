@@ -2,32 +2,36 @@
 
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, Security
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, Security
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from request_engine.modules.tenancy.api.party_registry_dependencies import IdempotencyKey
 from request_engine.modules.tenancy.application.commands.staff_invitations import (
     ChangeStaffInvitationCommand,
     CreateStaffInvitationCommand,
+    InvitationDeliveryChannel,
     StaffInvitation,
     normalize_invitation_email,
 )
 from request_engine.modules.tenancy.application.queries.staff_invitation import (
     StaffInvitationPreview,
 )
+from request_engine.modules.tenancy.application.staff_authority import MAX_STAFF_CAPABILITIES
 from request_engine.platform.http.capability_routes import add_capability_route
 from request_engine.platform.http.errors import ErrorBody, ErrorEnvelope, ErrorResolution
 from request_engine.platform.secrets.delivery import (
     RecoveryDeliveryError,
     RecoveryDeliveryRetryable,
 )
+from request_engine.platform.security.action_proof import ACTION_PROOF_HEADER, parse_action_proof
 from request_engine.platform.security.context import ActorContext
+from request_engine.platform.security.freshness import enforce_step_up
 from request_engine.platform.security.http import require_capability
 from request_engine.platform.security.subject_http import (
     AuthenticatedHttpSubject,
@@ -60,20 +64,61 @@ class StaffInvitationCommands(Protocol):
 
 class StaffInvitationCreateBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: str = Field(min_length=3, max_length=254)
+    email: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=254,
+        description="Required for delivery=email; optional for delivery=link.",
+    )
+    recipient_phone_e164: str | None = Field(
+        default=None,
+        min_length=8,
+        max_length=32,
+        description="Optional recipient phone (E.164 after normalization) for display and "
+        "sharing the link; it is not an acceptance proof.",
+    )
+    intended_capabilities: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_STAFF_CAPABILITIES,
+        description="Optional role applied atomically at acceptance. Requires the inviter to "
+        "hold staff.manage_authority and each capability as an active delegable grant "
+        "(same ceiling as staff_authority_plan); re-validated at acceptance.",
+    )
     provenance_reference: str = Field(min_length=1, max_length=500)
     expires_in_hours: int = Field(default=72, ge=1, le=168)
+    delivery: InvitationDeliveryChannel = Field(
+        default="email",
+        description=(
+            "email: Request Engine emails the acceptance link (asynchronous). "
+            "link: the response returns acceptance_token/acceptance_url exactly once so the "
+            "inviter can share it through any channel (for example WhatsApp); it is never "
+            "shown again and only its digest is stored."
+        ),
+    )
 
     @field_validator("email")
     @classmethod
-    def valid_email(cls, value: str) -> str:
-        return normalize_invitation_email(value)
+    def valid_email(cls, value: str | None) -> str | None:
+        return None if value is None else normalize_invitation_email(value)
+
+    @model_validator(mode="after")
+    def email_or_link(self) -> "StaffInvitationCreateBody":
+        if self.email is None and self.delivery != "link":
+            raise ValueError("email is required unless delivery is link")
+        return self
 
 
 class StaffInvitationChangeBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=1)
     provenance_reference: str = Field(min_length=1, max_length=500)
+
+
+class StaffInvitationResendBody(StaffInvitationChangeBody):
+    delivery: InvitationDeliveryChannel = Field(
+        default="email",
+        description="Channel of the new proof generation; link returns it once in this response.",
+    )
 
 
 class StaffInvitationAcceptBody(BaseModel):
@@ -84,7 +129,7 @@ class StaffInvitationAcceptBody(BaseModel):
 class StaffInvitationView(BaseModel):
     invitation_id: UUID
     organization_id: UUID
-    email: str
+    email: str | None
     status: str
     generation: int
     revision: int
@@ -94,6 +139,22 @@ class StaffInvitationView(BaseModel):
     principal_id: UUID | None
     binding_id: UUID | None
     delivery_status: str | None
+    delivery_channel: InvitationDeliveryChannel = "email"
+    recipient_phone_e164: str | None = None
+    intended_capabilities: list[str] = Field(default_factory=list)
+    capabilities_outcome: Literal["applied", "dropped"] | None = Field(
+        default=None,
+        description="After acceptance of an invitation with a role: applied, or dropped when "
+        "the inviter no longer held that authority (membership created with no permissions).",
+    )
+    acceptance_token: str | None = Field(
+        default=None,
+        description="One-time shareable proof; only in the issuing create/resend response.",
+    )
+    acceptance_url: str | None = Field(
+        default=None,
+        description="Console acceptance link carrying the proof in its fragment; issued once.",
+    )
 
 
 class StaffInvitationPreviewView(BaseModel):
@@ -116,7 +177,7 @@ class StaffInvitationParams(BaseModel):
     limit: int = Field(default=50, ge=1, le=100)
 
 
-def _delivery_failure(
+def delivery_failure_response(
     exc: RecoveryDeliveryError, *, allow_same_request_retry: bool = False
 ) -> JSONResponse:
     temporary = allow_same_request_retry and isinstance(exc, RecoveryDeliveryRetryable)
@@ -141,6 +202,18 @@ def _delivery_failure(
     )
 
 
+def _issued_view(result: StaffInvitation, status_code: int) -> StaffInvitationView | JSONResponse:
+    view = StaffInvitationView(**asdict(result))
+    if result.acceptance_token is None:
+        return view
+    # The one-time proof must not be cached by any intermediary.
+    return JSONResponse(
+        status_code=status_code,
+        content=view.model_dump(mode="json"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def create_staff_invitation_router(
     *,
     commands: StaffInvitationCommands,
@@ -153,16 +226,30 @@ def create_staff_invitation_router(
         body: StaffInvitationCreateBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
+        action_proof: Annotated[
+            str | None,
+            Header(
+                alias=ACTION_PROOF_HEADER,
+                description="Optional single-use passkey approval of exactly this invitation.",
+            ),
+        ] = None,
     ) -> StaffInvitationView | JSONResponse:
         require_capability(actor, "staff.invite")
+        proof = parse_action_proof(action_proof)
+        if proof is None:
+            enforce_step_up(actor, "staff.invite", now=datetime.now(UTC))
+        values = body.model_dump()
+        values["intended_capabilities"] = tuple(values["intended_capabilities"])
         try:
             result = await commands.create(
                 actor,
-                CreateStaffInvitationCommand(**body.model_dump(), idempotency_key=idempotency_key),
+                CreateStaffInvitationCommand(
+                    **values, idempotency_key=idempotency_key, action_proof=proof
+                ),
             )
         except RecoveryDeliveryError as exc:
-            return _delivery_failure(exc, allow_same_request_retry=True)
-        return StaffInvitationView(**asdict(result))
+            return delivery_failure_response(exc, allow_same_request_retry=True)
+        return _issued_view(result, 201)
 
     async def list_invitations(
         params: Annotated[StaffInvitationParams, Query()],
@@ -189,11 +276,12 @@ def create_staff_invitation_router(
 
     async def resend(
         invitation_id: UUID,
-        body: StaffInvitationChangeBody,
+        body: StaffInvitationResendBody,
         actor: Annotated[ActorContext, Depends(authenticated_actor)],
         idempotency_key: IdempotencyKey,
     ) -> StaffInvitationView | JSONResponse:
         require_capability(actor, "staff.invite")
+        enforce_step_up(actor, "staff.invite", now=datetime.now(UTC))
         try:
             result = await commands.resend(
                 actor,
@@ -204,8 +292,8 @@ def create_staff_invitation_router(
                 ),
             )
         except RecoveryDeliveryError as exc:
-            return _delivery_failure(exc, allow_same_request_retry=True)
-        return StaffInvitationView(**asdict(result))
+            return delivery_failure_response(exc, allow_same_request_retry=True)
+        return _issued_view(result, 200)
 
     async def revoke(
         invitation_id: UUID,
@@ -214,6 +302,7 @@ def create_staff_invitation_router(
         idempotency_key: IdempotencyKey,
     ) -> StaffInvitationView | JSONResponse:
         require_capability(actor, "staff.invite")
+        enforce_step_up(actor, "staff.invite", now=datetime.now(UTC))
         try:
             result = await commands.revoke(
                 actor,
@@ -224,7 +313,7 @@ def create_staff_invitation_router(
                 ),
             )
         except RecoveryDeliveryError as exc:
-            return _delivery_failure(exc)
+            return delivery_failure_response(exc)
         return StaffInvitationView(**asdict(result))
 
     async def subject(
@@ -254,7 +343,7 @@ def create_staff_invitation_router(
         try:
             result = await commands.accept(authenticated, invitation_id, body.token)
         except RecoveryDeliveryError as exc:
-            return _delivery_failure(exc)
+            return delivery_failure_response(exc)
         return StaffInvitationView(**asdict(result))
 
     async def preview(
@@ -280,10 +369,16 @@ def create_staff_invitation_router(
         operation_id="staff_invitation_create",
         response_model=StaffInvitationView,
         status_code=201,
-        summary="Create an expiring staff email invitation",
-        description="Creates no membership or permissions. Staging failures return typed 503; "
+        summary="Create an expiring staff invitation (email or shareable link)",
+        description="Creates no membership or permissions now; an intended role is applied "
+        "only at acceptance after re-validating the inviter's current authority. Requires a "
+        "recent authentication (<= 5 min, else 403 reauthentication_required) or an "
+        "X-RE-Action-Proof approving exactly this body (403 action_proof_mismatch / "
+        "action_proof_invalid). Staging failures return typed 503; "
         "retry temporary failures with the same body and Idempotency-Key. "
-        "Email delivery is asynchronous.",
+        "Email delivery is asynchronous. delivery=link returns acceptance_token and "
+        "acceptance_url once (no-store) instead of email; an idempotent replay never returns "
+        "them again, so use resend to issue a new link.",
         responses=staging_errors,
     )
     add_capability_route(
@@ -316,7 +411,8 @@ def create_staff_invitation_router(
         response_model=StaffInvitationView,
         summary="Rotate the pending invitation proof and queue a new generation",
         description="Requires current revision and Idempotency-Key. On temporary staging 503, "
-        "retry this same request/key/revision; do not create another resend generation.",
+        "retry this same request/key/revision; do not create another resend generation. "
+        "delivery=link returns the new proof once and invalidates the previous one.",
         responses=staging_errors,
     )
     add_capability_route(

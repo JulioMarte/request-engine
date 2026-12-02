@@ -39,6 +39,9 @@ from request_engine.modules.booking.application.errors import (
 )
 from request_engine.modules.booking.contracts.appointments import AttendanceStatus
 from request_engine.modules.booking.contracts.attendance import AttendanceOutcomeStatus
+from request_engine.modules.catalog.application.commands.bootstrap_catalog import (
+    DEFAULT_RESERVATION_POLICY,
+)
 from request_engine.modules.communications.adapters.db.reservation_lifecycle_intent import (
     PostgresReservationLifecycleNotificationIntent,
 )
@@ -129,6 +132,13 @@ def _fixture(
         """,
         (organization_id, f"main-{suffix}"),
     )
+    # Waitlist offers wait for the end of the patient quiet hours (audit 2026-12-01); this
+    # world proves offer mechanics at any hour the suite runs, so its window is off.
+    conn.execute(
+        "INSERT INTO request_engine.organization_quiet_hours (organization_id, enabled, "
+        "local_start, local_end, revision) VALUES (%s, false, '21:00', '07:00', 1)",
+        (organization_id,),
+    )
     offering_id = _uuid_row(
         conn,
         """
@@ -174,12 +184,12 @@ def _fixture(
         conn,
         """
         INSERT INTO request_engine.resources (
-            organization_id, location_id, resource_key, display_name,
+            organization_id, resource_key, display_name,
             capacity_model, capacity_units
-        ) VALUES (%s, %s, %s, 'Doctor', 'exclusive', 1)
+        ) VALUES (%s, %s, 'Doctor', 'exclusive', 1)
         RETURNING id
         """,
-        (organization_id, location_id, f"doctor-{suffix}"),
+        (organization_id, f"doctor-{suffix}"),
     )
     conn.execute(
         """
@@ -190,13 +200,30 @@ def _fixture(
         (organization_id, resource_id, capability_id),
     )
     local_start = start_at.astimezone(ZoneInfo("America/Santo_Domingo"))
+    # Current supply model: a Resource serves a Location through a dated
+    # assignment, and weekly availability hangs off that assignment (the Location
+    # timezone, America/Santo_Domingo, interprets the local window).
+    assignment_id = _uuid_row(
+        conn,
+        """
+        INSERT INTO request_engine.resource_location_assignments (
+            organization_id, resource_id, location_id, effective_during
+        ) VALUES (
+            %s, %s, %s,
+            tstzrange('2026-01-01T00:00:00+00'::timestamptz, NULL, '[)')
+        )
+        RETURNING id
+        """,
+        (organization_id, resource_id, location_id),
+    )
     conn.execute(
         """
-        INSERT INTO request_engine.availability_schedules (
-            organization_id, resource_id, weekday, local_start, local_end, timezone
-        ) VALUES (%s, %s, %s, '00:00', '23:59', 'America/Santo_Domingo')
+        INSERT INTO request_engine.resource_location_availability (
+            organization_id, resource_location_assignment_id,
+            weekday, local_start, local_end
+        ) VALUES (%s, %s, %s, '00:00', '23:59')
         """,
-        (organization_id, resource_id, local_start.weekday()),
+        (organization_id, assignment_id, local_start.weekday()),
     )
     end_at = start_at + timedelta(minutes=30)
     with conn.transaction():
@@ -480,11 +507,25 @@ async def test_lifecycle_replay_keeps_one_generation_of_notifications_and_no_sho
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchall()
-    assert len(task_rows) == 4
-    assert all(row[1] == "pending" for row in task_rows)
-    assert [row[0] for row in task_rows].count("appointment_reminder") == 2
-    assert [row[0] for row in task_rows].count("appointment_confirmation") == 1
-    assert [row[0] for row in task_rows].count("attendance_confirmation_request") == 1
+    # The confirmation is written at once; reminders, the attendance request and the
+    # unanswered-attendance call are planned steps of ONE occurrence (N1).
+    assert [tuple(row) for row in task_rows] == [("appointment_confirmation", "pending")]
+    step_rows = admin_conn.execute(
+        """
+        SELECT s.purpose, s.status, o.status
+        FROM request_engine.notification_steps s
+        JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+        WHERE o.organization_id = %s AND o.source_kind = 'Reservation' AND o.source_id = %s
+        ORDER BY s.due_at
+        """,
+        (fixture.organization_id, fixture.reservation_id),
+    ).fetchall()
+    assert [tuple(row) for row in step_rows] == [
+        ("appointment_reminder", "planned", "active"),
+        ("attendance_confirmation_request", "planned", "active"),
+        ("attendance_confirmation_call", "planned", "active"),
+        ("appointment_reminder", "planned", "active"),
+    ]
     scheduled_count = admin_conn.execute(
         """
         SELECT count(*)
@@ -498,7 +539,8 @@ async def test_lifecycle_replay_keeps_one_generation_of_notifications_and_no_sho
         """,
         (fixture.organization_id, fixture.reservation_id),
     ).fetchone()
-    assert scheduled_count == (5,)
+    # no-show work + the confirmation dispatch + four step fire actions
+    assert scheduled_count == (6,)
 
 
 @pytest.mark.asyncio
@@ -579,6 +621,140 @@ async def test_cancelled_reservation_recovers_slot_once_and_reuses_phase2b_offer
         (fixture.organization_id, first_opportunity.id),
     ).fetchone()
     assert live_offer_count == (1,)
+    # The candidate gets 30 minutes to answer by WhatsApp (owner decision 2026-11-30;
+    # 5 minutes before), counted from the opportunity: the slot is days away.
+    window = admin_conn.execute(
+        """
+        SELECT so.expires_at - o.created_at
+        FROM request_engine.slot_offers so
+        JOIN request_engine.slot_opportunities o
+          ON o.organization_id = so.organization_id AND o.id = so.slot_opportunity_id
+        WHERE so.id = %s
+        """,
+        (first_offer.id,),
+    ).fetchone()
+    assert window == (timedelta(minutes=30),)
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.postgres
+async def test_slot_offer_window_never_runs_past_the_slot_start(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+) -> None:
+    """Protected: a freed time 15-30 minutes away is never offered past its start (the
+    30-minute window is cut to start - 1 s). Defect: an offer still open when the
+    appointment should already be starting."""
+
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    # On the 15-minute grid the slot step accepts, strictly less than 30 minutes away.
+    start_at = now + timedelta(minutes=(-now.minute) % 15 + 15)
+    fixture = _fixture(
+        admin_conn,
+        policy={
+            "attendance": {"decline_action": "cancel"},
+            "slot_recovery": {"enabled": True, "minimum_lead_minutes": 1},
+        },
+        start_at=start_at,
+        add_waitlist=True,
+    )
+    await decline_attendance(
+        PostgresAttendanceCommands(session_factory),
+        organization_id=fixture.organization_id,
+        principal_id=fixture.principal_id,
+        reservation_id=fixture.reservation_id,
+        source_key="test:decline",
+        idempotency_key=f"decline-{uuid4().hex}",
+        expected_revision=1,
+        allow_subject_override=True,
+    )
+    released = await PostgresReservationLifecycleReader(session_factory).get_released_slot(
+        fixture.organization_id,
+        fixture.reservation_id,
+        event_type="reservation.cancelled.v1",
+    )
+    assert released is not None
+    recovered = await PostgresReleasedSlotRecovery(
+        session_factory,
+        capacity=PostgresSlotOfferCapacity(),
+        notification=PostgresSlotOfferNotificationIntent(),
+    ).recover_released_slot(released, source_event_id=uuid4(), principal_id=fixture.principal_id)
+    assert recovered is not None
+    _, offer = recovered
+    assert offer is not None
+    row = admin_conn.execute(
+        "SELECT expires_at FROM request_engine.slot_offers WHERE id = %s", (offer.id,)
+    ).fetchone()
+    assert row == (start_at - timedelta(seconds=1),)
+
+
+@pytest.mark.asyncio
+@pytest.mark.integration
+@pytest.mark.postgres
+@pytest.mark.parametrize(("days_ahead", "three_day_reminder"), [(4, True), (2, False)])
+async def test_equilibrado_three_day_reminder_only_when_its_moment_is_still_ahead(
+    admin_conn: PgConnection,
+    session_factory: SessionFactory,
+    days_ahead: int,
+    three_day_reminder: bool,
+) -> None:
+    """Protected: the Equilibrado reminder 3 days before (owner decision 2026-11-30) is
+    planned for a booking made further ahead and skipped (never sent late or at once) for
+    one made 1-2 days ahead; the day-before attendance request stays. Defect: a booking
+    two days ahead getting a «3 days before» reminder right away."""
+
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    start_at = now + timedelta(minutes=(-now.minute) % 15, days=days_ahead)
+    # The policy a new service really gets: built from the production default, so a change
+    # of the default (for example dropping the 3-day reminder) turns this red; the expected
+    # instants below are written out literally.
+    default = DEFAULT_RESERVATION_POLICY
+    assert default.channel_policy is not None
+    fixture = _fixture(
+        admin_conn,
+        policy={
+            "attendance": {
+                "confirmation_required": default.attendance_confirmation_required,
+                "attendance_request_before_minutes": default.attendance_request_before_minutes,
+                "decline_action": default.decline_action,
+                "no_show_after_minutes": default.no_show_after_minutes,
+            },
+            "communications": {
+                "confirmation": default.confirmation,
+                "reminders_before_minutes": list(default.reminders_before_minutes),
+                "channel_policy": {"channels": list(default.channel_policy.channels)},
+            },
+            "slot_recovery": {
+                "enabled": default.slot_recovery_enabled,
+                "minimum_lead_minutes": default.slot_recovery_minimum_lead_minutes,
+            },
+        },
+        start_at=start_at,
+    )
+    snapshot = await PostgresReservationLifecycleReader(session_factory).get_lifecycle_snapshot(
+        fixture.organization_id, fixture.reservation_id
+    )
+    assert snapshot is not None
+    await PostgresReservationLifecycleNotificationIntent(
+        session_factory
+    ).reconcile_reservation_notifications(snapshot, source_event_id=uuid4())
+
+    steps = admin_conn.execute(
+        """
+        SELECT s.purpose, s.due_at
+        FROM request_engine.notification_steps s
+        JOIN request_engine.notification_occurrences o ON o.id = s.occurrence_id
+        WHERE o.organization_id = %s AND o.source_kind = 'Reservation' AND o.source_id = %s
+          AND s.status = 'planned'
+        ORDER BY s.due_at
+        """,
+        (fixture.organization_id, fixture.reservation_id),
+    ).fetchall()
+    reminders = [due for purpose, due in steps if purpose == "appointment_reminder"]
+    requests = [due for purpose, due in steps if purpose == "attendance_confirmation_request"]
+    assert reminders == ([start_at - timedelta(days=3)] if three_day_reminder else [])
+    assert requests == [start_at - timedelta(days=1)]
 
 
 @pytest.mark.integration

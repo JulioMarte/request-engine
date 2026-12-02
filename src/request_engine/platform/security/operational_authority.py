@@ -5,6 +5,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from request_engine.platform.security.execution_context import current_actor_context
+
 MANAGE_OPERATIONAL_PROFILE_SCOPE = "operations.manage_profile"
 MANAGE_CONTEXTUAL_SUPPLY_SCOPE = "operations.manage_supply"
 MANAGE_COMMERCIAL_TERMS_SCOPE = "operations.manage_terms"
@@ -32,6 +34,25 @@ class OperationalAuthorityGrant:
         }
 
 
+def representation_principal_id(organization_id: UUID, principal_id: UUID) -> UUID:
+    """Whose Representations an owner check evaluates for this executing Principal.
+
+    Under a delegation (``X-RE-Delegation-ID``) the AGENT acts for one HUMAN staff
+    member: that delegator's current Representations count, never the AGENT's own
+    (no union). Any other Principal is evaluated as itself.
+    """
+
+    actor = current_actor_context()
+    if (
+        actor is not None
+        and actor.delegated
+        and actor.organization_id == organization_id
+        and actor.principal_id == principal_id
+    ):
+        return actor.authority_principal_id
+    return principal_id
+
+
 async def require_operational_authority(
     session: AsyncSession,
     *,
@@ -43,6 +64,7 @@ async def require_operational_authority(
     """Require current exact-scope Representation authority inside the caller transaction."""
     if not scope_key:
         raise ValueError("scope_key is required")
+    principal_id = representation_principal_id(organization_id, principal_id)
 
     row = (
         (
@@ -97,6 +119,7 @@ async def require_principal_serialized_operational_authority(
     """
     if not scope_key:
         raise ValueError("scope_key is required")
+    principal_id = representation_principal_id(organization_id, principal_id)
     parameters = {
         "org": organization_id,
         "principal": principal_id,

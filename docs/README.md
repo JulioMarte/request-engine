@@ -56,6 +56,10 @@ Current tenant configuration Query contracts:
 Admin organization/staff journey review and prioritized remediation are tracked in
 [`testing/admin-api-adversarial-handoff-2026-09-29.md`](testing/admin-api-adversarial-handoff-2026-09-29.md).
 
+Current dashboard task coverage, interface acceptance and evidence boundaries:
+[`architecture/admin-dashboard-completion.md`](architecture/admin-dashboard-completion.md).
+- [Admin dashboard validation checkpoint](testing/admin-dashboard-completion-2026-10-11.md) — executed local proof and its boundaries.
+
 Earlier verification checkpoint and explicitly unfinished admin journeys:
 [`testing/admin-api-verification-2026-09-30.md`](testing/admin-api-verification-2026-09-30.md).
 Latest additive implementation checkpoint:
@@ -72,6 +76,8 @@ Current agent lifecycle/revision inspection and its explicit read authority are 
 Self-only current Party relationship inspection and its explicit policy evolution are specified in `architecture/self-authority-inspection.md`.
 
 Pre-tenant discovery of the signed-in person's own organization memberships is specified in `architecture/self-organization-discovery.md`.
+
+Customer contact possession, client-to-client Representations, Party relationships, the inbound-contact (S4) holder authority and the third-party consent envelope — and what the agent and the app call — are specified in `architecture/third-party-identity.md`. Closure offers after a closed day (held alternative times, paced notices, staff call list) are specified in `architecture/closure-offers.md`. Staff acting through the business agent with their own delegated authority (`X-RE-Delegation-ID`) is specified in `architecture/staff-delegation-via-agent.md`. Receivables and payment reminders (billing-integration ingestion, resolution to existing Parties, reminder plan and stop) are specified in `architecture/receivables.md`. The notification purpose catalog (`docs/contracts/notification-purposes.json`) and the one scheduler of relative notification ladders (programs, occurrences, steps, domain stop and «still due?» re-check) are specified in `architecture/notification-programs.md`. Queue turns (readable number, remote presence, service day, the honest range and turn notices) are specified in `architecture/queue-turns.md`; the desk's order facts (placement, urgent/preferential/visitor kinds, visitor spacing) and the patient's own step-out from WhatsApp in `v3/44-queue-order-facts.md`.
 
 Staff email invitation ownership, authenticated acceptance and governed delivery
 are specified in `architecture/staff-email-invitations.md`.
@@ -142,6 +148,8 @@ business owner
 Do not create a second business implementation for agents. `CapabilityDefinition` remains authorization-policy authority; OpenAPI `operationId` identifies one HTTP operation; an optional tool name identifies an agent-facing projection. These identities are related but not interchangeable.
 
 The historical `operational_copilot` package is not a separate source of business truth. Its structured tools are migration input toward the generic authorized operation/tool gateway described by doc 16.
+
+The product user interface is the external `request-engine-app` client (browser app plus a BFF that holds bearer tokens server-side; the API exposes no browser CORS). The Jinja admin console remains until that client reaches parity and receives no new product surface. `GET /v1/changes/stream` is the invalidation-only change feed those clients use to know when to re-read owner reads; it carries no personal or business payload. Decision and rationale: `adr/0020-external-ui-client-and-change-feed.md`; connection surface: doc 13 §10.
 
 Identity/authentication and deployment references:
 
@@ -226,6 +234,12 @@ migrations/sql/design_chain/  retained historical V2 evidence still exercised by
 ```
 
 `0001_initial` is immutable migration history, **not the maximum schema Request Engine is allowed to have**. Ordinary product evolution appends `0002+` from the single current Alembic head.
+
+The explicit 2026-10-23 pre-production replacement collapses the former
+`0001 + 0002..0047` chain. See `audits/postgresql-rebaseline-0047.md` and
+`testing/rebaseline-0047-validation-2026-10-23.md` for object disposition,
+executed evidence and the parallel-install procedure that preserves existing
+development volumes. This is not an in-place migration of those databases.
 
 Never copy a current migration number into general documentation as a timeless head. CI discovers the actual graph, requires one current head and proves clean `alembic upgrade head`.
 

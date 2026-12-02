@@ -15,7 +15,7 @@ from .triage_scenario import PgConnection, create_world
 @pytest.mark.asyncio
 @pytest.mark.integration
 @pytest.mark.postgres
-async def test_entries_ahead_counts_only_entries_eligible_for_next_recall(
+async def test_entries_ahead_excludes_parked_holds_but_keeps_one_shot_skips(
     admin_conn: PgConnection,
     app_session_factory: SessionFactory,
 ) -> None:
@@ -66,4 +66,6 @@ async def test_entries_ahead_counts_only_entries_eligible_for_next_recall(
 
     assert status.entry is not None
     assert status.entry.id == entries[2]
-    assert status.entries_ahead == 0
+    # One definition of «ahead» (turn_order, B2 of design ``fila``): a recall hold parks
+    # the entry (not ahead); a skip only defers it by one call, so it is still ahead.
+    assert status.entries_ahead == 1

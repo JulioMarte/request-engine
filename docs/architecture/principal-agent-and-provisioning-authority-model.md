@@ -668,6 +668,12 @@ EffectiveDelegatedAgentAuthority =
     ∩ CurrentContextPolicy
 ```
 
+Current refinement (migration `0035`, owner decision 2026-11-12): when a HUMAN delegates
+to a tenant AGENT, the delegator term is the person's *current active operational*
+authority, delegable or not — the agent acts for that same person, it is not a re-grant
+to another Principal — and owner checks evaluate the delegator's Representations. See
+`staff-delegation-via-agent.md`.
+
 If the agent has its own standing authority, implementation must clearly distinguish whether an operation is being attempted under standing authority or under delegated task authority. Do not silently union unrelated authority sources in a way that defeats constraints.
 
 A delegated action must fail if:
@@ -1470,6 +1476,10 @@ Implemented on the current branch:
 
 Proof ownership: `tests/db/test_agent_policy.py` (tool/risk policy mechanics, SQLSTATE guards, tenant isolation and the deterministic budget-window race), `tests/db/test_agent_governance.py` (six real-PostgreSQL proofs), `tests/db/test_workload_authentication.py`, `tests/e2e/test_native_agent_lifecycle.py` (E2E B analog including policy ceiling proofs), `tests/e2e/test_native_agent_safety_enforcement.py` (budget exhaustion E2E), `tests/e2e/test_platform_provisioning_journey.py` (bootstrap via the `platform_bootstrap_cli` env-driven path: tenant provisioner → organization from zero → staff lifecycle → agent lifecycle with policy assignment, including no-amplification and provisioner-cannot-access-tenant negatives), and unit evidence in `tests/unit/test_agent_governance_*.py`, `tests/unit/test_agent_policy_*.py`, `tests/unit/test_workload_auth.py` and `tests/unit/test_authority_plane_registry.py`.
 
-Still open in Slice 7: risk approval states (REQUESTER_CONFIRMATION/HUMAN_APPROVAL/PRIVILEGED_APPROVAL), which require an approval product surface. Slice 8 (delegated task authority with actor/subject attribution, sections 13-15) and Slices 9-12 (provider conformance, external B2B providers, optional MCP projection, adversarial closure) are open.
+Agent operational Representation (migration `0014_agent_representations`, current line): a business agent configures the business only when it holds the configuration capability (`catalog.manage`, `booking.manage_supply`, `organization.manage_profile`, now classified `reversible_write`; booking-term prices are configuration, not money movement) allowed by its policy AND an exact delegated, non-delegable `operations.manage_profile|manage_supply|manage_terms` Representation of the business Party. Only a HUMAN `agent.manage_authority` manager grants it, inside its own delegable ceiling, through `PUT /v1/agents/{id}/representations/{authority_party_id}` (`agent_manage_representations`, AUTHORITY_CHANGE, so no agent can invoke it) and reads it through `GET /v1/agents/{id}/representations` (`agent_representations_list`, `agent.read`). `organization.bootstrap` is classified AUTHORITY_CHANGE so an agent can never self-issue Representations. Terminal agent revocation revokes the agent's Representations. Guarantee: INV-AGENT-REPRESENTATION-001; proof: `tests/e2e/test_agent_configuration_representation_http.py`.
+
+First HUMAN_APPROVAL surface (ADR 0019, migration `0043_staff_invitation_proposals`): agents may propose staff invitations through operational `staff.propose_invitation`; the AUTHORITY_CHANGE decision stays HUMAN-only (`staff.invite` + recent authentication) and executes the ordinary invitation path. This is the §12.2 "Chief of Staff" pattern (assisted agent sponsored by the owner). Proof: `tests/db/test_staff_invitation_proposals.py`, `tests/e2e/test_staff_invitation_proposals_http.py`.
+
+Still open in Slice 7: a generic risk approval model (REQUESTER_CONFIRMATION/HUMAN_APPROVAL/PRIVILEGED_APPROVAL) beyond the staff invitation proposal resource. Slice 8 (delegated task authority with actor/subject attribution, sections 13-15) and Slices 9-12 (provider conformance, external B2B providers, optional MCP projection, adversarial closure) are open.
 
 Single-app composition (owner decision, current branch): the canonical production app is a SINGLE composition root — `create_native_app` (`entrypoints/http/app.py` via `create_app`) — which now also mounts the operational configuration surfaces (`/v1/operations/*` locations/hours/holidays/terms/assignments/exceptions, discovery operational, tenancy operational profile/contacts) through `install_operational_modules`. Authorization is unchanged: the operational installers share the same execution actor resolver chain as the business modules (acting-operator relay, tenant capability filtering, correlation binding), and the EXISTING capability metadata plus granular Representation grant/revoke continues to decide who reaches what. `create_operational_app` remains available as the operator-only subset composition for legacy/e2e compositions; it no longer represents the production shape.

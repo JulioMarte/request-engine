@@ -25,6 +25,7 @@ from request_engine.platform.idempotency.postgres import (
     command_fingerprint,
     complete_idempotency,
 )
+from request_engine.platform.outbox.postgres import append_outbox
 from request_engine.platform.security.operational_authority import (
     MANAGE_CONTEXTUAL_SUPPLY_SCOPE,
     require_operational_authority,
@@ -83,6 +84,7 @@ class PostgresResourceScheduleExceptionCommands:
                     end_at=end_at,
                     exception_kind=command.exception_kind,
                     reason=command.reason,
+                    active=command.active,
                 )
                 final_revision = await store.availability_revision(
                     session,
@@ -103,11 +105,29 @@ class PostgresResourceScheduleExceptionCommands:
                     exception_id=exception_id,
                     resource_id=command.resource_id,
                     exception_kind=command.exception_kind,
+                    active=command.active,
                     idempotency_id=idempotency_id,
                     authority=authority,
                     previous_revision=current_revision,
                     new_revision=final_revision,
+                    patient_reason=command.patient_reason,
                 )
+                if command.active and command.exception_kind == "unavailable":
+                    # A provider block may cover booked appointments; they are not
+                    # cancelled here. The worker notifies each affected patient.
+                    await append_outbox(
+                        session,
+                        organization_id=command.organization_id,
+                        event_type="booking.resource_unavailable.v1",
+                        aggregate_kind="ResourceScheduleException",
+                        aggregate_id=exception_id,
+                        payload=codec.closure_payload(
+                            command,
+                            exception_id=exception_id,
+                            start_at=start_at,
+                            end_at=end_at,
+                        ),
+                    )
                 await complete_idempotency(
                     session, idempotency_id, {"exception": codec.to_json(state)}
                 )

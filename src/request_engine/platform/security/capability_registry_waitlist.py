@@ -5,6 +5,7 @@ from request_engine.platform.security.capability_types import (
     command_capability,
     query_capability,
 )
+from request_engine.platform.security.operation_risk import OperationRiskClass
 
 WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
     command_capability(
@@ -13,6 +14,12 @@ WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         "Join an Offering waitlist for an authorized subject Party.",
         party_scope="waitlist.join",
         override_capability="waitlist.subject_override",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
+    ),
+    query_capability(
+        "waitlist.read_own",
+        CapabilityExposure.PUBLIC,
+        ("List the active waitlist entries and open slot offers of the channel-attested holder."),
     ),
     query_capability(
         "waitlist.read",
@@ -28,6 +35,7 @@ WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="waitlist.manage",
         override_capability="waitlist.subject_override",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "waitlist.accept_offer",
@@ -36,6 +44,7 @@ WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="waitlist.manage",
         override_capability="waitlist.subject_override",
+        risk_class=OperationRiskClass.EXTERNAL_COMMITMENT,
     ),
     command_capability(
         "waitlist.decline_offer",
@@ -44,6 +53,7 @@ WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         revision=RevisionPolicy.REQUIRED,
         party_scope="waitlist.manage",
         override_capability="waitlist.subject_override",
+        risk_class=OperationRiskClass.REVERSIBLE_WRITE,
     ),
     command_capability(
         "waitlist.subject_override",
@@ -79,6 +89,14 @@ WAITLIST_REMINDER_CAPABILITIES: tuple[CapabilityDefinition, ...] = (
         party_scope="reminders.manage",
         override_capability="reminders.subject_override",
         legacy_aliases=frozenset({"communications.cancel_reminder_plan"}),
+    ),
+    query_capability(
+        "communications.read_summary",
+        CapabilityExposure.OPERATOR,
+        (
+            "Read counts of transactional communications (confirmations, reminders, "
+            "attendance requests) by purpose and delivery status for a period."
+        ),
     ),
     command_capability(
         "communications.configure",

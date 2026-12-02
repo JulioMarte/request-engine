@@ -3,7 +3,9 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from request_engine.modules.catalog.contracts.patient_reasons import PatientReasonCode
 
 
 class LocationOperationalInfoView(BaseModel):
@@ -22,6 +24,17 @@ class LocationOperationalInfoView(BaseModel):
     geocoding_source: str | None
     geocoded_at: datetime | None
     operational_revision: int
+    directions: str | None = Field(
+        default=None,
+        description="Owner-written 'how to get there' guidance; null when none is set",
+    )
+
+
+class UpdatedLocationView(LocationOperationalInfoView):
+    display_name: str | None = Field(
+        description="Current Location label; null only in receipts recorded before rename "
+        "support existed"
+    )
 
 
 class CreatedLocationView(LocationOperationalInfoView):
@@ -68,6 +81,7 @@ class LocationHoursExceptionView(BaseModel):
     reason: str | None
     active: bool
     operational_revision: int
+    patient_reason: PatientReasonCode | None = None
 
 
 class OfferingVersionBookingTermsView(BaseModel):
@@ -82,6 +96,7 @@ class OrganizationHolidayView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     date: date
     reason: str | None
+    patient_reason: PatientReasonCode | None = None
 
 
 class DeclaredOrganizationHolidaysView(BaseModel):

@@ -60,6 +60,7 @@ async def test_native_enrollment_login_does_not_provision_authority(
             "native_identity_id": identity["native_identity_id"],
             "identity_authority_id": str(authority_id),
             "login_handle": handle,
+            "login_email": None,
         }
         assert enrolled.headers["cache-control"] == "no-store"
         duplicate = await client.post(

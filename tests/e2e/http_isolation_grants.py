@@ -1,5 +1,6 @@
 ISOLATION_ACTOR_GRANTS = frozenset(
     {
+        "appointments.annotate",
         "appointments.day_board",
         "appointments.record_arrival_estimate",
         "booking.manage_supply",
@@ -8,6 +9,13 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         "onboarding.read",
         "organization.bootstrap",
         "queue.configure",
+        # Queue turns (0026): read, arrive, list own turns and the turn policy.
+        "queue.arrive",
+        "queue.read_own",
+        "queue.read_configuration",
+        "queue.display_read",
+        "queue.configure_policy",
+        "queue.status",
         "parties.register",
         "parties.add_contact_point",
         "parties.confirm_contact_point",
@@ -24,6 +32,17 @@ ISOLATION_ACTOR_GRANTS = frozenset(
         "queue.recall_hold",
         "queue.skip",
         "queue.release_recall_hold",
+        # F7g (0031): desk placement and priority kinds.
+        "queue.place",
+        "queue.set_priority",
+        "queue.return_to_waiting",
+        # ADR 0030 (0053): sessions, delays, desk turns, availability, metrics.
+        "queue.configure_sessions",
+        "queue.report_delay",
+        "queue.issue_turn",
+        "queue.read_metrics",
+        "queue.list",
+        "service_session.start",
         "staff.manage_own_admin_contact",
         "staff.confirm_own_admin_contact",
         "staff.invite",

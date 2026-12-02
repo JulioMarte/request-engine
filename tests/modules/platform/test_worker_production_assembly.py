@@ -24,6 +24,10 @@ class _ScheduledHandler:
     async def handle(self, lease: object) -> None:
         del lease
 
+    # The slot-offer handler also runs the offer deferred past quiet hours (2026-12-01).
+    async def handle_offer_after_quiet_hours(self, lease: object) -> None:
+        del lease
+
 
 class _CapturedRuntime:
     def __init__(self, store: object, processor: object, **kwargs: object) -> None:
@@ -127,6 +131,7 @@ def test_production_assembly_separates_worker_and_domain_factories(
         "outbox_messages",
         "provider_events",
         "recovery_sweep",
+        "queue_day",
     )
     assert handler_factories_seen == [domain_factory, domain_factory]
     assert store_factories_seen == [
@@ -150,6 +155,7 @@ def test_production_assembly_includes_supplied_identity_recovery_delivery(
     monkeypatch.setattr(worker_bootstrap, "PostgresProviderEventWorker", _provider_store_factory)
     monkeypatch.setattr(worker_bootstrap, "FencedWorkerRuntime", _CapturedRuntime)
     monkeypatch.setattr(worker_bootstrap, "build_recovery_sweep", _captured_recovery_sweep)
+    monkeypatch.setattr(worker_bootstrap, "QueueDayRuntime", _CapturedQueueDay)
 
     process = worker_bootstrap.build_worker_process(
         worker_session_factory=worker_factory,
@@ -170,6 +176,7 @@ def test_production_assembly_includes_supplied_identity_recovery_delivery(
         "outbox_messages",
         "provider_events",
         "recovery_sweep",
+        "queue_day",
         "identity_recovery_delivery",
     )
     report = asyncio.run(process.run_once())
@@ -209,3 +216,16 @@ def test_worker_runtime_rejects_unbounded_or_spin_configuration(
 ) -> None:
     with pytest.raises(ValueError):
         config_factory()
+
+
+class _CapturedQueueDay:
+    """The queue-day stream needs real session factories; this proof is about wiring."""
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.args = args
+
+    async def run_once(self) -> tuple[object, ...]:
+        return ()
+
+    async def run_forever(self, stop_event: object) -> None:
+        return None

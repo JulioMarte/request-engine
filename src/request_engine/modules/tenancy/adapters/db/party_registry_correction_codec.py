@@ -5,7 +5,12 @@ from uuid import UUID
 
 from sqlalchemy.engine import RowMapping
 
-from request_engine.modules.tenancy.adapters.db.party_registry_codec import party_from_json
+from request_engine.modules.tenancy.adapters.db.party_registry_codec import (
+    contact_point_authority_from_json,
+    contact_point_authority_from_row,
+    contact_point_authority_to_json,
+    party_from_json,
+)
 from request_engine.modules.tenancy.adapters.db.party_registry_views import document_by_identity
 from request_engine.modules.tenancy.application.errors import (
     PartyContactPointNotFound,
@@ -54,6 +59,7 @@ def contact_point_from_row(row: RowMapping) -> PartyContactPoint:
         normalized_value=cast(str, row["normalized_value"]),
         verified=cast(bool, row["verified"]),
         source_kind=PartySourceKind(raw_kind) if raw_kind else None,
+        **contact_point_authority_from_row(row),
     )
 
 
@@ -65,6 +71,7 @@ def contact_point_to_json(contact: PartyContactPoint) -> dict[str, object]:
         "normalized_value": contact.normalized_value,
         "verified": contact.verified,
         "source_kind": contact.source_kind.value if contact.source_kind else None,
+        **contact_point_authority_to_json(contact),
     }
 
 
@@ -80,4 +87,5 @@ def contact_point_from_json(data: dict[str, object]) -> PartyContactPoint:
             if data["source_kind"] is not None
             else None
         ),
+        **contact_point_authority_from_json(data),
     )

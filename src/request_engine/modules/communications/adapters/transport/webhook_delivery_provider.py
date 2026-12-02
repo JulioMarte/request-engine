@@ -4,7 +4,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from typing import Protocol, cast
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from request_engine.modules.communications.contracts.delivery import (
     ProviderDeliveryResult,
@@ -14,11 +14,24 @@ from request_engine.modules.communications.contracts.delivery import (
 )
 
 WEBHOOK_PROVIDER_KEY = "webhook"
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 _LOOKUP_REMOTE_STATUSES = {
     "delivered": ProviderDeliveryStatus.DELIVERED,
     "failed": ProviderDeliveryStatus.FAILED,
 }
+
+
+def is_loopback_http_url(url: str) -> bool:
+    """Plain http to this machine only (development), never another host."""
+
+    parsed = urlsplit(url)
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in _LOOPBACK_HOSTS
+        and parsed.username is None
+        and parsed.password is None
+    )
 
 
 class _HttpResponse(Protocol):
@@ -49,8 +62,11 @@ class WebhookDeliveryProvider:
         auth_header: tuple[str, str] | None = None,
         timeout_seconds: float = 10.0,
         transport: Callable[..., _HttpResponse] | None = None,
+        allow_insecure_loopback: bool = False,
     ) -> None:
-        if not base_url.startswith("https://"):
+        if not base_url.startswith("https://") and not (
+            allow_insecure_loopback and is_loopback_http_url(base_url)
+        ):
             raise ValueError("webhook base_url must be an https URL")
         self._base_url = base_url.rstrip("/")
         self._auth_header = auth_header
@@ -69,10 +85,19 @@ class WebhookDeliveryProvider:
                 result_data={"error_phase": "send", "http_status": exc.code},
             )
         body = _json_body(response)
+        result_data: dict[str, object] = {"http_status": response.status}
+        # A definite refusal is answered 2xx with {"status": "failed"} (channels contract);
+        # it is reported so callers without a signed callback (platform scope) can see it.
+        remote = body.get("status")
+        if isinstance(remote, str) and remote in {"accepted", "failed", "unknown"}:
+            result_data["remote_status"] = remote
+        error_code = body.get("error_code")
+        if isinstance(error_code, str) and 0 < len(error_code) <= 120:
+            result_data["remote_error_code"] = error_code
         return ProviderDeliveryResult(
             status=ProviderDeliveryStatus.ACCEPTED,
             provider_message_id=_message_id(body),
-            result_data={"http_status": response.status},
+            result_data=result_data,
         )
 
     async def lookup(self, request: ProviderLookupRequest) -> ProviderDeliveryResult:
@@ -105,7 +130,9 @@ def _handoff_payload(request: ProviderSendRequest) -> dict[str, object]:
         "provider_key": request.provider_key,
         "channel": request.channel,
         "recipient": {
-            "contact_point_id": str(request.contact_point_id),
+            "contact_point_id": (
+                str(request.contact_point_id) if request.contact_point_id is not None else None
+            ),
             "destination": request.destination,
         },
         "content": {
@@ -115,6 +142,15 @@ def _handoff_payload(request: ProviderSendRequest) -> dict[str, object]:
         },
         "expires_at": (request.expires_at.isoformat() if request.expires_at is not None else None),
         "reconcile_after_seconds": request.reconcile_after_seconds,
+        # N3: which inbox/number should send it (opaque engine-side; null = channels'
+        # own rule).
+        "sender_hint": request.sender_hint,
+        # Selects the per-organization key for the signed outcome callback.
+        "organization_id": (
+            str(request.organization_id) if request.organization_id is not None else None
+        ),
+        # ADR 0027: "platform" deliveries have no organization and no CommunicationTask.
+        "scope": request.scope,
     }
 
 

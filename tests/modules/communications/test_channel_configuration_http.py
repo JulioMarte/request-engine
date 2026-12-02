@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -12,6 +14,9 @@ from request_engine.modules.communications.application.queries.channel_configura
     ChannelConfiguration,
 )
 from request_engine.platform.security.context import ActorContext
+from request_engine.platform.security.http import CapabilityRequired
+
+_CONTRACT = Path(__file__).resolve().parents[3] / "docs/contracts/notification-purposes.json"
 
 
 @pytest.mark.asyncio
@@ -60,3 +65,59 @@ async def test_channel_configuration_is_typed_and_closes_filters_before_reader()
     operation = app.openapi()["paths"][path.replace("appointment_confirmation", "{purpose}")]["get"]
     assert operation["x-request-engine-kind"] == "query"
     assert operation["x-request-engine-idempotency"] == "none"
+
+
+@pytest.mark.asyncio
+async def test_purpose_catalog_read_requires_the_configuration_read_capability() -> None:
+    """``communications_purposes_list`` serves the committed catalog contract and is
+    refused without ``communications.read_configuration``; the purpose path accepts the
+    payment purposes the stale pre-N0 list rejected."""
+
+    granted = ActorContext(
+        organization_id=uuid4(),
+        principal_id=uuid4(),
+        capabilities=frozenset({"communications.read_configuration"}),
+    )
+    current = {"actor": granted}
+
+    class Resolver:
+        async def resolve_actor(self, request: object) -> ActorContext:
+            return current["actor"]
+
+    reader = AsyncMock()
+    reader.read_configuration.return_value = ChannelConfiguration(
+        "payment_overdue", False, 0, None, None
+    )
+    app = FastAPI()
+    app.include_router(
+        create_channel_policy_router(handler=AsyncMock(), actor_resolver=Resolver(), reader=reader)
+    )
+    committed = json.loads(_CONTRACT.read_text(encoding="utf-8"))
+    async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        listed = await client.get("/v1/communications/purposes")
+        assert listed.status_code == 200, listed.text
+        assert listed.headers["Cache-Control"] == "no-store"
+        assert listed.json() == {
+            "schema_version": committed["schema_version"],
+            "purposes": committed["purposes"],
+        }
+        payment = await client.get(
+            "/v1/communications/channel-policies/payment_overdue",
+            params={"authority_party_id": str(uuid4())},
+        )
+        assert payment.status_code == 200
+        unknown = await client.get(
+            "/v1/communications/channel-policies/marketing_blast",
+            params={"authority_party_id": str(uuid4())},
+        )
+        assert unknown.status_code == 422
+        current["actor"] = ActorContext(
+            organization_id=granted.organization_id,
+            principal_id=granted.principal_id,
+            capabilities=frozenset(),
+        )
+        with pytest.raises(CapabilityRequired):
+            await client.get("/v1/communications/purposes")
+    operation = app.openapi()["paths"]["/v1/communications/purposes"]["get"]
+    assert operation["operationId"] == "communications_purposes_list"
+    assert operation["x-request-engine-kind"] == "query"

@@ -4,6 +4,9 @@ from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
 
+from request_engine.modules.catalog.application.commands.update_location_operational_info import (
+    normalize_directions,
+)
 from request_engine.modules.catalog.application.errors import CatalogInvalidInput
 
 
@@ -25,6 +28,7 @@ class CreatedLocationState:
     geocoding_source: str | None
     geocoded_at: datetime | None
     operational_revision: int
+    directions: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +51,7 @@ class CreateLocationCommand:
     longitude: Decimal | None = None
     geocoding_source: str | None = None
     geocoded_at: datetime | None = None
+    directions: str | None = None
 
 
 class CreateLocationHandler(Protocol):
@@ -77,4 +82,5 @@ async def create_location(
         len(command.country_code) != 2 or command.country_code != command.country_code.upper()
     ):
         raise CatalogInvalidInput("country_code must be a two-letter uppercase code")
+    normalize_directions(command.directions)
     return await handler.create_location(command)

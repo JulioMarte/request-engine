@@ -76,5 +76,8 @@ async def append_recovery_reschedule_events(
             "start_at": start_at.isoformat(),
             "end_at": end_at.isoformat(),
             "recovery_guarded": True,
+            # Operational recovery notifies through its own purpose
+            # (operational_recovery_rescheduled); no reservation_changed notice.
+            "initiated_by": "operational_recovery",
         },
     )

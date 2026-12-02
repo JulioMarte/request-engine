@@ -17,17 +17,26 @@ import base64
 import hashlib
 import secrets
 from collections.abc import Sequence
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Protocol
 from uuid import UUID, uuid4
 
-from request_engine.platform.security.native_auth import hash_password
+from request_engine.platform.security.native_auth import (
+    CredentialInvalid,
+    hash_password,
+    verify_password,
+)
 from request_engine.platform.security.password_work import run_password_work
 
 _RECOVERY_CODE_BYTES = 16
 _DEFAULT_CODE_COUNT = 10
 _MAX_CODE_COUNT = 50
+# ADR 0026: a recovery that arrived through a delivered proof (email) keeps the account
+# restricted for this long, whatever credential is presented. Deployment setting.
+DEFAULT_RECOVERY_COOLDOWN = timedelta(hours=24)
+MAX_RECOVERY_COOLDOWN = timedelta(days=30)
+_DELIVERED_RECOVERY_METHODS = frozenset({"delivered_recovery_proof", "email_passkey"})
 
 
 class RecoveryCodeError(RuntimeError):
@@ -36,6 +45,14 @@ class RecoveryCodeError(RuntimeError):
 
 class RecoveryCodeInvalid(RecoveryCodeError):
     pass
+
+
+class RecoveryCooldownActive(RecoveryCodeError):
+    """Recovery cannot be completed before the cool-down after an emailed recovery ends."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__("recovery cool-down is active")
+        self.until = until
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +88,29 @@ class NativeRecoveryReadiness:
         return self.recovery_state == "recovery_restricted"
 
 
+@dataclass(frozen=True, slots=True)
+class RecoverySessionPasswordCredential:
+    credential_id: UUID
+    native_identity_id: UUID
+    recovery_epoch: int
+    verifier: str = field(repr=False)
+
+
 class RecoveryCodeStore(Protocol):
+    async def read_recovery_session_password_credential(
+        self, *, session_id: UUID
+    ) -> RecoverySessionPasswordCredential | None: ...
+
+    async def complete_recovery_with_password(
+        self,
+        *,
+        session_id: UUID,
+        credential_id: UUID,
+        expected_recovery_epoch: int,
+        expected_verifier: str,
+        cooldown_seconds: int,
+    ) -> bool: ...
+
     async def create_set(
         self,
         *,
@@ -99,7 +138,9 @@ class RecoveryCodeStore(Protocol):
 
     async def readiness(self, *, native_identity_id: UUID) -> NativeRecoveryReadiness | None: ...
 
-    async def complete_recovery(self, *, native_identity_id: UUID) -> bool: ...
+    async def complete_recovery(
+        self, *, native_identity_id: UUID, cooldown_seconds: int
+    ) -> bool: ...
 
 
 def generate_recovery_codes(count: int = _DEFAULT_CODE_COUNT) -> tuple[str, ...]:
@@ -137,11 +178,35 @@ class NativeRecoveryCodeService:
         *,
         store: RecoveryCodeStore,
         code_count: int = _DEFAULT_CODE_COUNT,
+        recovery_cooldown: timedelta = DEFAULT_RECOVERY_COOLDOWN,
     ) -> None:
         if code_count < 1 or code_count > _MAX_CODE_COUNT:
             raise ValueError("recovery code count must be between 1 and 50")
+        if not timedelta(0) <= recovery_cooldown <= MAX_RECOVERY_COOLDOWN:
+            raise ValueError("recovery cool-down must be between 0 and 30 days")
         self._store = store
         self._code_count = code_count
+        self._cooldown = recovery_cooldown
+
+    def cooldown_until(self, readiness: NativeRecoveryReadiness) -> datetime | None:
+        """When a restricted, email-recovered identity may complete recovery; else None.
+
+        PostgreSQL enforces the same rule inside the completion functions.
+        """
+
+        if (
+            not readiness.recovery_restricted
+            or readiness.last_recovered_at is None
+            or readiness.last_recovery_method not in _DELIVERED_RECOVERY_METHODS
+        ):
+            return None
+        until = readiness.last_recovered_at + self._cooldown
+        return until if until > datetime.now(UTC) else None
+
+    async def _require_cooldown_elapsed(self, *, native_identity_id: UUID) -> None:
+        until = self.cooldown_until(await self.readiness(native_identity_id=native_identity_id))
+        if until is not None:
+            raise RecoveryCooldownActive(until)
 
     async def issue_for_identity(self, *, native_identity_id: UUID) -> tuple[str, ...]:
         return await self._issue(native_identity_id=native_identity_id)
@@ -195,10 +260,36 @@ class NativeRecoveryCodeService:
         return readiness
 
     async def complete_recovery(self, *, native_identity_id: UUID) -> NativeRecoveryReadiness:
-        completed = await self._store.complete_recovery(native_identity_id=native_identity_id)
+        await self._require_cooldown_elapsed(native_identity_id=native_identity_id)
+        completed = await self._store.complete_recovery(
+            native_identity_id=native_identity_id,
+            cooldown_seconds=int(self._cooldown.total_seconds()),
+        )
         if not completed:
             raise RecoveryCodeInvalid("native recovery cannot be completed")
         return await self.readiness(native_identity_id=native_identity_id)
+
+    async def complete_recovery_with_password(
+        self, *, session_id: UUID, password: str
+    ) -> NativeRecoveryReadiness:
+        credential = await self._store.read_recovery_session_password_credential(
+            session_id=session_id
+        )
+        if credential is None or not await run_password_work(
+            verify_password, password, credential.verifier
+        ):
+            raise CredentialInvalid("native credential is invalid")
+        await self._require_cooldown_elapsed(native_identity_id=credential.native_identity_id)
+        completed = await self._store.complete_recovery_with_password(
+            session_id=session_id,
+            credential_id=credential.credential_id,
+            expected_recovery_epoch=credential.recovery_epoch,
+            expected_verifier=credential.verifier,
+            cooldown_seconds=int(self._cooldown.total_seconds()),
+        )
+        if not completed:
+            raise CredentialInvalid("native recovery session is no longer usable")
+        return await self.readiness(native_identity_id=credential.native_identity_id)
 
     async def _issue(
         self,

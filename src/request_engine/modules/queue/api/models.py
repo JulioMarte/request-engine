@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,16 +20,30 @@ class ServiceQueueView(BaseModel):
     location_id: UUID | None
     offering_id: UUID | None
     active: bool
+    resource_id: UUID | None = Field(default=None, description="The doctor of the queue.")
+    display_code: str | None = Field(
+        default=None, description="1-2 capital letters before the number («B7»)."
+    )
+    room_label: str | None = Field(default=None, description="«Consultorio 3».")
+    ticket_numbering: Literal["per_session", "per_day"] = "per_session"
+    display_names: Literal["none", "short"] = "none"
 
     @classmethod
     def from_contract(cls, queue: ServiceQueueSummary) -> "ServiceQueueView":
-        return cls(
-            id=queue.id,
-            queue_key=queue.queue_key,
-            display_name=queue.display_name,
-            location_id=queue.location_id,
-            offering_id=queue.offering_id,
-            active=queue.active,
+        return cls.model_validate(
+            {
+                "id": queue.id,
+                "queue_key": queue.queue_key,
+                "display_name": queue.display_name,
+                "location_id": queue.location_id,
+                "offering_id": queue.offering_id,
+                "active": queue.active,
+                "resource_id": queue.resource_id,
+                "display_code": queue.display_code,
+                "room_label": queue.room_label,
+                "ticket_numbering": queue.ticket_numbering,
+                "display_names": queue.display_names,
+            }
         )
 
 
@@ -40,6 +55,16 @@ class QueueEntryView(BaseModel):
     admitted_at: datetime
     called_at: datetime | None
     revision: int
+    ticket_number: int | None = Field(
+        default=None, description="Readable turn number of the service day (1..n, never reused)."
+    )
+    service_date: date | None = None
+    present: bool = Field(
+        default=True, description="False while a remote turn has not arrived («ya llegué»)."
+    )
+    queue_session_id: UUID | None = Field(
+        default=None, description="Session (tanda) of the turn; null = the whole day."
+    )
 
     @classmethod
     def from_contract(cls, entry: QueueEntry) -> "QueueEntryView":
@@ -51,6 +76,10 @@ class QueueEntryView(BaseModel):
             admitted_at=entry.admitted_at,
             called_at=entry.called_at,
             revision=entry.revision,
+            ticket_number=entry.ticket_number,
+            service_date=entry.service_date,
+            present=entry.present,
+            queue_session_id=entry.queue_session_id,
         )
 
 
@@ -79,8 +108,51 @@ class QueueStatusView(BaseModel):
 class JoinQueueBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     subject_party_id: UUID
-    reservation_id: UUID | None = None
+    reservation_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The appointment this turn is for (arrival with an appointment): confirmed, of "
+            "this subject, at the queue's location/offering, not served, and on the turn's "
+            "day in the queue's timezone (today for an arrival). Another day is 409 "
+            "reservation_not_today (details: reservation_local_date, service_date) and "
+            "nothing is written."
+        ),
+    )
     offering_id: UUID | None = None
+    presence: Literal["remote", "on_site"] = Field(
+        default="on_site",
+        description=(
+            "remote: a turn taken from outside (WhatsApp); it keeps its place and is called "
+            "only after the client arrives (queue_ticket_arrive). on_site: the client is in "
+            "the room now."
+        ),
+    )
+    service_date: date | None = Field(
+        default=None,
+        description=(
+            "The day of the turn; omit for today. A later day needs advance_days > 0 in the "
+            "queue policy and presence remote (queue_turn_availability lists open days)."
+        ),
+    )
+    queue_session_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Session (tanda) of the turn. Omit for today (the current or next session is "
+            "used) or for a day with a single session; required on a later day with several "
+            "sessions (422 queue_session_required lists them)."
+        ),
+    )
+    arrival_lead_minutes: int | None = Field(
+        default=None, ge=0, le=600, description="How long the client needs to arrive."
+    )
+    priority: Literal["none", "urgent", "preferential", "visitor"] | None = Field(
+        default=None,
+        description=(
+            "Optional closed priority kind of the new turn (F7g). Requires "
+            "queue.set_priority; omitted = no priority fact."
+        ),
+    )
+    priority_reason: str | None = Field(default=None, min_length=1, max_length=250)
 
 
 class LeaveQueueBody(BaseModel):

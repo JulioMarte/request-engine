@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import cast
 
 from request_engine.modules.communications.domain.errors import DeliveryConfigurationError
+from request_engine.modules.communications.domain.purpose_catalog import CATALOG_PURPOSE_KEYS
 
 _ENDPOINT_CHANNELS = {
     "email": "email",
@@ -24,17 +25,49 @@ PATIENT_TRANSACTIONAL_CONTACT_CHANNELS = ("whatsapp", "sms", "email")
 
 
 class ChannelPolicyPurpose(StrEnum):
-    """Closed vocabulary of purposes the communications module creates today."""
+    """Typed keys of the notification purpose catalog (``domain/purpose_catalog.py``).
+
+    The catalog is the single source of truth; this enum only gives code typed keys and
+    is checked against it at import time.
+    """
 
     APPOINTMENT_CONFIRMATION = "appointment_confirmation"
     APPOINTMENT_REMINDER = "appointment_reminder"
     ATTENDANCE_CONFIRMATION_REQUEST = "attendance_confirmation_request"
+    # N1 (migration 0040): the unanswered-attendance call as an engine step.
+    ATTENDANCE_CONFIRMATION_CALL = "attendance_confirmation_call"
     SLOT_OFFER_AVAILABLE = "slot_offer_available"
     OPERATIONAL_RECOVERY_IMPACT = "operational_recovery_impact"
     OPERATIONAL_RECOVERY_RESCHEDULED = "operational_recovery_rescheduled"
+    THIRD_PARTY_CONSENT = "third_party_consent"
+    RESERVATION_CHANGED = "reservation_changed"
+    RESERVATION_CANCELLED = "reservation_cancelled"
+    FOLLOW_UP_DUE = "follow_up_due"
+    # Queue turns (migration 0028, design ``fila``): only today's turn holders.
+    QUEUE_TURN_APPROACHING = "queue_turn_approaching"
+    QUEUE_TURN_WINDOW_CHANGED = "queue_turn_window_changed"
+    QUEUE_TURN_NEXT = "queue_turn_next"
+    QUEUE_CALLED = "queue_called"
+    QUEUE_DOCTOR_DELAYED = "queue_doctor_delayed"
+    QUEUE_DAY_CANCELLED = "queue_day_cancelled"
+    # F7g (migration 0031): a patient who stepped out is almost next.
+    QUEUE_HOLD_RETURN = "queue_hold_return"
+    # ADR 0030 (migration 0053): later-day turns, delays and closed days.
+    QUEUE_TURN_DAY_BEFORE = "queue_turn_day_before"
+    QUEUE_SESSION_DELAYED = "queue_session_delayed"
+    QUEUE_TURN_RELEASED = "queue_turn_released"
+    # Owner decision 2026-11-30 (migration 0062): one same-day rebook offer after «no vino».
+    QUEUE_TURN_NO_SHOW = "queue_turn_no_show"
+    APPOINTMENT_NO_SHOW = "appointment_no_show"
+    # Payment reminders (migration 0036, design cobros §5).
+    PAYMENT_DUE_SOON = "payment_due_soon"
+    PAYMENT_DUE_TODAY = "payment_due_today"
+    PAYMENT_OVERDUE = "payment_overdue"
 
 
-ORGANIZATION_CHANNEL_PURPOSES = frozenset(item.value for item in ChannelPolicyPurpose)
+ORGANIZATION_CHANNEL_PURPOSES = CATALOG_PURPOSE_KEYS
+if frozenset(item.value for item in ChannelPolicyPurpose) != CATALOG_PURPOSE_KEYS:
+    raise RuntimeError("ChannelPolicyPurpose drifted from the notification purpose catalog")
 
 
 def patient_transactional_channel_policy() -> dict[str, object]:

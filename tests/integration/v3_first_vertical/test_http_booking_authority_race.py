@@ -55,6 +55,10 @@ def _uuid_row(
 async def _wait_until_booking_is_blocked_on_resource_lock(
     observer: PgConnection,
 ) -> None:
+    # 94b44420 retired the legacy joined `FROM request_engine.resources r ...
+    # FOR UPDATE OF r` booking lock; the current contextual booking path locks
+    # the selected Resources with a plain `FROM request_engine.resources ...
+    # FOR UPDATE` after the subject-authority check.
     for _ in range(200):
         row = observer.execute(
             """
@@ -63,8 +67,8 @@ async def _wait_until_booking_is_blocked_on_resource_lock(
             WHERE datname = current_database()
               AND pid <> pg_backend_pid()
               AND wait_event_type = 'Lock'
-              AND query LIKE '%%FROM request_engine.resources r%%'
-              AND query LIKE '%%FOR UPDATE OF r%%'
+              AND query LIKE '%%FROM request_engine.resources%%'
+              AND query LIKE '%%FOR UPDATE%%'
             """
         ).fetchone()
         assert row is not None
@@ -166,12 +170,12 @@ async def test_booking_holds_representation_authority_until_material_command_com
         admin_conn,
         """
         INSERT INTO request_engine.resources (
-            organization_id, location_id, resource_key, display_name,
+            organization_id, resource_key, display_name,
             capacity_model, capacity_units
-        ) VALUES (%s, %s, %s, 'Dr. Authority', 'exclusive', 1)
+        ) VALUES (%s, %s, 'Dr. Authority', 'exclusive', 1)
         RETURNING id
         """,
-        (organization_id, location_id, f"doctor-{suffix}"),
+        (organization_id, f"doctor-{suffix}"),
     )
     admin_conn.execute(
         """
@@ -181,13 +185,51 @@ async def test_booking_holds_representation_authority_until_material_command_com
         """,
         (organization_id, resource_id, capability_id),
     )
+    # Current supply model (695c3767 removed resources.location_id and
+    # availability_schedules): the Resource serves the Location through a dated
+    # assignment and the Monday 09:00-12:00 window hangs off that assignment,
+    # interpreted in the Location timezone (America/Santo_Domingo).
+    assignment_id = _uuid_row(
+        admin_conn,
+        """
+        INSERT INTO request_engine.resource_location_assignments (
+            organization_id, resource_id, location_id, effective_during
+        ) VALUES (
+            %s, %s, %s,
+            tstzrange('2026-01-01T00:00:00+00'::timestamptz, NULL, '[)')
+        )
+        RETURNING id
+        """,
+        (organization_id, resource_id, location_id),
+    )
     admin_conn.execute(
         """
-        INSERT INTO request_engine.availability_schedules (
-            organization_id, resource_id, weekday, local_start, local_end, timezone
-        ) VALUES (%s, %s, 0, '09:00', '12:00', 'America/Santo_Domingo')
+        INSERT INTO request_engine.resource_location_availability (
+            organization_id, resource_location_assignment_id,
+            weekday, local_start, local_end
+        ) VALUES (%s, %s, 0, '09:00', '12:00')
         """,
-        (organization_id, resource_id),
+        (organization_id, assignment_id),
+    )
+    # The Location must also be open: contextual slot planning intersects the
+    # assignment window with the Location's operational hours.
+    admin_conn.execute(
+        """
+        INSERT INTO request_engine.location_operational_hours (
+            organization_id, location_id, weekday, local_start, local_end
+        ) VALUES (%s, %s, 0, '08:00', '17:00')
+        """,
+        (organization_id, location_id),
+    )
+    # Contextual supply only offers a slot with commercial terms (amount,
+    # currency); a bookable OfferingVersion carries its base terms.
+    admin_conn.execute(
+        """
+        INSERT INTO request_engine.offering_version_booking_terms (
+            organization_id, offering_version_id, amount, currency
+        ) VALUES (%s, %s, 3500, 'DOP')
+        """,
+        (organization_id, offering_version_id),
     )
     representation_id = _uuid_row(
         admin_conn,

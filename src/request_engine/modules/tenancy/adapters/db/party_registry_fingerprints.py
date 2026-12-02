@@ -13,7 +13,9 @@ def register_fingerprint(command: RegisterPartyCommand) -> dict[str, object]:
         "source_kind": command.source_kind.value,
         "platform": command.platform,
         "contact_points": [
-            {"channel": c.channel, "normalized_value": c.value} for c in command.contact_points
+            {"channel": c.channel, "normalized_value": c.value}
+            | ({"listed_for_another": True} if c.listed_for_another else {})
+            for c in command.contact_points
         ],
         "documents": [
             {
@@ -27,10 +29,13 @@ def register_fingerprint(command: RegisterPartyCommand) -> dict[str, object]:
 
 
 def add_fingerprint(command: AddPartyContactPointCommand) -> dict[str, object]:
-    return {
+    fingerprint: dict[str, object] = {
         "party_id": str(command.party_id),
         "channel": command.channel,
         "normalized_value": command.value,
         "source_kind": command.source_kind.value,
         "platform": command.platform,
     }
+    if command.listed_for_another:
+        fingerprint["listed_for_another"] = True
+    return fingerprint

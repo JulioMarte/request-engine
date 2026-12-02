@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import Request
 
-from request_engine.platform.security.context import ActorContext
+from request_engine.platform.security.context import ActorContext, PrincipalKind
 from request_engine.platform.security.delegation import (
     DelegationForeign,
     DelegationInvalid,
@@ -48,21 +48,22 @@ class DelegatedAgentActorResolver:
             raise DelegationInvalid("delegation does not exist in this tenant")
         if delegation.delegate_principal_id != actor.principal_id:
             raise DelegationForeign("delegation does not name the authenticated agent")
-        if actor.principal_kind.value != "agent":
+        if actor.principal_kind is not PrincipalKind.AGENT:
             raise DelegationInvalid("only AGENT Principals may execute under a delegation")
-        delegator_delegable = await self._reader.read_delegator_delegable_capabilities(
+        delegator_current = await self._reader.read_delegator_operational_capabilities(
             organization_id=actor.organization_id,
             principal_id=delegation.delegator_principal_id,
         )
         effective = resolve_delegated_capabilities(
             delegation=delegation,
-            delegator_delegable=delegator_delegable,
+            delegator_current=delegator_current,
             now=datetime.now(UTC),
         )
         return replace(
             actor,
             capabilities=effective,
             delegation_id=delegation.delegation_id,
+            delegator_principal_id=delegation.delegator_principal_id,
         )
 
 
